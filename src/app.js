@@ -1,22 +1,32 @@
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
+
 import { corsOptions } from "./config/cors.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 
+import authRoutes from "./modules/auth/auth.routes.js";
+import adminRoutes from "./modules/admin/admin.routes.js";
+
 const app = express();
 
-app.use(express.json({ limit: "64kb" }));
-app.use(cookieParser());
 app.use(cors(corsOptions));
 
+app.use(express.json({ limit: "64kb" }));
+app.use(express.urlencoded({ extended: true, limit: "64kb" }));
+app.use(cookieParser());
+
 app.get("/health", (req, res) => {
-  res.status(200).json({
+  return res.status(200).json({
     success: true,
     message: "Gulf server is healthy",
   });
 });
 
+app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/admin", adminRoutes);
+
+// This must always be last.
 app.use(errorHandler);
 
 export default app;

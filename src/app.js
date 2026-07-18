@@ -7,6 +7,7 @@ import { errorHandler } from "./middlewares/error.middleware.js";
 
 import authRoutes from "./modules/auth/auth.routes.js";
 import adminRoutes from "./modules/admin/admin.routes.js";
+import seoRoutes from "./modules/seo/seo.routes.js";
 
 const app = express();
 
@@ -25,6 +26,7 @@ app.get("/health", (req, res) => {
 
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/admin", adminRoutes);
+app.use("/api/v1/admin/seo", seoRoutes);
 
 // This must always be last.
 app.use(errorHandler);

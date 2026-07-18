@@ -1,0 +1,144 @@
+import Joi from "joi";
+import ApiError from "../../utils/ApiError.js";
+
+const categoryValues = [
+  "CARS_BIKES",
+  "COMMERCIAL_VEHICLES",
+  "HEAVY_EQUIPMENT",
+  "BULK_LISTING",
+  "BUSINESS_PAGE",
+  "ADVERTISEMENT",
+];
+
+const pricingTierSchema = Joi.object({
+  durationDays: Joi.number().integer().positive().required().messages({
+    "number.base": "Duration days must be a number",
+    "number.positive": "Duration days must be positive",
+    "any.required": "Duration days is required",
+  }),
+
+  price: Joi.number().min(0).required().messages({
+    "number.base": "Price must be a number",
+    "number.min": "Price cannot be negative",
+    "any.required": "Price is required",
+  }),
+});
+
+export const createSubscriptionPlanSchema = Joi.object({
+  planName: Joi.string().trim().min(2).max(100).required().messages({
+    "string.empty": "Plan name is required",
+    "string.min": "Plan name must contain at least 2 characters",
+    "any.required": "Plan name is required",
+  }),
+
+  category: Joi.string()
+    .valid(...categoryValues)
+    .required()
+    .messages({
+      "any.only": "Invalid category",
+      "any.required": "Category is required",
+    }),
+
+  isAddOn: Joi.boolean().default(false),
+
+  listingDuration: Joi.string().trim().allow(null, ""),
+
+  maxPhotos: Joi.number().integer().min(0).allow(null),
+
+  hasVideo: Joi.boolean().default(false),
+
+  activeListingCount: Joi.number().integer().min(0).allow(null),
+
+  homepageBanner: Joi.number().integer().min(0).allow(null),
+
+  largeAdsSpace: Joi.number().integer().min(0).allow(null),
+
+  smallAdsSpace: Joi.number().integer().min(0).allow(null),
+
+  pricingTiers: Joi.array().items(pricingTierSchema).min(1).required().messages({
+    "array.min": "At least one pricing tier is required",
+    "any.required": "Pricing tiers are required",
+  }),
+
+  status: Joi.string().valid("ACTIVE", "INACTIVE").default("ACTIVE"),
+});
+
+export const updateSubscriptionPlanSchema = Joi.object({
+  planName: Joi.string().trim().min(2).max(100),
+  listingDuration: Joi.string().trim().allow(null, ""),
+  maxPhotos: Joi.number().integer().min(0).allow(null),
+  hasVideo: Joi.boolean(),
+  activeListingCount: Joi.number().integer().min(0).allow(null),
+  homepageBanner: Joi.number().integer().min(0).allow(null),
+  largeAdsSpace: Joi.number().integer().min(0).allow(null),
+  smallAdsSpace: Joi.number().integer().min(0).allow(null),
+  pricingTiers: Joi.array().items(pricingTierSchema).min(1),
+  status: Joi.string().valid("ACTIVE", "INACTIVE"),
+}).min(1);
+
+export const bulkUpdateSubscriptionPlansSchema = Joi.object({
+  plans: Joi.array()
+    .items(
+      Joi.object({
+        id: Joi.string().hex().length(24).required().messages({
+          "string.hex": "Invalid plan id",
+          "string.length": "Invalid plan id",
+          "any.required": "Plan id is required",
+        }),
+        pricingTiers: Joi.array().items(pricingTierSchema).min(1).required(),
+      })
+    )
+    .min(1)
+    .required()
+    .messages({
+      "array.min": "At least one plan is required",
+      "any.required": "Plans array is required",
+    }),
+});
+
+export const categoryQuerySchema = Joi.object({
+  category: Joi.string()
+    .valid(...categoryValues)
+    .required()
+    .messages({
+      "any.only": "Invalid category",
+      "any.required": "Category query param is required",
+    }),
+});
+
+
+export const validateBody = (schema) => {
+  return (req, res, next) => {
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+      stripUnknown: true,
+    });
+
+    if (error) {
+      const message = error.details.map((d) => d.message).join(", ");
+      return next(ApiError(400, message));
+    }
+
+    req.body = value;
+    next();
+  };
+};
+
+export const validateQuery = (schema) => {
+  return (req, res, next) => {
+    const { error, value } = schema.validate(req.query, {
+      abortEarly: false,
+      stripUnknown: true,
+    });
+
+    if (error) {
+      const message = error.details.map((d) => d.message).join(", ");
+      return next(ApiError(400, message));
+    }
+
+    Object.keys(req.query).forEach((key) => delete req.query[key]);
+    Object.assign(req.query, value);
+
+    next();
+  };
+};

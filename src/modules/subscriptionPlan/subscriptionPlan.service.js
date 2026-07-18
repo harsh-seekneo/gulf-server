@@ -6,7 +6,7 @@ import ApiError from "../../utils/ApiError.js";
 export const createSubscriptionPlanService = async (payload) => {
   try {
     const existingPlan = await SubscriptionPlan.findOne({
-      planName: payload.planName.trim(),
+      planNameNormalized: payload.planName.trim().toLowerCase().replace(/\s+/g, ""),
       category: payload.category,
     });
 

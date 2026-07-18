@@ -23,6 +23,13 @@ const subscriptionPlanSchema = new mongoose.Schema(
       trim: true,
     },
 
+    planNameNormalized: {
+      type: String,
+      required: true,
+      lowercase: true,
+      trim: true,
+    },
+
     category: {
       type: String,
       enum: [
@@ -98,10 +105,18 @@ const subscriptionPlanSchema = new mongoose.Schema(
 );
 
 subscriptionPlanSchema.index(
-  { planName: 1, category: 1 },
+  { planNameNormalized: 1, category: 1 },
   { unique: true }
 );
 
+subscriptionPlanSchema.pre("validate", function () {
+  if (this.planName) {
+    this.planNameNormalized = this.planName
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, "");
+  }
+});
 const SubscriptionPlan = mongoose.model(
   "SubscriptionPlan",
   subscriptionPlanSchema

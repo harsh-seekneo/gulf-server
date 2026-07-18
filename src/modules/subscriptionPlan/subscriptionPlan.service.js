@@ -96,7 +96,8 @@ export const bulkUpdateSubscriptionPlansService = async (plans) => {
         throw ApiError(404, `Subscription plan not found: ${item.id}`);
       }
 
-      plan.pricingTiers = item.pricingTiers;
+      const { id, ...updates } = item;
+      Object.assign(plan, updates);
       await plan.save({ session });
 
       updatedPlans.push(plan);

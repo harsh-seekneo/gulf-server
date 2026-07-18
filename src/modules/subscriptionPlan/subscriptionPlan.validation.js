@@ -85,6 +85,15 @@ export const bulkUpdateSubscriptionPlansSchema = Joi.object({
           "string.length": "Invalid plan id",
           "any.required": "Plan id is required",
         }),
+        planName: Joi.string().trim().min(2).max(100),
+        listingDuration: Joi.string().trim().allow(null, ""),
+        maxPhotos: Joi.number().integer().min(0).allow(null),
+        hasVideo: Joi.boolean(),
+        activeListingCount: Joi.number().integer().min(0).allow(null),
+        homepageBanner: Joi.number().integer().min(0).allow(null),
+        largeAdsSpace: Joi.number().integer().min(0).allow(null),
+        smallAdsSpace: Joi.number().integer().min(0).allow(null),
+        status: Joi.string().valid("ACTIVE", "INACTIVE"),
         pricingTiers: Joi.array().items(pricingTierSchema).min(1).required(),
       })
     )

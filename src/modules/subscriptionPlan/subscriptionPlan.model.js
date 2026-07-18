@@ -51,9 +51,9 @@ const subscriptionPlanSchema = new mongoose.Schema(
       default: null,
     },
 
-    hasVideo: {
-      type: Boolean,
-      default: false,
+    maxVideos: {
+      type: Number,
+      default: null,
     },
 
     activeListingCount: {

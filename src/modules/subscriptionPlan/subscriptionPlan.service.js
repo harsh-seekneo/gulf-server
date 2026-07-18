@@ -136,3 +136,34 @@ export const deleteSubscriptionPlanService = async (planId) => {
     throw error;
   }
 };
+
+export const bulkDeleteSubscriptionPlansService = async (ids) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const existingCount = await SubscriptionPlan.countDocuments({
+      _id: { $in: ids },
+    }).session(session);
+
+    if (existingCount !== ids.length) {
+      throw ApiError(404, "One or more plans not found");
+    }
+
+    await SubscriptionPlan.deleteMany({ _id: { $in: ids } }).session(session);
+
+    await session.commitTransaction();
+
+    return { deletedIds: ids };
+  } catch (error) {
+    await session.abortTransaction();
+
+    console.error(
+      error.stack || "[subscriptionPlan.service.js: bulkDeleteSubscriptionPlansService] Unknown error"
+    );
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};

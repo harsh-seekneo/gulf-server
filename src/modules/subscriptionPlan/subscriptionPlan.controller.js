@@ -2,6 +2,7 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 
 import {
+  bulkDeleteSubscriptionPlansService,
   bulkUpdateSubscriptionPlansService,
   createSubscriptionPlanService,
   deleteSubscriptionPlanService,
@@ -83,5 +84,18 @@ export const deleteSubscriptionPlan = asyncHandler(async (req, res) => {
     200,
     result,
     "Subscription plan deleted successfully"
+  );
+});
+
+export const bulkDeleteSubscriptionPlans = asyncHandler(async (req, res) => {
+  const { ids } = req.body;
+
+  const result = await bulkDeleteSubscriptionPlansService(ids);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Subscription plans deleted successfully"
   );
 });

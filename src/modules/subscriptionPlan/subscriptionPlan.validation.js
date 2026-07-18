@@ -151,3 +151,19 @@ export const validateQuery = (schema) => {
     next();
   };
 };
+
+export const bulkDeleteSubscriptionPlansSchema = Joi.object({
+  ids: Joi.array()
+    .items(
+      Joi.string().hex().length(24).messages({
+        "string.hex": "Invalid plan id",
+        "string.length": "Invalid plan id",
+      })
+    )
+    .min(1)
+    .required()
+    .messages({
+      "array.min": "At least one plan id is required",
+      "any.required": "Plan ids are required",
+    }),
+});

@@ -1,6 +1,7 @@
 import { Router } from "express";
 
 import {
+  bulkDeleteSubscriptionPlans,
   bulkUpdateSubscriptionPlans,
   createSubscriptionPlan,
   deleteSubscriptionPlan,
@@ -10,6 +11,7 @@ import {
 } from "./subscriptionPlan.controller.js";
 
 import {
+  bulkDeleteSubscriptionPlansSchema,
   bulkUpdateSubscriptionPlansSchema,
   categoryQuerySchema,
   createSubscriptionPlanSchema,
@@ -47,6 +49,13 @@ router.patch(
   authorizeAdminRoles("SUPER_ADMIN"),
   validateBody(bulkUpdateSubscriptionPlansSchema),
   bulkUpdateSubscriptionPlans
+);
+
+router.delete(
+  "/bulk-delete",
+  authorizeAdminRoles("SUPER_ADMIN"),
+  validateBody(bulkDeleteSubscriptionPlansSchema),
+  bulkDeleteSubscriptionPlans
 );
 
 router.patch(

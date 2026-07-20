@@ -10,6 +10,8 @@ import adminRoutes from "./modules/admin/admin.routes.js";
 import adminCatalogRoutes from "./modules/catalog/routes/catalog.admin.routes.js";
 import path from "path";
 
+import subscriptionPlanRoutes from "./modules/subscriptionPlan/subscriptionPlan.routes.js";
+
 const app = express();
 
 app.use(
@@ -36,6 +38,7 @@ app.get("/health", (req, res) => {
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/admin/catalog", adminCatalogRoutes);
+app.use("/api/v1/admin/subscription-plans", subscriptionPlanRoutes);
 
 // This must always be last.
 app.use(errorHandler);

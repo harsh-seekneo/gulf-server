@@ -44,3 +44,13 @@ export const getDeletedApplications = async () => {
 export const softDeleteApplication = async (id) => {
   return CareerApplication.findByIdAndUpdate(id, { isDeleted: true }, { new: true });
 };
+export const updatePosition = async (id, data) => {
+  return CareerPosition.findByIdAndUpdate(
+    id,
+    data,
+    {
+      new: true,
+      runValidators: true,
+    }
+  );
+};

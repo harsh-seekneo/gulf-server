@@ -14,3 +14,8 @@ export const applyToPositionSchema = Joi.object({
   email: Joi.string().email({ tlds: { allow: false } }).required(),
   mobile: Joi.string().trim().required(),
 });
+
+export const updatePositionSchema = Joi.object({
+  title: Joi.string().trim().required(),
+  description: Joi.string().trim().required(),
+});

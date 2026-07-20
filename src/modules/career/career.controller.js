@@ -59,3 +59,20 @@ export const getDeletedItems = asyncHandler(async (req, res) => {
     "Deleted items fetched"
   );
 });
+
+export const updatePosition = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  const position = await careerService.updatePosition(id, req.body);
+
+  if (!position) {
+    throw ApiError(404, "Position not found");
+  }
+
+  return ApiResponse(
+    res,
+    200,
+    position,
+    "Position updated successfully"
+  );
+});

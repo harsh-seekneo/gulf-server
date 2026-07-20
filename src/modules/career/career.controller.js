@@ -10,8 +10,17 @@ export const createPosition = asyncHandler(async (req, res) => {
 });
 
 export const getOpenPositions = asyncHandler(async (req, res) => {
-  const positions = await careerService.getOpenPositions();
-  return ApiResponse(res, 200, positions, "Open positions fetched");
+  const page = Number(req.query.page) || 1;
+  const limit = Number(req.query.limit) || 10;
+
+  const result = await careerService.getOpenPositions(page, limit);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Open positions fetched"
+  );
 });
 
 export const getStats = asyncHandler(async (req, res) => {
@@ -31,8 +40,17 @@ export const deletePosition = asyncHandler(async (req, res) => {
 });
 
 export const getApplications = asyncHandler(async (req, res) => {
-  const applications = await careerService.getApplications();
-  return ApiResponse(res, 200, applications, "Applications fetched");
+  const page = Number(req.query.page) || 1;
+  const limit = Number(req.query.limit) || 10;
+
+  const result = await careerService.getApplications(page, limit);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Applications fetched"
+  );
 });
 
 export const deleteApplication = asyncHandler(async (req, res) => {
@@ -47,15 +65,15 @@ export const deleteApplication = asyncHandler(async (req, res) => {
 });
 
 export const getDeletedItems = asyncHandler(async (req, res) => {
-  const [deletedPositions, deletedApplications] = await Promise.all([
-    careerService.getDeletedPositions(),
-    careerService.getDeletedApplications(),
-  ]);
+  const page = Number(req.query.page) || 1;
+  const limit = Number(req.query.limit) || 10;
+
+  const result = await careerService.getDeletedItems(page, limit);
 
   return ApiResponse(
     res,
     200,
-    { positions: deletedPositions, applications: deletedApplications },
+    result,
     "Deleted items fetched"
   );
 });

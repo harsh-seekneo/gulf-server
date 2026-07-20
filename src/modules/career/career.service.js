@@ -5,8 +5,27 @@ export const createPosition = async (data) => {
   return CareerPosition.create(data);
 };
 
-export const getOpenPositions = async () => {
-  return CareerPosition.find({ isDeleted: false }).sort({ createdAt: -1 });
+export const getOpenPositions = async (page, limit) => {
+  const skip = (page - 1) * limit;
+
+  const [positions, total] = await Promise.all([
+    CareerPosition.find({ isDeleted: false })
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit),
+
+    CareerPosition.countDocuments({ isDeleted: false }),
+  ]);
+
+  return {
+    data: positions,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
 };
 
 export const getDeletedPositions = async () => {
@@ -33,8 +52,27 @@ export const getStats = async () => {
   };
 };
 
-export const getApplications = async () => {
-  return CareerApplication.find({ isDeleted: false }).sort({ createdAt: -1 });
+export const getApplications = async (page, limit) => {
+  const skip = (page - 1) * limit;
+
+  const [applications, total] = await Promise.all([
+    CareerApplication.find({ isDeleted: false })
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit),
+
+    CareerApplication.countDocuments({ isDeleted: false }),
+  ]);
+
+  return {
+    data: applications,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
 };
 
 export const getDeletedApplications = async () => {
@@ -53,4 +91,41 @@ export const updatePosition = async (id, data) => {
       runValidators: true,
     }
   );
+};
+
+export const getDeletedItems = async (page, limit) => {
+  const skip = (page - 1) * limit;
+
+  const [positions, positionTotal, applications, applicationTotal] =
+    await Promise.all([
+      CareerPosition.find({ isDeleted: true })
+        .sort({ updatedAt: -1 })
+        .skip(skip)
+        .limit(limit),
+
+      CareerPosition.countDocuments({ isDeleted: true }),
+
+      CareerApplication.find({ isDeleted: true })
+        .sort({ updatedAt: -1 })
+        .skip(skip)
+        .limit(limit),
+
+      CareerApplication.countDocuments({ isDeleted: true }),
+    ]);
+
+  return {
+    positions,
+    applications,
+
+    pagination: {
+      page,
+      limit,
+
+      positionTotal,
+      positionPages: Math.ceil(positionTotal / limit),
+
+      applicationTotal,
+      applicationPages: Math.ceil(applicationTotal / limit),
+    },
+  };
 };

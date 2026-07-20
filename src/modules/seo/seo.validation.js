@@ -1,4 +1,4 @@
-import { param, body } from "express-validator";
+import Joi from "joi";
 
 const ALLOWED_PAGE_TYPES = [
   "homepage",
@@ -9,16 +9,16 @@ const ALLOWED_PAGE_TYPES = [
   "dealerListing",
 ];
 
-export const pageTypeParamValidator = [
-  param("pageType")
-    .isIn(ALLOWED_PAGE_TYPES)
-    .withMessage("Invalid page type"),
-];
+export const pageTypeParamSchema = Joi.object({
+  pageType: Joi.string()
+    .valid(...ALLOWED_PAGE_TYPES)
+    .required(),
+});
 
-export const updateSeoBodyValidator = [
-  body("metaTitle").optional().isString(),
-  body("metaDescription").optional().isString(),
-  body("keywords").optional().isString(),
-  body("canonicalUrl").optional().isString(),
-  body("schemaType").optional().isString(),
-];
+export const updateSeoBodySchema = Joi.object({
+  metaTitle: Joi.string().allow("").optional(),
+  metaDescription: Joi.string().allow("").optional(),
+  keywords: Joi.string().allow("").optional(),
+  canonicalUrl: Joi.string().allow("").optional(),
+  schemaType: Joi.string().allow("").optional(),
+});

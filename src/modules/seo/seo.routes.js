@@ -1,6 +1,6 @@
 import express from "express";
 import * as seoController from "./seo.controller.js";
-import { pageTypeParamValidator, updateSeoBodyValidator } from "./seo.validation.js";
+import { pageTypeParamSchema, updateSeoBodySchema } from "./seo.validation.js";
 import { authenticateAdmin } from "../../middlewares/authAdmin.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 
@@ -12,15 +12,14 @@ router.get("/", seoController.getAllSeoSettings);
 
 router.get(
   "/:pageType",
-  pageTypeParamValidator,
-  validateRequest,
+  validateRequest(pageTypeParamSchema, "params"),
   seoController.getSeoSetting
 );
 
 router.put(
   "/:pageType",
-  [...pageTypeParamValidator, ...updateSeoBodyValidator],
-  validateRequest,
+  validateRequest(pageTypeParamSchema, "params"),
+  validateRequest(updateSeoBodySchema, "body"),
   seoController.updateSeoSetting
 );
 

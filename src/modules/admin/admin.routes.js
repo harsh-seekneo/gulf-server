@@ -3,8 +3,8 @@ import { Router } from "express";
 import { createAdmin } from "./admin.controller.js";
 import {
   createAdminSchema,
-  validateRequest,
 } from "./admin.validation.js";
+import validateRequest from "../../middlewares/validateRequest.middleware.js";
 
 const router = Router();
 

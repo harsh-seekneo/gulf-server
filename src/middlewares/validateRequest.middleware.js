@@ -1,15 +1,35 @@
-import { validationResult } from "express-validator";
 import ApiError from "../utils/ApiError.js";
 
-const validateRequest = (req, res, next) => {
-  const errors = validationResult(req);
+const validateRequest = (
+  schema,
+  source = "body"
+) => {
+  return (req, res, next) => {
+    const { error, value } = schema.validate(
+      req[source],
+      {
+        abortEarly: false,
+        stripUnknown: true,
+        convert: true,
+      }
+    );
 
-  if (errors.isEmpty()) {
+    if (error) {
+      const message =
+        error.details?.[0]?.message
+          ?.replace(/"/g, "") ||
+        "Request validation failed";
+
+      return next(ApiError(400, message));
+    }
+
+    req.validated = {
+      ...(req.validated || {}),
+      [source]: value,
+    };
+
     next();
-    return;
-  }
-
-  next(ApiError(400, errors.array()[0].msg));
+  };
 };
 
 export default validateRequest;

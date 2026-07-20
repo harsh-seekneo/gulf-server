@@ -1,4 +1,6 @@
 const developmentOrigins = [
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
 ];
@@ -10,6 +12,7 @@ const getAllowedOrigins = () => {
   return new Set(
     [
       process.env.FRONTEND_URL,
+      process.env.USER_FRONTEND_URL,
       process.env.ADMIN_FRONTEND_URL,
       ...(process.env.CORS_ORIGINS || "").split(","),
       ...(process.env.NODE_ENV === "production"

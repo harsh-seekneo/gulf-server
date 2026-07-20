@@ -1,5 +1,94 @@
 import Joi from "joi";
-import ApiError from "../../utils/ApiError.js";
+import { getCountryCallingCode } from "libphonenumber-js";
+import { parsePhoneNumberFromString } from "libphonenumber-js/max";
+import {
+  MIDDLE_EAST_COUNTRY_CODES,
+  MIDDLE_EAST_COUNTRY_ISOS,
+} from "../user/user.constants.js";
+
+const passwordRule = Joi.string()
+  .min(8)
+  .max(100)
+  .pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/)
+  .required()
+  .messages({
+    "string.empty": "Password is required",
+    "string.min": "Password must contain at least 8 characters",
+    "string.max": "Password cannot exceed 100 characters",
+    "string.pattern.base":
+      "Password must contain uppercase, lowercase, and number",
+    "any.required": "Password is required",
+  });
+
+const phoneRule = Joi.string()
+  .trim()
+  .min(6)
+  .max(30)
+  .custom((value, helpers) => {
+    const payload = helpers.state.ancestors[0] || {};
+    const countryIso = payload.countryIso;
+
+    if (!countryIso) {
+      return helpers.error("phone.country");
+    }
+
+    const phoneNumber = parsePhoneNumberFromString(value, countryIso);
+    const phoneType = phoneNumber?.getType();
+
+    if (
+      !phoneNumber?.isValid() ||
+      !["MOBILE", "FIXED_LINE_OR_MOBILE"].includes(phoneType)
+    ) {
+      return helpers.error("phone.invalid");
+    }
+
+    return phoneNumber.nationalNumber;
+  })
+  .required()
+  .messages({
+    "string.empty": "Phone number is required",
+    "string.min": "Please provide a valid phone number",
+    "string.max": "Phone number cannot exceed 30 characters",
+    "phone.country": "Country is required before phone validation",
+    "phone.invalid": "Please provide a valid mobile number for the country",
+    "any.required": "Phone number is required",
+  });
+
+const countryIsoRule = Joi.string()
+  .trim()
+  .uppercase()
+  .valid(...MIDDLE_EAST_COUNTRY_ISOS)
+  .required()
+  .messages({
+    "any.only": "Please select a supported Middle East country",
+    "any.required": "Country is required",
+  });
+
+const countryCodeRule = Joi.string()
+  .valid(...MIDDLE_EAST_COUNTRY_CODES)
+  .custom((value, helpers) => {
+    const payload = helpers.state.ancestors[0] || {};
+    const countryIso = payload.countryIso;
+
+    if (!countryIso) {
+      return helpers.error("countryCode.country");
+    }
+
+    const expectedCode = `+${getCountryCallingCode(countryIso)}`;
+
+    if (value !== expectedCode) {
+      return helpers.error("countryCode.mismatch", { expectedCode });
+    }
+
+    return value;
+  })
+  .required()
+  .messages({
+    "any.only": "Please select a supported Middle East country code",
+    "countryCode.country": "Country is required before country code validation",
+    "countryCode.mismatch": "Country code does not match selected country",
+    "any.required": "Country code is required",
+  });
 
 export const loginAdminSchema = Joi.object({
   email: Joi.string().trim().lowercase().email().required().messages({
@@ -16,26 +105,153 @@ export const loginAdminSchema = Joi.object({
   }),
 });
 
-export const validateRequest = (schema) => {
-  return (req, res, next) => {
-    const { error, value } = schema.validate(req.body, {
-      abortEarly: false,
-      stripUnknown: true,
-    });
+export const registerUserSchema = Joi.object({
+  name: Joi.string().trim().min(2).max(100).optional(),
 
-    if (error) {
-      const message = error.details
-        .map((detail) => detail.message)
-        .join(", ");
+  fullName: Joi.string().trim().min(2).max(100).required().messages({
+    "string.empty": "Full name is required",
+    "string.min": "Full name must contain at least 2 characters",
+    "string.max": "Full name cannot exceed 100 characters",
+    "any.required": "Full name is required",
+  }),
 
-      const validationError = ApiError(400, message);
+  email: Joi.string().trim().lowercase().email().required().messages({
+    "string.empty": "Email is required",
+    "string.email": "Please provide a valid email address",
+    "any.required": "Email is required",
+  }),
 
-      console.error(validationError.stack);
+  countryIso: countryIsoRule,
 
-      return next(validationError);
-    }
+  countryCode: countryCodeRule,
 
-    req.body = value;
-    next();
-  };
-};
+  phone: phoneRule,
+
+  accountType: Joi.any().strip(),
+
+  dealerProfile: Joi.any().strip(),
+
+  password: passwordRule,
+
+  confirmPassword: Joi.string().valid(Joi.ref("password")).required().messages({
+    "any.only": "Passwords do not match",
+    "string.empty": "Confirm password is required",
+    "any.required": "Confirm password is required",
+  }),
+});
+
+export const loginUserSchema = Joi.object({
+  loginType: Joi.string().valid("email", "phone").default("email"),
+
+  email: Joi.when("loginType", {
+    is: "email",
+    then: Joi.string().trim().lowercase().email().required().messages({
+      "string.empty": "Email is required",
+      "string.email": "Please provide a valid email address",
+      "any.required": "Email is required",
+    }),
+    otherwise: Joi.string().trim().lowercase().email().optional(),
+  }),
+
+  phone: Joi.when("loginType", {
+    is: "phone",
+    then: Joi.string()
+      .trim()
+      .pattern(/^\+?[0-9\s()-]{6,20}$/)
+      .required()
+      .messages({
+        "string.empty": "Phone number is required",
+        "string.pattern.base": "Please provide a valid phone number",
+        "any.required": "Phone number is required",
+      }),
+    otherwise: Joi.string().trim().optional(),
+  }),
+
+  password: Joi.string().min(8).max(100).required().messages({
+    "string.empty": "Password is required",
+    "string.min": "Password must contain at least 8 characters",
+    "string.max": "Password cannot exceed 100 characters",
+    "any.required": "Password is required",
+  }),
+});
+
+export const forgotPasswordSchema = Joi.object({
+  contact: Joi.string().trim().min(6).max(120).required().messages({
+    "string.empty": "Email or phone number is required",
+    "string.min": "Please provide a valid email or phone number",
+    "string.max": "Contact cannot exceed 120 characters",
+    "any.required": "Email or phone number is required",
+  }),
+});
+
+export const verifyPasswordOtpSchema = Joi.object({
+  contact: Joi.string().trim().min(6).max(120).required().messages({
+    "string.empty": "Email or phone number is required",
+    "any.required": "Email or phone number is required",
+  }),
+
+  otp: Joi.string().pattern(/^[0-9]{6}$/).required().messages({
+    "string.empty": "OTP is required",
+    "string.pattern.base": "OTP must be 6 digits",
+    "any.required": "OTP is required",
+  }),
+});
+
+export const resetPasswordSchema = Joi.object({
+  contact: Joi.string().trim().min(6).max(120).required().messages({
+    "string.empty": "Email or phone number is required",
+    "any.required": "Email or phone number is required",
+  }),
+
+  otp: Joi.string().pattern(/^[0-9]{6}$/).required().messages({
+    "string.empty": "OTP is required",
+    "string.pattern.base": "OTP must be 6 digits",
+    "any.required": "OTP is required",
+  }),
+
+  resetToken: Joi.string().trim().min(32).required().messages({
+    "string.empty": "Reset token is required",
+    "any.required": "Reset token is required",
+  }),
+
+  password: passwordRule,
+
+  confirmPassword: Joi.string().valid(Joi.ref("password")).required().messages({
+    "any.only": "Passwords do not match",
+    "string.empty": "Confirm password is required",
+    "any.required": "Confirm password is required",
+  }),
+});
+
+export const sendEmailVerificationSchema = Joi.object({
+  email: Joi.string().trim().lowercase().email().required().messages({
+    "string.empty": "Email is required",
+    "string.email": "Please provide a valid email address",
+    "any.required": "Email is required",
+  }),
+});
+
+export const verifyEmailSchema = Joi.object({
+  token: Joi.string().trim().min(32).required().messages({
+    "string.empty": "Verification token is required",
+    "any.required": "Verification token is required",
+  }),
+});
+
+export const sendPhoneOtpSchema = Joi.object({
+  countryIso: countryIsoRule,
+  countryCode: countryCodeRule,
+  phone: phoneRule,
+});
+
+export const verifyPhoneOtpSchema = Joi.object({
+  countryIso: countryIsoRule,
+  countryCode: countryCodeRule,
+  phone: phoneRule,
+
+  otp: Joi.string().pattern(/^[0-9]{6}$/).required().messages({
+    "string.empty": "OTP is required",
+    "string.pattern.base": "OTP must be 6 digits",
+    "any.required": "OTP is required",
+  }),
+});

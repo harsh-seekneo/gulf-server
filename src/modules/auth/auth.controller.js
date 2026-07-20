@@ -3,9 +3,20 @@ import ApiError from "../../utils/ApiError.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 
 import {
+  forgotPasswordService,
   getAdminProfileService,
+  getUserProfileService,
   loginAdminService,
+  loginUserService,
+  refreshUserTokenService,
   refreshAdminTokenService,
+  registerUserService,
+  resetPasswordService,
+  sendEmailVerificationService,
+  sendPhoneOtpService,
+  verifyEmailService,
+  verifyPasswordOtpService,
+  verifyPhoneOtpService,
 } from "./auth.service.js";
 
 const getRefreshTokenCookieOptions = () => ({
@@ -81,4 +92,145 @@ export const getCurrentAdmin = asyncHandler(async (req, res) => {
     admin,
     "Admin profile fetched successfully"
   );
+});
+
+export const registerUser = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await registerUserService(payload);
+
+  res.cookie(
+    "userRefreshToken",
+    result.refreshToken,
+    getRefreshTokenCookieOptions()
+  );
+
+  return ApiResponse(
+    res,
+    201,
+    {
+      user: result.user,
+      accessToken: result.accessToken,
+      emailVerificationUrl: result.emailVerificationUrl,
+      emailVerificationToken: result.emailVerificationToken,
+    },
+    "User registered successfully"
+  );
+});
+
+export const loginUser = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await loginUserService(payload);
+
+  res.cookie(
+    "userRefreshToken",
+    result.refreshToken,
+    getRefreshTokenCookieOptions()
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    {
+      user: result.user,
+      accessToken: result.accessToken,
+    },
+    "User logged in successfully"
+  );
+});
+
+export const refreshUserToken = asyncHandler(async (req, res) => {
+  const refreshToken = req.cookies?.userRefreshToken;
+
+  if (!refreshToken) {
+    throw ApiError(401, "Refresh token cookie not found");
+  }
+
+  const result = await refreshUserTokenService(refreshToken);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Access token refreshed successfully"
+  );
+});
+
+export const logoutUser = asyncHandler(async (req, res) => {
+  res.clearCookie("userRefreshToken", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+    path: "/",
+  });
+
+  return ApiResponse(res, 200, null, "User logged out successfully");
+});
+
+export const getCurrentUser = asyncHandler(async (req, res) => {
+  const user = await getUserProfileService(req.user._id);
+
+  return ApiResponse(res, 200, { user }, "User profile fetched successfully");
+});
+
+export const forgotPassword = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await forgotPasswordService(payload);
+
+  return ApiResponse(res, 200, result, "Password reset OTP sent successfully");
+});
+
+export const verifyPasswordOtp = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await verifyPasswordOtpService(payload);
+
+  return ApiResponse(res, 200, result, "OTP verified successfully");
+});
+
+export const resetPassword = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await resetPasswordService(payload);
+
+  return ApiResponse(res, 200, result, "Password reset successfully");
+});
+
+export const sendEmailVerification = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await sendEmailVerificationService(payload);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    result.alreadyVerified
+      ? "Email is already verified"
+      : "Verification email sent successfully"
+  );
+});
+
+export const verifyEmail = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await verifyEmailService(payload);
+
+  return ApiResponse(res, 200, result, "Email verified successfully");
+});
+
+export const sendPhoneOtp = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await sendPhoneOtpService(payload);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    result.alreadyVerified
+      ? "Phone number is already verified"
+      : "Phone OTP sent successfully"
+  );
+});
+
+export const verifyPhoneOtp = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await verifyPhoneOtpService(payload);
+
+  return ApiResponse(res, 200, result, "Phone number verified successfully");
 });

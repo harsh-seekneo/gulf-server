@@ -28,30 +28,3 @@ export const createAdminSchema = Joi.object({
   }),
 });
 
-export const validateRequest = (schema) => {
-  return (req, res, next) => {
-    try {
-      const { error, value } = schema.validate(req.body, {
-        abortEarly: false,
-        stripUnknown: true,
-      });
-
-      if (error) {
-        const message = error.details
-          .map((detail) => detail.message)
-          .join(", ");
-
-        throw ApiError(400, message);
-      }
-
-      req.body = value;
-      next();
-    } catch (error) {
-      console.error(
-        error.stack || "[admin.validation.js] Unknown validation error"
-      );
-
-      next(error);
-    }
-  };
-};

@@ -1,0 +1,1210 @@
+import Category from "./models/category.model.js";
+import Brand from "./models/brand.model.js";
+import CatalogModel from "./models/catalogModel.model.js";
+import Variant from "./models/variant.model.js";
+
+import ApiError from "../../utils/ApiError.js";
+
+/*
+|--------------------------------------------------------------------------
+| Common helpers
+|--------------------------------------------------------------------------
+*/
+
+const escapeRegex = (value = "") => {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
+
+const createExactRegex = (value) => {
+  return new RegExp(`^${escapeRegex(value.trim())}$`, "i");
+};
+
+const getPagination = ({ page = 1, limit = 10 }) => {
+  const currentPage = Number(page);
+  const currentLimit = Number(limit);
+
+  return {
+    page: currentPage,
+    limit: currentLimit,
+    skip: (currentPage - 1) * currentLimit,
+  };
+};
+
+const getSort = ({ sortBy = "createdAt", sortOrder = "desc" }) => {
+  return {
+    [sortBy]: sortOrder === "asc" ? 1 : -1,
+  };
+};
+
+const createPaginationResponse = ({ items, page, limit, totalItems }) => {
+  const totalPages = Math.ceil(totalItems / limit);
+
+  return {
+    items,
+
+    pagination: {
+      page,
+      limit,
+      totalItems,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPreviousPage: page > 1,
+    },
+  };
+};
+
+
+
+/*
+|--------------------------------------------------------------------------
+| Entity find helpers
+|--------------------------------------------------------------------------
+*/
+
+const findCategoryOrFail = async (categoryId) => {
+  const category = await Category.findOne({
+    _id: categoryId,
+    isDeleted: false,
+  });
+
+  if (!category) {
+    throw ApiError(404, "Category not found");
+  }
+
+  return category;
+};
+
+const findBrandOrFail = async (brandId) => {
+  const brand = await Brand.findOne({
+    _id: brandId,
+    isDeleted: false,
+  });
+
+  if (!brand) {
+    throw ApiError(404, "Brand not found");
+  }
+
+  return brand;
+};
+
+const findCatalogModelOrFail = async (catalogModelId) => {
+  const catalogModel = await CatalogModel.findOne({
+    _id: catalogModelId,
+    isDeleted: false,
+  });
+
+  if (!catalogModel) {
+    throw ApiError(404, "Catalog model not found");
+  }
+
+  return catalogModel;
+};
+
+const findVariantOrFail = async (variantId) => {
+  const variant = await Variant.findOne({
+    _id: variantId,
+    isDeleted: false,
+  });
+
+  if (!variant) {
+    throw ApiError(404, "Variant not found");
+  }
+
+  return variant;
+};
+
+/*
+|--------------------------------------------------------------------------
+| Relationship validation helpers
+|--------------------------------------------------------------------------
+*/
+
+const validateBrandRelationship = async ({ brandId, categoryId }) => {
+  const brand = await findBrandOrFail(brandId);
+
+  if (String(brand.category) !== String(categoryId)) {
+    throw ApiError(
+      400,
+      "Selected brand does not belong to the selected category",
+    );
+  }
+
+  return brand;
+};
+
+const validateCatalogModelRelationship = async ({
+  catalogModelId,
+  categoryId,
+  brandId,
+}) => {
+  const catalogModel = await findCatalogModelOrFail(catalogModelId);
+
+  if (String(catalogModel.category) !== String(categoryId)) {
+    throw ApiError(
+      400,
+      "Selected model does not belong to the selected category",
+    );
+  }
+
+  if (String(catalogModel.brand) !== String(brandId)) {
+    throw ApiError(400, "Selected model does not belong to the selected brand");
+  }
+
+  return catalogModel;
+};
+
+/*
+|--------------------------------------------------------------------------
+| Category duplicate helper
+|--------------------------------------------------------------------------
+*/
+
+const ensureCategoryNotDuplicate = async ({
+  name,
+  parentCategory,
+  excludeId = null,
+}) => {
+  const filter = {
+    name: createExactRegex(name),
+    parentCategory,
+    isDeleted: false,
+  };
+
+  if (excludeId) {
+    filter._id = {
+      $ne: excludeId,
+    };
+  }
+
+  const existingCategory = await Category.findOne(filter);
+
+  if (existingCategory) {
+    throw ApiError(
+      409,
+      "Category already exists under the selected parent category",
+    );
+  }
+};
+
+/*
+|--------------------------------------------------------------------------
+| Category services
+|--------------------------------------------------------------------------
+*/
+
+export const createCategoryService = async (payload) => {
+
+  await ensureCategoryNotDuplicate({
+    name: payload.name,
+    parentCategory:payload.parentCategory,
+  });
+
+  const category = await Category.create({
+    name: payload.name.trim(),
+    parentCategory: payload.parentCategory,
+    status: payload.status || "ACTIVE",
+    categoryImage: payload.categoryImage || null,
+  });
+
+  return category.toObject();
+};
+
+export const getCategoriesService = async (query) => {
+  const { page, limit, skip } = getPagination(query);
+
+  const filter = {
+    isDeleted: false,
+  };
+
+  if (query.search) {
+    filter.name = {
+      $regex: escapeRegex(query.search),
+      $options: "i",
+    };
+  }
+
+  if (query.parentCategory) {
+  filter.parentCategory =
+    query.parentCategory;
+}
+
+  if (query.status) {
+    filter.status = query.status;
+  }
+
+
+  const [items, totalItems] = await Promise.all([
+    Category.find(filter)
+      .sort(getSort(query))
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+
+    Category.countDocuments(filter),
+  ]);
+
+  return createPaginationResponse({
+    items,
+    page,
+    limit,
+    totalItems,
+  });
+};
+
+export const getCategoryByIdService = async (categoryId) => {
+  const category = await Category.findOne({
+    _id: categoryId,
+    isDeleted: false,
+  })
+    .lean();
+
+  if (!category) {
+    throw ApiError(404, "Category not found");
+  }
+
+  return category;
+};
+
+export const updateCategoryService =
+  async (categoryId, payload) => {
+    const category =
+      await findCategoryOrFail(
+        categoryId
+      );
+
+    const finalName =
+      payload.name !== undefined
+        ? payload.name.trim()
+        : category.name;
+
+    const finalParentCategory =
+      payload.parentCategory !==
+      undefined
+        ? payload.parentCategory
+        : category.parentCategory;
+
+    await ensureCategoryNotDuplicate({
+      name: finalName,
+      parentCategory:
+        finalParentCategory,
+      excludeId: categoryId,
+    });
+
+    const oldImageKey =
+      category.categoryImage?.key;
+
+    if (payload.name !== undefined) {
+      category.name =
+        payload.name.trim();
+    }
+
+    if (
+      payload.parentCategory !==
+      undefined
+    ) {
+      category.parentCategory =
+        payload.parentCategory;
+    }
+
+    if (payload.newCategoryImage) {
+      category.categoryImage =
+        payload.newCategoryImage;
+    } else if (payload.removeImage) {
+      category.categoryImage = null;
+    }
+
+    await category.save();
+
+    if (
+      (payload.newCategoryImage ||
+        payload.removeImage) &&
+      oldImageKey
+    ) {
+      try {
+        await deleteFile(oldImageKey);
+      } catch (error) {
+        console.error(
+          "[updateCategoryService: delete old image]",
+          error
+        );
+      }
+    }
+
+    return category.toObject();
+  };
+
+export const updateCategoryStatusService = async (categoryId, status) => {
+  const category = await findCategoryOrFail(categoryId);
+
+  category.status = status;
+  await category.save();
+
+  return Category.findById(category._id)
+    .lean();
+};
+
+export const deleteCategoryService =
+  async (categoryId) => {
+    const category =
+      await findCategoryOrFail(
+        categoryId
+      );
+
+    const brandExists =
+      await Brand.exists({
+        category: categoryId,
+        isDeleted: false,
+      });
+
+    if (brandExists) {
+      throw ApiError(
+        409,
+        "Category cannot be deleted because brands are linked with it"
+      );
+    }
+
+    category.status = "INACTIVE";
+    category.isDeleted = true;
+
+    await category.save();
+
+    return null;
+  };
+
+export const getCategoryOptionsService =
+  async (query) => {
+    const filter = {
+      isDeleted: false,
+      status:
+        query.status || "ACTIVE",
+    };
+
+    if (query.parentCategory) {
+      filter.parentCategory =
+        query.parentCategory;
+    }
+
+    return Category.find(filter)
+      .select(
+        "name parentCategory status categoryImage"
+      )
+      .sort({
+        parentCategory: 1,
+        name: 1,
+      })
+      .lean();
+  };
+
+/*
+|--------------------------------------------------------------------------
+| Brand duplicate helper
+|--------------------------------------------------------------------------
+*/
+
+const ensureBrandNotDuplicate = async ({
+  name,
+  category,
+  excludeId = null,
+}) => {
+  const filter = {
+    name: createExactRegex(name),
+    category,
+    isDeleted: false,
+  };
+
+  if (excludeId) {
+    filter._id = {
+      $ne: excludeId,
+    };
+  }
+
+  const existingBrand = await Brand.findOne(filter);
+
+  if (existingBrand) {
+    throw ApiError(409, "Brand already exists in the selected category");
+  }
+};
+
+/*
+|--------------------------------------------------------------------------
+| Brand services
+|--------------------------------------------------------------------------
+*/
+
+export const createBrandService = async (payload) => {
+  await findCategoryOrFail(payload.category);
+
+  await ensureBrandNotDuplicate({
+    name: payload.name,
+    category: payload.category,
+  });
+
+  const brand = await Brand.create({
+    name: payload.name.trim(),
+    category: payload.category,
+    status: payload.status || "ACTIVE",
+    brandLogo: payload.brandLogo || null,
+  });
+
+  return Brand.findById(brand._id)
+    .populate("category", "name status categoryImage")
+    .lean();
+};
+
+export const getBrandsService = async (query) => {
+  const { page, limit, skip } = getPagination(query);
+
+  const filter = {
+    isDeleted: false,
+  };
+
+  if (query.search) {
+    filter.name = {
+      $regex: escapeRegex(query.search),
+      $options: "i",
+    };
+  }
+
+  if (query.status) {
+    filter.status = query.status;
+  }
+
+  if (query.category) {
+    filter.category = query.category;
+  }
+
+  const [items, totalItems] = await Promise.all([
+    Brand.find(filter)
+      .populate("category", "name status categoryImage")
+      .sort(getSort(query))
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+
+    Brand.countDocuments(filter),
+  ]);
+
+  return createPaginationResponse({
+    items,
+    page,
+    limit,
+    totalItems,
+  });
+};
+
+export const getBrandByIdService = async (brandId) => {
+  const brand = await Brand.findOne({
+    _id: brandId,
+    isDeleted: false,
+  })
+    .populate("category", "name status categoryImage")
+    .lean();
+
+  if (!brand) {
+    throw ApiError(404, "Brand not found");
+  }
+
+  return brand;
+};
+
+export const updateBrandService = async (brandId, payload) => {
+  const brand = await findBrandOrFail(brandId);
+
+  const finalName =
+    payload.name !== undefined ? payload.name.trim() : brand.name;
+
+  const finalCategory =
+    payload.category !== undefined ? payload.category : brand.category;
+
+  await findCategoryOrFail(finalCategory);
+
+  await ensureBrandNotDuplicate({
+    name: finalName,
+    category: finalCategory,
+    excludeId: brandId,
+  });
+
+  if (payload.name !== undefined) {
+    brand.name = payload.name.trim();
+  }
+
+  if (payload.category !== undefined) {
+    const linkedModelExists = await CatalogModel.exists({
+      brand: brandId,
+      isDeleted: false,
+    });
+
+    if (linkedModelExists) {
+      throw ApiError(
+        409,
+        "Brand category cannot be changed because models are linked with it",
+      );
+    }
+
+    brand.category = payload.category;
+  }
+
+  if (payload.brandLogo !== undefined) {
+    brand.brandLogo = payload.brandLogo;
+  }
+
+  await brand.save();
+
+  return Brand.findById(brand._id)
+    .populate("category", "name status categoryImage")
+    .lean();
+};
+
+export const updateBrandStatusService = async (brandId, status) => {
+  const brand = await findBrandOrFail(brandId);
+
+  brand.status = status;
+  await brand.save();
+
+  return Brand.findById(brand._id).populate("category", "name status").lean();
+};
+
+export const deleteBrandService = async (brandId) => {
+  const brand = await findBrandOrFail(brandId);
+
+  const linkedModelExists = await CatalogModel.exists({
+    brand: brandId,
+    isDeleted: false,
+  });
+
+  if (linkedModelExists) {
+    throw ApiError(
+      409,
+      "Brand cannot be deleted because models are linked with it",
+    );
+  }
+
+  brand.status = "INACTIVE";
+  brand.isDeleted = true;
+
+  await brand.save();
+
+  return null;
+};
+
+export const getBrandOptionsService = async (query) => {
+  const filter = {
+    isDeleted: false,
+    status: query.status || "ACTIVE",
+  };
+
+  if (query.category) {
+    filter.category = query.category;
+  }
+
+  if (query.excludeBrandId) {
+    filter._id = {
+      $ne: query.excludeBrandId,
+    };
+  }
+
+  return Brand.find(filter)
+    .select("name category status brandLogo")
+    .sort({ name: 1 })
+    .lean();
+};
+
+/*
+|--------------------------------------------------------------------------
+| Catalog model duplicate helper
+|--------------------------------------------------------------------------
+*/
+
+const ensureCatalogModelNotDuplicate = async ({
+  name,
+  category,
+  brand,
+  excludeId = null,
+}) => {
+  const filter = {
+    name: createExactRegex(name),
+    category,
+    brand,
+    isDeleted: false,
+  };
+
+  if (excludeId) {
+    filter._id = {
+      $ne: excludeId,
+    };
+  }
+
+  const existingModel = await CatalogModel.findOne(filter);
+
+  if (existingModel) {
+    throw ApiError(
+      409,
+      "Model already exists for the selected category and brand",
+    );
+  }
+};
+
+/*
+|--------------------------------------------------------------------------
+| Catalog model services
+|--------------------------------------------------------------------------
+*/
+
+export const createCatalogModelService = async (payload) => {
+  await findCategoryOrFail(payload.category);
+
+  await validateBrandRelationship({
+    brandId: payload.brand,
+    categoryId: payload.category,
+  });
+
+  await ensureCatalogModelNotDuplicate({
+    name: payload.name,
+    category: payload.category,
+    brand: payload.brand,
+  });
+
+  const catalogModel = await CatalogModel.create({
+    name: payload.name.trim(),
+    category: payload.category,
+    brand: payload.brand,
+    status: payload.status || "ACTIVE",
+  });
+
+  return CatalogModel.findById(catalogModel._id)
+    .populate("category", "name status")
+    .populate("brand", "name status brandLogo")
+    .lean();
+};
+
+export const getCatalogModelsService = async (query) => {
+  const { page, limit, skip } = getPagination(query);
+
+  const filter = {
+    isDeleted: false,
+  };
+
+  if (query.search) {
+    filter.name = {
+      $regex: escapeRegex(query.search),
+      $options: "i",
+    };
+  }
+
+  if (query.status) {
+    filter.status = query.status;
+  }
+
+  if (query.category) {
+    filter.category = query.category;
+  }
+
+  if (query.brand) {
+    filter.brand = query.brand;
+  }
+
+  const [items, totalItems] = await Promise.all([
+    CatalogModel.find(filter)
+      .populate("category", "name status")
+      .populate("brand", "name status brandLogo")
+      .sort(getSort(query))
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+
+    CatalogModel.countDocuments(filter),
+  ]);
+
+  return createPaginationResponse({
+    items,
+    page,
+    limit,
+    totalItems,
+  });
+};
+
+export const getCatalogModelByIdService = async (catalogModelId) => {
+  const catalogModel = await CatalogModel.findOne({
+    _id: catalogModelId,
+    isDeleted: false,
+  })
+    .populate("category", "name status categoryImage")
+    .populate("brand", "name status brandLogo")
+    .lean();
+
+  if (!catalogModel) {
+    throw ApiError(404, "Catalog model not found");
+  }
+
+  return catalogModel;
+};
+
+export const updateCatalogModelService = async (catalogModelId, payload) => {
+  const catalogModel = await findCatalogModelOrFail(catalogModelId);
+
+  const finalName =
+    payload.name !== undefined ? payload.name.trim() : catalogModel.name;
+
+  const finalCategory =
+    payload.category !== undefined ? payload.category : catalogModel.category;
+
+  const finalBrand =
+    payload.brand !== undefined ? payload.brand : catalogModel.brand;
+
+  await findCategoryOrFail(finalCategory);
+
+  await validateBrandRelationship({
+    brandId: finalBrand,
+    categoryId: finalCategory,
+  });
+
+  await ensureCatalogModelNotDuplicate({
+    name: finalName,
+    category: finalCategory,
+    brand: finalBrand,
+    excludeId: catalogModelId,
+  });
+
+  const relationshipChanging =
+    String(finalCategory) !== String(catalogModel.category) ||
+    String(finalBrand) !== String(catalogModel.brand);
+
+  if (relationshipChanging) {
+    const linkedVariantExists = await Variant.exists({
+      catalogModel: catalogModelId,
+      isDeleted: false,
+    });
+
+    if (linkedVariantExists) {
+      throw ApiError(
+        409,
+        "Model category or brand cannot be changed because variants are linked with it",
+      );
+    }
+  }
+
+  if (payload.name !== undefined) {
+    catalogModel.name = payload.name.trim();
+  }
+
+  if (payload.category !== undefined) {
+    catalogModel.category = payload.category;
+  }
+
+  if (payload.brand !== undefined) {
+    catalogModel.brand = payload.brand;
+  }
+
+  await catalogModel.save();
+
+  return CatalogModel.findById(catalogModel._id)
+    .populate("category", "name status")
+    .populate("brand", "name status brandLogo")
+    .lean();
+};
+
+export const updateCatalogModelStatusService = async (
+  catalogModelId,
+  status,
+) => {
+  const catalogModel = await findCatalogModelOrFail(catalogModelId);
+
+  catalogModel.status = status;
+  await catalogModel.save();
+
+  return CatalogModel.findById(catalogModel._id)
+    .populate("category", "name status")
+    .populate("brand", "name status")
+    .lean();
+};
+
+export const deleteCatalogModelService = async (catalogModelId) => {
+  const catalogModel = await findCatalogModelOrFail(catalogModelId);
+
+  const linkedVariantExists = await Variant.exists({
+    catalogModel: catalogModelId,
+    isDeleted: false,
+  });
+
+  if (linkedVariantExists) {
+    throw ApiError(
+      409,
+      "Model cannot be deleted because variants are linked with it",
+    );
+  }
+
+  catalogModel.status = "INACTIVE";
+  catalogModel.isDeleted = true;
+
+  await catalogModel.save();
+
+  return null;
+};
+
+export const getCatalogModelOptionsService = async (query) => {
+  const filter = {
+    isDeleted: false,
+    status: query.status || "ACTIVE",
+  };
+
+  if (query.category) {
+    filter.category = query.category;
+  }
+
+  if (query.brand) {
+    filter.brand = query.brand;
+  }
+
+  if (query.excludeCatalogModelId) {
+    filter._id = {
+      $ne: query.excludeCatalogModelId,
+    };
+  }
+
+  return CatalogModel.find(filter)
+    .select("name category brand status")
+    .sort({ name: 1 })
+    .lean();
+};
+
+/*
+|--------------------------------------------------------------------------
+| Variant duplicate helper
+|--------------------------------------------------------------------------
+*/
+
+const ensureVariantNotDuplicate = async ({
+  name,
+  category,
+  brand,
+  catalogModel,
+  excludeId = null,
+}) => {
+  const filter = {
+    name: createExactRegex(name),
+    category,
+    brand,
+    catalogModel,
+    isDeleted: false,
+  };
+
+  if (excludeId) {
+    filter._id = {
+      $ne: excludeId,
+    };
+  }
+
+  const existingVariant = await Variant.findOne(filter);
+
+  if (existingVariant) {
+    throw ApiError(409, "Variant already exists for the selected model");
+  }
+};
+
+/*
+|--------------------------------------------------------------------------
+| Variant services
+|--------------------------------------------------------------------------
+*/
+
+export const createVariantService = async (payload) => {
+  await findCategoryOrFail(payload.category);
+
+  await validateBrandRelationship({
+    brandId: payload.brand,
+    categoryId: payload.category,
+  });
+
+  await validateCatalogModelRelationship({
+    catalogModelId: payload.catalogModel,
+    categoryId: payload.category,
+    brandId: payload.brand,
+  });
+
+  await ensureVariantNotDuplicate({
+    name: payload.name,
+    category: payload.category,
+    brand: payload.brand,
+    catalogModel: payload.catalogModel,
+  });
+
+  const variant = await Variant.create({
+    name: payload.name.trim(),
+    category: payload.category,
+    brand: payload.brand,
+    catalogModel: payload.catalogModel,
+    status: payload.status || "ACTIVE",
+  });
+
+  return Variant.findById(variant._id)
+    .populate("category", "name status")
+    .populate("brand", "name status brandLogo")
+    .populate("catalogModel", "name status")
+    .lean();
+};
+
+export const getVariantsService = async (query) => {
+  const { page, limit, skip } = getPagination(query);
+
+  const filter = {
+    isDeleted: false,
+  };
+
+  if (query.search) {
+    filter.name = {
+      $regex: escapeRegex(query.search),
+      $options: "i",
+    };
+  }
+
+  if (query.status) {
+    filter.status = query.status;
+  }
+
+  if (query.category) {
+    filter.category = query.category;
+  }
+
+  if (query.brand) {
+    filter.brand = query.brand;
+  }
+
+  if (query.catalogModel) {
+    filter.catalogModel = query.catalogModel;
+  }
+
+  const [items, totalItems] = await Promise.all([
+    Variant.find(filter)
+      .populate("category", "name status")
+      .populate("brand", "name status brandLogo")
+      .populate("catalogModel", "name status")
+      .sort(getSort(query))
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+
+    Variant.countDocuments(filter),
+  ]);
+
+  return createPaginationResponse({
+    items,
+    page,
+    limit,
+    totalItems,
+  });
+};
+
+export const getVariantByIdService = async (variantId) => {
+  const variant = await Variant.findOne({
+    _id: variantId,
+    isDeleted: false,
+  })
+    .populate("category", "name status categoryImage")
+    .populate("brand", "name status brandLogo")
+    .populate("catalogModel", "name status")
+    .lean();
+
+  if (!variant) {
+    throw ApiError(404, "Variant not found");
+  }
+
+  return variant;
+};
+
+export const updateVariantService = async (variantId, payload) => {
+  const variant = await findVariantOrFail(variantId);
+
+  const finalName =
+    payload.name !== undefined ? payload.name.trim() : variant.name;
+
+  const finalCategory =
+    payload.category !== undefined ? payload.category : variant.category;
+
+  const finalBrand =
+    payload.brand !== undefined ? payload.brand : variant.brand;
+
+  const finalCatalogModel =
+    payload.catalogModel !== undefined
+      ? payload.catalogModel
+      : variant.catalogModel;
+
+  await findCategoryOrFail(finalCategory);
+
+  await validateBrandRelationship({
+    brandId: finalBrand,
+    categoryId: finalCategory,
+  });
+
+  await validateCatalogModelRelationship({
+    catalogModelId: finalCatalogModel,
+    categoryId: finalCategory,
+    brandId: finalBrand,
+  });
+
+  await ensureVariantNotDuplicate({
+    name: finalName,
+    category: finalCategory,
+    brand: finalBrand,
+    catalogModel: finalCatalogModel,
+    excludeId: variantId,
+  });
+
+  if (payload.name !== undefined) {
+    variant.name = payload.name.trim();
+  }
+
+  if (payload.category !== undefined) {
+    variant.category = payload.category;
+  }
+
+  if (payload.brand !== undefined) {
+    variant.brand = payload.brand;
+  }
+
+  if (payload.catalogModel !== undefined) {
+    variant.catalogModel = payload.catalogModel;
+  }
+
+  await variant.save();
+
+  return Variant.findById(variant._id)
+    .populate("category", "name status")
+    .populate("brand", "name status brandLogo")
+    .populate("catalogModel", "name status")
+    .lean();
+};
+
+export const updateVariantStatusService = async (variantId, status) => {
+  const variant = await findVariantOrFail(variantId);
+
+  variant.status = status;
+  await variant.save();
+
+  return Variant.findById(variant._id)
+    .populate("category", "name status")
+    .populate("brand", "name status")
+    .populate("catalogModel", "name status")
+    .lean();
+};
+
+export const deleteVariantService = async (variantId) => {
+  const variant = await findVariantOrFail(variantId);
+
+  variant.status = "INACTIVE";
+  variant.isDeleted = true;
+
+  await variant.save();
+
+  return null;
+};
+
+export const getVariantOptionsService = async (query) => {
+  const filter = {
+    isDeleted: false,
+    status: query.status || "ACTIVE",
+  };
+
+  if (query.category) {
+    filter.category = query.category;
+  }
+
+  if (query.brand) {
+    filter.brand = query.brand;
+  }
+
+  if (query.catalogModel) {
+    filter.catalogModel = query.catalogModel;
+  }
+
+  if (query.excludeVariantId) {
+    filter._id = {
+      $ne: query.excludeVariantId,
+    };
+  }
+
+  return Variant.find(filter)
+    .select("name category brand catalogModel status")
+    .sort({ name: 1 })
+    .lean();
+};
+
+/*
+|--------------------------------------------------------------------------
+| Catalog overview
+|--------------------------------------------------------------------------
+*/
+
+export const getCatalogOverviewService = async () => {
+  const [
+    totalCategories,
+    activeCategories,
+    totalBrands,
+    activeBrands,
+    totalModels,
+    activeModels,
+    totalVariants,
+    activeVariants,
+  ] = await Promise.all([
+    Category.countDocuments({
+      isDeleted: false,
+    }),
+
+    Category.countDocuments({
+      isDeleted: false,
+      status: "ACTIVE",
+    }),
+
+    Brand.countDocuments({
+      isDeleted: false,
+    }),
+
+    Brand.countDocuments({
+      isDeleted: false,
+      status: "ACTIVE",
+    }),
+
+    CatalogModel.countDocuments({
+      isDeleted: false,
+    }),
+
+    CatalogModel.countDocuments({
+      isDeleted: false,
+      status: "ACTIVE",
+    }),
+
+    Variant.countDocuments({
+      isDeleted: false,
+    }),
+
+    Variant.countDocuments({
+      isDeleted: false,
+      status: "ACTIVE",
+    }),
+  ]);
+
+  return {
+    categories: {
+      total: totalCategories,
+      active: activeCategories,
+      inactive: totalCategories - activeCategories,
+    },
+
+    brands: {
+      total: totalBrands,
+      active: activeBrands,
+      inactive: totalBrands - activeBrands,
+    },
+
+    models: {
+      total: totalModels,
+      active: activeModels,
+      inactive: totalModels - activeModels,
+    },
+
+    variants: {
+      total: totalVariants,
+      active: activeVariants,
+      inactive: totalVariants - activeVariants,
+    },
+  };
+};

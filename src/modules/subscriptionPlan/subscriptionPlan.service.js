@@ -16,7 +16,6 @@ export const createSubscriptionPlanService = async (payload) => {
         "A plan with this name already exists in this category"
       );
     }
-
     const plan = await SubscriptionPlan.create(payload);
 
     return plan;

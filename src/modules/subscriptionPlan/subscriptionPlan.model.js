@@ -103,7 +103,6 @@ const subscriptionPlanSchema = new mongoose.Schema(
     versionKey: false,
   }
 );
-
 subscriptionPlanSchema.index(
   { planNameNormalized: 1, category: 1 },
   { unique: true }

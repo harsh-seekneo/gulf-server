@@ -55,6 +55,8 @@ export const createSubscriptionPlanSchema = Joi.object({
 
   smallAdsSpace: Joi.number().integer().min(0).allow(null),
 
+  features: Joi.array().items(Joi.string().trim().min(1).max(200)).default([]),
+
   pricingTiers: Joi.array().items(pricingTierSchema).min(1).required().messages({
     "array.min": "At least one pricing tier is required",
     "any.required": "Pricing tiers are required",
@@ -72,6 +74,7 @@ export const updateSubscriptionPlanSchema = Joi.object({
   homepageBanner: Joi.number().integer().min(0).allow(null),
   largeAdsSpace: Joi.number().integer().min(0).allow(null),
   smallAdsSpace: Joi.number().integer().min(0).allow(null),
+  features: Joi.array().items(Joi.string().trim().min(1).max(200)),
   pricingTiers: Joi.array().items(pricingTierSchema).min(1),
   status: Joi.string().valid("ACTIVE", "INACTIVE"),
 }).min(1);
@@ -93,6 +96,7 @@ export const bulkUpdateSubscriptionPlansSchema = Joi.object({
         homepageBanner: Joi.number().integer().min(0).allow(null),
         largeAdsSpace: Joi.number().integer().min(0).allow(null),
         smallAdsSpace: Joi.number().integer().min(0).allow(null),
+        features: Joi.array().items(Joi.string().trim().min(1).max(200)),
         status: Joi.string().valid("ACTIVE", "INACTIVE"),
         pricingTiers: Joi.array().items(pricingTierSchema).min(1).required(),
       })

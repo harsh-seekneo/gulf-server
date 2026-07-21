@@ -82,6 +82,11 @@ const subscriptionPlanSchema = new mongoose.Schema(
       type: Number,
       default: null,
     },
+    
+    features: {
+      type: [String],
+      default: [],
+    },
 
     pricingTiers: {
       type: [pricingTierSchema],

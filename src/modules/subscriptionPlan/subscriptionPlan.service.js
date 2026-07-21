@@ -166,3 +166,19 @@ export const bulkDeleteSubscriptionPlansService = async (ids) => {
     session.endSession();
   }
 };
+
+export const getPublicPlansByCategoryService = async (category) => {
+  try {
+    const plans = await SubscriptionPlan.find({
+      category,
+      status: "ACTIVE",
+    }).sort({ createdAt: 1 });
+
+    return plans;
+  } catch (error) {
+    console.error(
+      error.stack || "[subscriptionPlan.service.js: getPublicPlansByCategoryService] Unknown error"
+    );
+    throw error;
+  }
+};

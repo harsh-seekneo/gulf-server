@@ -8,8 +8,8 @@ import {
   MIDDLE_EAST_COUNTRIES,
   MIDDLE_EAST_COUNTRY_CODES,
   MOBILE_NATIONAL_LENGTHS,
-} from "../user/user.constants.js";
-import { serializeUser } from "../user/user.serializer.js";
+} from "../../../constant/user.constants.js";
+import { generateUserId, serializeUser } from "../../utils/user.utils.js";
 import ApiError from "../../utils/ApiError.js";
 import {
   sendPasswordResetOtpEmail,
@@ -26,7 +26,7 @@ const createAccessToken = (admin) => {
     process.env.JWT_ACCESS_SECRET,
     {
       expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || "15m",
-    }
+    },
   );
 };
 
@@ -39,7 +39,7 @@ const createRefreshToken = (admin) => {
     process.env.JWT_REFRESH_SECRET,
     {
       expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || "7d",
-    }
+    },
   );
 };
 
@@ -53,7 +53,7 @@ const createUserAccessToken = (user) => {
     process.env.JWT_ACCESS_SECRET,
     {
       expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || "15m",
-    }
+    },
   );
 };
 
@@ -66,7 +66,7 @@ const createUserRefreshToken = (user) => {
     process.env.JWT_REFRESH_SECRET,
     {
       expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || "7d",
-    }
+    },
   );
 };
 
@@ -102,7 +102,9 @@ const getCountryIsoByCode = (countryCode) => {
 };
 
 const parsePhoneContact = (contact) => {
-  const compactContact = String(contact || "").trim().replace(/[\s()-]/g, "");
+  const compactContact = String(contact || "")
+    .trim()
+    .replace(/[\s()-]/g, "");
   const normalizedContact = compactContact.startsWith("00")
     ? `+${compactContact.slice(2)}`
     : compactContact;
@@ -119,7 +121,7 @@ const parsePhoneContact = (contact) => {
     const countryIso = getCountryIsoByCode(countryCode);
     const phone = String(normalizedContact.slice(countryCode.length)).replace(
       /\D/g,
-      ""
+      "",
     );
     const expectedLength = MOBILE_NATIONAL_LENGTHS[countryIso];
 
@@ -288,7 +290,7 @@ export const refreshAdminTokenService = async (refreshToken) => {
 export const getAdminProfileService = async (adminId) => {
   try {
     const admin = await Admin.findById(adminId).select(
-      "name email role isActive lastLoginAt createdAt"
+      "name email role isActive lastLoginAt createdAt",
     );
 
     if (!admin) {
@@ -308,7 +310,9 @@ export const getAdminProfileService = async (adminId) => {
 
 export const registerUserService = async (payload) => {
   const normalizedEmail = payload.email.toLowerCase().trim();
+
   const expectedCode = `+${getCountryCallingCode(payload.countryIso)}`;
+
   const normalizedPhone = normalizePhone(payload.phone, payload.countryIso);
 
   if (payload.countryCode !== expectedCode) {
@@ -317,14 +321,18 @@ export const registerUserService = async (payload) => {
 
   const existingUser = await User.findOne({
     $or: [
-      { email: normalizedEmail },
+      {
+        email: normalizedEmail,
+      },
       {
         countryCode: payload.countryCode,
         countryIso: payload.countryIso,
         phone: normalizedPhone,
       },
     ],
-  });
+  })
+    .select("email phone")
+    .lean();
 
   if (existingUser?.email === normalizedEmail) {
     throw ApiError(409, "User already exists with this email");
@@ -336,20 +344,30 @@ export const registerUserService = async (payload) => {
 
   const emailVerificationToken = generateToken();
 
+  const userId = await generateUserId();
+
   const user = await User.create({
+    userId,
+
     fullName: payload.fullName.trim(),
     email: normalizedEmail,
+
     countryIso: payload.countryIso,
     countryCode: payload.countryCode,
     phone: normalizedPhone,
+
     accountType: "BUYER",
-    dealerProfile: {},
+
     password: payload.password,
+
     emailVerificationTokenHash: hashValue(emailVerificationToken),
+
     emailVerificationExpiresAt: addHours(24),
   });
 
-  const emailVerificationUrl = buildEmailVerificationUrl(emailVerificationToken);
+  const emailVerificationUrl = buildEmailVerificationUrl(
+    emailVerificationToken,
+  );
 
   await sendUserEmailVerification({
     to: user.email,
@@ -360,6 +378,7 @@ export const registerUserService = async (payload) => {
   return {
     user: serializeUser(user),
     emailVerificationUrl,
+
     ...getDevSecretPayload({
       emailVerificationToken,
     }),
@@ -422,23 +441,9 @@ export const refreshUserTokenService = async (refreshToken) => {
   };
 };
 
-export const getUserProfileService = async (userId) => {
-  const user = await User.findById(userId);
-
-  if (!user) {
-    throw ApiError(404, "User account not found");
-  }
-
-  if (!user.isActive) {
-    throw ApiError(403, "Your account is inactive");
-  }
-
-  return serializeUser(user);
-};
-
 export const sendEmailVerificationService = async ({ email }) => {
   const user = await User.findOne({ email: email.toLowerCase().trim() }).select(
-    "+emailVerificationTokenHash +emailVerificationExpiresAt"
+    "+emailVerificationTokenHash +emailVerificationExpiresAt",
   );
 
   if (!user) {
@@ -494,7 +499,11 @@ export const verifyEmailService = async ({ token }) => {
   };
 };
 
-export const sendPhoneOtpService = async ({ countryIso, countryCode, phone }) => {
+export const sendPhoneOtpService = async ({
+  countryIso,
+  countryCode,
+  phone,
+}) => {
   const normalizedPhone = normalizePhone(phone, countryIso);
   const user = await User.findOne({
     countryIso,
@@ -523,7 +532,10 @@ export const sendPhoneOtpService = async ({ countryIso, countryCode, phone }) =>
   user.phoneOtpExpiresAt = addMinutes(10);
   await user.save();
 
-  console.info(`[user auth] Phone OTP for ${countryCode}${normalizedPhone}:`, otp);
+  console.info(
+    `[user auth] Phone OTP for ${countryCode}${normalizedPhone}:`,
+    otp,
+  );
 
   return {
     user: serializeUser(user),

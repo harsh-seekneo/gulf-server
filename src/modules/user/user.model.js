@@ -4,10 +4,18 @@ import {
   MIDDLE_EAST_COUNTRY_CODES,
   MIDDLE_EAST_COUNTRY_ISOS,
   USER_ACCOUNT_TYPES,
-} from "./user.constants.js";
+} from "../../../constant/user.constants.js";
 
 const userSchema = new mongoose.Schema(
   {
+    userId: {
+      type: String,
+      required: true,
+      unique: true,
+      immutable: true,
+      uppercase: true,
+      trim: true,
+    },
     fullName: {
       type: String,
       required: true,
@@ -51,21 +59,6 @@ const userSchema = new mongoose.Schema(
       default: "BUYER",
     },
 
-    dealerProfile: {
-      businessName: {
-        type: String,
-        trim: true,
-        maxlength: 120,
-        default: "",
-      },
-      tradeLicenseNumber: {
-        type: String,
-        trim: true,
-        maxlength: 80,
-        default: "",
-      },
-    },
-
     password: {
       type: String,
       required: true,
@@ -75,6 +68,24 @@ const userSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+
+    blockedAt: {
+      type: Date,
+      default: null,
+    },
+
+    blockedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
+
+    blockReason: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+      default: "",
     },
 
     isEmailVerified: {

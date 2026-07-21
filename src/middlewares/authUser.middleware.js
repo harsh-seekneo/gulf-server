@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
 
 import User from "../modules/user/user.model.js";
-import { serializeUser } from "../modules/user/user.serializer.js";
+import { serializeUser } from "../utils/user.utils.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 

@@ -8,6 +8,7 @@ import { errorHandler } from "./middlewares/error.middleware.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import adminRoutes from "./modules/admin/admin.routes.js";
 import adminCatalogRoutes from "./modules/catalog/routes/catalog.admin.routes.js";
+import adminUserRoutes from "./modules/user/user.router.js";
 import path from "path";
 
 import subscriptionPlanRoutes from "./modules/subscriptionPlan/subscriptionPlan.routes.js";
@@ -39,10 +40,12 @@ app.get("/health", (req, res) => {
 
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/admin", adminRoutes);
+app.use("/api/v1/admin", adminUserRoutes);
 app.use("/api/v1/admin/catalog", adminCatalogRoutes);
 app.use("/api/v1/admin/subscription-plans", subscriptionPlanRoutes);
 app.use("/api/v1/admin/seo", seoRoutes);
 app.use("/api/v1/admin/career", careerRoutes);
+
 
 // This must always be last.
 app.use(errorHandler);

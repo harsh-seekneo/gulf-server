@@ -5,7 +5,6 @@ import asyncHandler from "../../utils/asyncHandler.js";
 import {
   forgotPasswordService,
   getAdminProfileService,
-  getUserProfileService,
   loginAdminService,
   loginUserService,
   refreshUserTokenService,
@@ -164,12 +163,6 @@ export const logoutUser = asyncHandler(async (req, res) => {
   });
 
   return ApiResponse(res, 200, null, "User logged out successfully");
-});
-
-export const getCurrentUser = asyncHandler(async (req, res) => {
-  const user = await getUserProfileService(req.user._id);
-
-  return ApiResponse(res, 200, { user }, "User profile fetched successfully");
 });
 
 export const forgotPassword = asyncHandler(async (req, res) => {

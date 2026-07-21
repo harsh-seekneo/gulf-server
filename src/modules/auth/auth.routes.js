@@ -3,7 +3,6 @@ import { Router } from "express";
 import {
   forgotPassword,
   getCurrentAdmin,
-  getCurrentUser,
   loginAdmin,
   loginUser,
   logoutAdmin,
@@ -53,8 +52,6 @@ router.post("/user/login", validateRequest(loginUserSchema), loginUser);
 router.post("/user/refresh-token", refreshUserToken);
 
 router.post("/user/logout", logoutUser);
-
-router.get("/user/me", authenticateUser, getCurrentUser);
 
 router.post(
   "/user/forgot-password",

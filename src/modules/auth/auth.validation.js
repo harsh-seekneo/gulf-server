@@ -4,7 +4,7 @@ import {
   MIDDLE_EAST_COUNTRY_CODES,
   MIDDLE_EAST_COUNTRY_ISOS,
   MOBILE_NATIONAL_LENGTHS,
-} from "../user/user.constants.js";
+} from "../../../constant/user.constants.js";
 
 const passwordRule = Joi.string()
   .min(8)
@@ -125,8 +125,6 @@ export const registerUserSchema = Joi.object({
   phone: phoneRule,
 
   accountType: Joi.any().strip(),
-
-  dealerProfile: Joi.any().strip(),
 
   password: passwordRule,
 

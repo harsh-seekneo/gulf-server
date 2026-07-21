@@ -98,18 +98,18 @@ export const registerUser = asyncHandler(async (req, res) => {
   const payload = req.validated?.body || req.body;
   const result = await registerUserService(payload);
 
-  res.cookie(
-    "userRefreshToken",
-    result.refreshToken,
-    getRefreshTokenCookieOptions()
-  );
+  res.clearCookie("userRefreshToken", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+    path: "/",
+  });
 
   return ApiResponse(
     res,
     201,
     {
       user: result.user,
-      accessToken: result.accessToken,
       emailVerificationUrl: result.emailVerificationUrl,
       emailVerificationToken: result.emailVerificationToken,
     },

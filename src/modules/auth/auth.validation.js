@@ -1,9 +1,9 @@
 import Joi from "joi";
 import { getCountryCallingCode } from "libphonenumber-js";
-import { parsePhoneNumberFromString } from "libphonenumber-js/max";
 import {
   MIDDLE_EAST_COUNTRY_CODES,
   MIDDLE_EAST_COUNTRY_ISOS,
+  MOBILE_NATIONAL_LENGTHS,
 } from "../user/user.constants.js";
 
 const passwordRule = Joi.string()
@@ -32,17 +32,14 @@ const phoneRule = Joi.string()
       return helpers.error("phone.country");
     }
 
-    const phoneNumber = parsePhoneNumberFromString(value, countryIso);
-    const phoneType = phoneNumber?.getType();
+    const phone = String(value || "").replace(/\D/g, "");
+    const expectedLength = MOBILE_NATIONAL_LENGTHS[countryIso];
 
-    if (
-      !phoneNumber?.isValid() ||
-      !["MOBILE", "FIXED_LINE_OR_MOBILE"].includes(phoneType)
-    ) {
+    if (!expectedLength || phone.length !== expectedLength) {
       return helpers.error("phone.invalid");
     }
 
-    return phoneNumber.nationalNumber;
+    return phone;
   })
   .required()
   .messages({
@@ -50,7 +47,7 @@ const phoneRule = Joi.string()
     "string.min": "Please provide a valid phone number",
     "string.max": "Phone number cannot exceed 30 characters",
     "phone.country": "Country is required before phone validation",
-    "phone.invalid": "Please provide a valid mobile number for the country",
+    "phone.invalid": "Phone number length does not match selected country",
     "any.required": "Phone number is required",
   });
 

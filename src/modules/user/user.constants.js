@@ -22,4 +22,20 @@ export const MIDDLE_EAST_COUNTRY_ISOS = MIDDLE_EAST_COUNTRIES.map(
   (country) => country.iso2
 );
 
+export const MOBILE_NATIONAL_LENGTHS = {
+  AE: 9,
+  BH: 8,
+  EG: 10,
+  IQ: 10,
+  JO: 9,
+  KW: 8,
+  LB: 8,
+  OM: 8,
+  PS: 9,
+  QA: 8,
+  SA: 9,
+  TR: 10,
+  YE: 9,
+};
+
 export const USER_ACCOUNT_TYPES = ["BUYER", "INDIVIDUAL_SELLER", "DEALER"];

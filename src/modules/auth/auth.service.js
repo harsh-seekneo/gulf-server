@@ -1,15 +1,13 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
-import {
-  getCountryCallingCode,
-} from "libphonenumber-js";
-import { parsePhoneNumberFromString } from "libphonenumber-js/max";
+import { getCountryCallingCode } from "libphonenumber-js";
 
 import Admin from "../admin/admin.model.js";
 import User from "../user/user.model.js";
 import {
   MIDDLE_EAST_COUNTRIES,
   MIDDLE_EAST_COUNTRY_CODES,
+  MOBILE_NATIONAL_LENGTHS,
 } from "../user/user.constants.js";
 import { serializeUser } from "../user/user.serializer.js";
 import ApiError from "../../utils/ApiError.js";
@@ -88,17 +86,14 @@ const addMinutes = (minutes) => new Date(Date.now() + minutes * 60 * 1000);
 const addHours = (hours) => new Date(Date.now() + hours * 60 * 60 * 1000);
 
 const normalizePhone = (phone, countryIso) => {
-  const phoneNumber = parsePhoneNumberFromString(phone, countryIso);
-  const phoneType = phoneNumber?.getType();
+  const normalizedPhone = String(phone || "").replace(/\D/g, "");
+  const expectedLength = MOBILE_NATIONAL_LENGTHS[countryIso];
 
-  if (
-    !phoneNumber?.isValid() ||
-    !["MOBILE", "FIXED_LINE_OR_MOBILE"].includes(phoneType)
-  ) {
-    throw ApiError(400, "Please provide a valid mobile number for the country");
+  if (!expectedLength || normalizedPhone.length !== expectedLength) {
+    throw ApiError(400, "Phone number length does not match selected country");
   }
 
-  return phoneNumber.nationalNumber;
+  return normalizedPhone;
 };
 
 const getCountryIsoByCode = (countryCode) => {
@@ -122,16 +117,20 @@ const parsePhoneContact = (contact) => {
     }
 
     const countryIso = getCountryIsoByCode(countryCode);
-    const phoneNumber = parsePhoneNumberFromString(normalizedContact);
+    const phone = String(normalizedContact.slice(countryCode.length)).replace(
+      /\D/g,
+      ""
+    );
+    const expectedLength = MOBILE_NATIONAL_LENGTHS[countryIso];
 
-    if (!countryIso || !phoneNumber?.isValid()) {
+    if (!countryIso || !expectedLength || phone.length !== expectedLength) {
       throw ApiError(400, "Please provide a valid phone number");
     }
 
     return {
       countryIso,
       countryCode,
-      phone: phoneNumber.nationalNumber,
+      phone,
     };
   }
 
@@ -190,6 +189,10 @@ const assertUserCanAuthenticate = (user) => {
 
   if (!user.isActive) {
     throw ApiError(403, "Your account is inactive");
+  }
+
+  if (!user.isEmailVerified) {
+    throw ApiError(403, "Please verify your email before signing in");
   }
 };
 
@@ -346,8 +349,6 @@ export const registerUserService = async (payload) => {
     emailVerificationExpiresAt: addHours(24),
   });
 
-  const accessToken = createUserAccessToken(user);
-  const refreshToken = createUserRefreshToken(user);
   const emailVerificationUrl = buildEmailVerificationUrl(emailVerificationToken);
 
   await sendUserEmailVerification({
@@ -358,8 +359,6 @@ export const registerUserService = async (payload) => {
 
   return {
     user: serializeUser(user),
-    accessToken,
-    refreshToken,
     emailVerificationUrl,
     ...getDevSecretPayload({
       emailVerificationToken,

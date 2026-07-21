@@ -11,6 +11,7 @@ import adminCatalogRoutes from "./modules/catalog/routes/catalog.admin.routes.js
 import path from "path";
 
 import subscriptionPlanRoutes from "./modules/subscriptionPlan/subscriptionPlan.routes.js";
+import subscriptionPlanPublicRoutes from "./modules/subscriptionPlan/subscriptionPlan.public.routes.js";
 import seoRoutes from "./modules/seo/seo.routes.js";
 import careerRoutes from "./modules/career/career.routes.js";
 
@@ -41,8 +42,10 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/admin/catalog", adminCatalogRoutes);
 app.use("/api/v1/admin/subscription-plans", subscriptionPlanRoutes);
+app.use("/api/v1/subscription-plans", subscriptionPlanPublicRoutes);
 app.use("/api/v1/admin/seo", seoRoutes);
 app.use("/api/v1/admin/career", careerRoutes);
+
 
 // This must always be last.
 app.use(errorHandler);

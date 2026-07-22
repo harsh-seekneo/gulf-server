@@ -15,6 +15,7 @@ import subscriptionPlanRoutes from "./modules/subscriptionPlan/subscriptionPlan.
 import subscriptionPlanPublicRoutes from "./modules/subscriptionPlan/subscriptionPlan.public.routes.js";
 import seoRoutes from "./modules/seo/seo.routes.js";
 import careerRoutes from "./modules/career/career.routes.js";
+import userSubscriptionRoutes from "./modules/userSubscription/userSubscription.routes.js";
 
 const app = express();
 
@@ -47,6 +48,7 @@ app.use("/api/v1/admin/subscription-plans", subscriptionPlanRoutes);
 app.use("/api/v1/subscription-plans", subscriptionPlanPublicRoutes);
 app.use("/api/v1/admin/seo", seoRoutes);
 app.use("/api/v1/admin/career", careerRoutes);
+app.use("/api/v1/user-subscriptions", userSubscriptionRoutes);
 
 
 // This must always be last.

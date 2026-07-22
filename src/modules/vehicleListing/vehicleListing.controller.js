@@ -1,0 +1,100 @@
+import ApiResponse from "../../utils/ApiResponse.js";
+import asyncHandler from "../../utils/asyncHandler.js";
+
+import {
+  createDraftListingService,
+  getListingByIdService,
+  getMyListingsService,
+  saveListingStepService,
+  saveListingPlanStepService,
+  saveListingMediaStepService,
+  saveAsDraftService,
+  submitListingService,
+  deleteDraftListingService,
+} from "./vehicleListing.service.js";
+
+export const createDraftListing = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+
+  const listing = await createDraftListingService(userId);
+
+  return ApiResponse(res, 201, listing, "Draft listing created successfully");
+});
+
+export const getListingById = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await getListingByIdService(listingId, userId);
+
+  return ApiResponse(res, 200, listing, "Listing fetched successfully");
+});
+
+export const getMyListings = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+
+  const result = await getMyListingsService(userId, req.validated.query);
+
+  return ApiResponse(res, 200, result, "Listings fetched successfully");
+});
+
+export const saveListingStep = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+  const { step } = req.validated.params;
+
+  let listing;
+
+  if (Number(step) === 3) {
+    listing = await saveListingPlanStepService(listingId, userId, req.validated.body);
+  } else {
+    listing = await saveListingStepService(
+      listingId,
+      userId,
+      Number(step),
+      req.validated.body
+    );
+  }
+
+  return ApiResponse(res, 200, listing, "Step saved successfully");
+});
+
+export const saveListingMediaStep = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await saveListingMediaStepService(listingId, userId, {
+    featuredImage: req.uploadedFeaturedImage || undefined,
+    images: req.uploadedImages || [],
+    video: req.uploadedVideo || undefined,
+  });
+
+  return ApiResponse(res, 200, listing, "Media saved successfully");
+});
+
+export const saveAsDraft = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await saveAsDraftService(listingId, userId);
+
+  return ApiResponse(res, 200, listing, "Listing saved as draft");
+});
+
+export const submitListing = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await submitListingService(listingId, userId);
+
+  return ApiResponse(res, 201, listing, "Listing submitted for review successfully");
+});
+
+export const deleteDraftListing = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  await deleteDraftListingService(listingId, userId);
+
+  return ApiResponse(res, 200, null, "Draft deleted successfully");
+});

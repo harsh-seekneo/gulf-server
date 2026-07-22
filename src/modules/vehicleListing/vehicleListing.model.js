@@ -1,0 +1,184 @@
+import mongoose from "mongoose";
+
+const { Schema, model } = mongoose;
+
+const imageSchema = new Schema(
+  { url: { type: String, default: null }, key: { type: String, default: null } },
+  { _id: false }
+);
+
+const vehicleInfoSchema = new Schema(
+  {
+    title: { type: String, trim: true, default: null },
+    brand: { type: Schema.Types.ObjectId, ref: "Brand", default: null },
+    catalogModel: { type: Schema.Types.ObjectId, ref: "CatalogModel", default: null },
+    variantTrim: { type: String, trim: true, default: null },
+    manufacturingYear: { type: Number, default: null },
+    bodyType: { type: String, trim: true, default: null },
+    fuelType: { type: String, trim: true, default: null },
+    transmission: { type: String, trim: true, default: null },
+    engineCapacity: { type: String, trim: true, default: null },
+    mileage: { type: Number, default: null },
+    exteriorColor: { type: String, trim: true, default: null },
+    interiorColor: { type: String, trim: true, default: null },
+    vinNumber: { type: String, trim: true, uppercase: true, default: null },
+  },
+  { _id: false }
+);
+
+const specsSchema = new Schema(
+  {
+    driveType: { type: String, trim: true, default: null },
+    engineType: { type: String, trim: true, default: null },
+    horsepower: { type: Number, default: null },
+    numberOfCylinders: { type: Number, default: null },
+    doors: { type: Number, default: null },
+    seats: { type: Number, default: null },
+    steeringSide: { type: String, enum: ["LEFT", "RIGHT"], default: null },
+    vehicleClass: { type: String, trim: true, default: null },
+    registrationNumber: { type: String, trim: true, default: null },
+    previousOwners: { type: Number, default: null },
+    hasServiceHistory: { type: Boolean, default: null },
+    hasAccidentHistory: { type: Boolean, default: null },
+    hasWarranty: { type: Boolean, default: null },
+    numberOfKeys: { type: Number, default: null },
+    isGccSpecs: { type: Boolean, default: false },
+    isImported: { type: Boolean, default: false },
+    hasOriginalPaint: { type: Boolean, default: true },
+  },
+  { _id: false }
+);
+
+const featuresSchema = new Schema(
+  {
+    comfort: { type: [String], default: [] },
+    safety: { type: [String], default: [] },
+    exterior: { type: [String], default: [] },
+    performance: { type: [String], default: [] },
+  },
+  { _id: false }
+);
+
+const mediaSchema = new Schema(
+  {
+    featuredImage: { type: imageSchema, default: null },
+    images: { type: [imageSchema], default: [] },
+    video: { type: imageSchema, default: null },
+  },
+  { _id: false }
+);
+
+const locationSchema = new Schema(
+  {
+    country: { type: String, trim: true, default: null },
+    governorate: { type: String, trim: true, default: null },
+    city: { type: String, trim: true, default: null },
+    showPhoneNumber: { type: Boolean, default: true },
+    showWhatsappNumber: { type: Boolean, default: true },
+  },
+  { _id: false }
+);
+
+const pricingSchema = new Schema(
+  {
+    price: { type: Number, default: null },
+    isNegotiable: { type: Boolean, default: false },
+  },
+  { _id: false }
+);
+
+// Copied from the plan at the moment it's selected in Step 3.
+// This is the enforcement anchor — every later step validates
+// against THIS snapshot, never a live subscription lookup.
+const planLimitsSnapshotSchema = new Schema(
+  {
+    planNameSnapshot: { type: String, default: null },
+    listingDurationSnapshot: { type: String, default: null },
+    maxPhotosSnapshot: { type: Number, default: null },
+    maxVideosSnapshot: { type: Number, default: null },
+    priceSnapshot: { type: Number, default: null },
+  },
+  { _id: false }
+);
+
+const addOnSchema = new Schema(
+  {
+    subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", required: true },
+    planNameSnapshot: { type: String, required: true },
+    priceSnapshot: { type: Number, required: true },
+  },
+  { _id: false }
+);
+
+const vehicleListingSchema = new Schema(
+  {
+    owner: { type: Schema.Types.ObjectId, ref: "User", required: true },
+
+    listingId: { type: String, unique: true, required: true },
+
+    status: {
+      type: String,
+      enum: ["DRAFT", "PENDING_REVIEW", "PUBLISHED", "REJECTED", "EXPIRED"],
+      default: "DRAFT",
+    },
+
+    currentStep: { type: Number, default: 1, min: 1, max: 11 },
+
+    // Step 1
+    category: { type: Schema.Types.ObjectId, ref: "Category", default: null },
+
+    // Step 2
+    listingType: { type: String, enum: ["SALE", "RENT"], default: null },
+    condition: { type: String, enum: ["NEW", "USED", "CERTIFIED"], default: null },
+
+    // Step 3
+    subscriptionUsed: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
+    planLimitsSnapshot: { type: planLimitsSnapshotSchema, default: null },
+    addOns: { type: [addOnSchema], default: [] },
+
+    // Step 4
+    vehicleInfo: { type: vehicleInfoSchema, default: () => ({}) },
+
+    // Step 5
+    specs: { type: specsSchema, default: () => ({}) },
+
+    // Step 6
+    features: { type: featuresSchema, default: () => ({}) },
+
+    // Step 7
+    media: { type: mediaSchema, default: () => ({}) },
+
+    // Step 8
+    location: { type: locationSchema, default: () => ({}) },
+
+    // Step 9
+    pricing: { type: pricingSchema, default: () => ({}) },
+
+    // Step 10/11
+    submittedAt: { type: Date, default: null },
+    publishedAt: { type: Date, default: null },
+    expiresAt: { type: Date, default: null },
+    rejectionReason: { type: String, default: null },
+
+    isDeleted: { type: Boolean, default: false, select: false },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+vehicleListingSchema.index({ owner: 1, status: 1 });
+vehicleListingSchema.index(
+  { "vehicleInfo.vinNumber": 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      "vehicleInfo.vinNumber": { $type: "string" },
+      status: { $ne: "DRAFT" },
+    },
+  }
+);
+
+const VehicleListing = model("VehicleListing", vehicleListingSchema);
+
+export default VehicleListing;

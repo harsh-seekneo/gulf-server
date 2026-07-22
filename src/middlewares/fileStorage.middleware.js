@@ -64,3 +64,79 @@ export const cleanupUploadedFileOnError = async (
 
   return next(error);
 };
+
+/**
+ * Uploads multiple files received from Multer's .fields() config
+ * to permanent storage. Used for Step 7 (featuredImage + images[] + video).
+ *
+ * Multer must run before this middleware so req.files is available.
+ *
+ * Uploaded file info will be available as:
+ * req.uploadedFeaturedImage, req.uploadedImages (array), req.uploadedVideo
+ */
+export const uploadMultipleFiles =
+  ({ folder }) =>
+  async (req, res, next) => {
+    try {
+      if (!folder) {
+        throw new Error("Storage folder is required in uploadMultipleFiles middleware");
+      }
+
+      const files = req.files || {};
+
+      if (files.featuredImage?.[0]) {
+        req.uploadedFeaturedImage = await uploadFile({
+          file: files.featuredImage[0],
+          folder,
+        });
+      }
+
+      if (files.images?.length) {
+        req.uploadedImages = await Promise.all(
+          files.images.map((file) => uploadFile({ file, folder }))
+        );
+      }
+
+      if (files.video?.[0]) {
+        req.uploadedVideo = await uploadFile({
+          file: files.video[0],
+          folder: `${folder}/videos`,
+        });
+      }
+
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+/**
+ * Cleanup for uploadMultipleFiles — deletes any of the newly
+ * uploaded files (featuredImage/images/video) if something
+ * downstream fails. Must be registered after all routes.
+ */
+export const cleanupMultipleUploadsOnError = async (error, req, res, next) => {
+  const keysToDelete = [];
+
+  if (req.uploadedFeaturedImage?.key) {
+    keysToDelete.push(req.uploadedFeaturedImage.key);
+  }
+
+  if (req.uploadedImages?.length) {
+    keysToDelete.push(...req.uploadedImages.map((image) => image.key).filter(Boolean));
+  }
+
+  if (req.uploadedVideo?.key) {
+    keysToDelete.push(req.uploadedVideo.key);
+  }
+
+  await Promise.all(
+    keysToDelete.map((key) =>
+      deleteFile(key).catch((cleanupError) => {
+        console.error("[cleanupMultipleUploadsOnError]", cleanupError);
+      })
+    )
+  );
+
+  return next(error);
+};

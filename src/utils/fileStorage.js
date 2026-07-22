@@ -1,20 +1,42 @@
 import crypto from "crypto";
-import fs from "fs/promises";
 import path from "path";
+
+import {
+  S3Client,
+  PutObjectCommand,
+  DeleteObjectCommand,
+} from "@aws-sdk/client-s3";
 
 import ApiError from "../utils/ApiError.js";
 
-const PUBLIC_DIRECTORY = path.resolve(
-  process.cwd(),
-  "public"
-);
+let s3ClientInstance = null;
+
+const getS3Client = () => {
+  if (!s3ClientInstance) {
+    s3ClientInstance = new S3Client({
+      region: process.env.AWS_REGION,
+      credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+      },
+    });
+  }
+
+  return s3ClientInstance;
+};
+
+const getBucketName = () => {
+  const bucketName = process.env.S3_BUCKET_NAME;
+
+  if (!bucketName) {
+    throw new ApiError(500, "S3_BUCKET_NAME is not configured");
+  }
+
+  return bucketName;
+};
 
 const getFileExtension = (fileName = "") => {
-  const extension = path
-    .extname(fileName)
-    .replace(".", "")
-    .toLowerCase();
-
+  const extension = path.extname(fileName).replace(".", "").toLowerCase();
   return extension || "jpg";
 };
 
@@ -32,73 +54,41 @@ const normalizeFileKey = (key = "") => {
     .replace(/\.\./g, "");
 };
 
-const getPublicBaseUrl = () => {
-  const baseUrl =
-    process.env.PUBLIC_FILE_BASE_URL ||
-    process.env.SERVER_BASE_URL;
-
-  if (!baseUrl) {
-    throw new ApiError(
-      500,
-      "PUBLIC_FILE_BASE_URL is not configured"
-    );
-  }
-
-  return baseUrl.replace(/\/$/, "");
+const getPublicUrl = (key) => {
+  return `https://${getBucketName()}.s3.${process.env.AWS_REGION}.amazonaws.com/${key}`;
 };
 
-export const uploadFile = async ({
-  file,
-  folder,
-}) => {
+export const uploadFile = async ({ file, folder }) => {
   if (!file?.buffer) {
-    throw new ApiError(
-      400,
-      "Valid image file is required"
-    );
+    throw new ApiError(400, "Valid image file is required");
   }
 
-  const normalizedFolder =
-    normalizeFolder(folder);
+  const normalizedFolder = normalizeFolder(folder);
 
   if (!normalizedFolder) {
-    throw new ApiError(
-      400,
-      "Valid upload folder is required"
-    );
+    throw new ApiError(400, "Valid upload folder is required");
   }
 
-  const extension = getFileExtension(
-    file.originalname
-  );
-
+  const extension = getFileExtension(file.originalname);
   const uniqueName = `${Date.now()}-${crypto.randomUUID()}.${extension}`;
-
   const key = `${normalizedFolder}/${uniqueName}`;
 
-  const uploadDirectory = path.join(
-    PUBLIC_DIRECTORY,
-    normalizedFolder
-  );
-
-  const absoluteFilePath = path.join(
-    PUBLIC_DIRECTORY,
-    key
-  );
-
-  await fs.mkdir(uploadDirectory, {
-    recursive: true,
-  });
-
-  await fs.writeFile(
-    absoluteFilePath,
-    file.buffer
-  );
-
-  const baseUrl = getPublicBaseUrl();
+  try {
+    await getS3Client().send(
+      new PutObjectCommand({
+        Bucket: getBucketName(),
+        Key: key,
+        Body: file.buffer,
+        ContentType: file.mimetype,
+      })
+    );
+  } catch (error) {
+    console.error("[fileStorage.js: uploadFile]", error);
+    throw new ApiError(500, "Failed to upload file to storage");
+  }
 
   return {
-    url: `${baseUrl}/${key}`,
+    url: getPublicUrl(key),
     key,
   };
 };
@@ -108,53 +98,26 @@ export const deleteFile = async (key) => {
     return;
   }
 
-  const normalizedKey =
-    normalizeFileKey(key);
+  const normalizedKey = normalizeFileKey(key);
 
   if (!normalizedKey) {
     return;
   }
 
-  const absoluteFilePath = path.resolve(
-    PUBLIC_DIRECTORY,
-    normalizedKey
-  );
-
-  /*
-   * Prevent deletion of files outside
-   * the project's public directory.
-   */
-  if (
-    !absoluteFilePath.startsWith(
-      `${PUBLIC_DIRECTORY}${path.sep}`
-    )
-  ) {
-    throw new ApiError(
-      400,
-      "Invalid file key"
-    );
-  }
-
   try {
-    await fs.unlink(absoluteFilePath);
+    await getS3Client().send(
+      new DeleteObjectCommand({
+        Bucket: getBucketName(),
+        Key: normalizedKey,
+      })
+    );
   } catch (error) {
-    if (error.code === "ENOENT") {
-      return;
-    }
-
-    throw error;
+    console.error("[fileStorage.js: deleteFile]", error);
   }
 };
 
-export const replaceFile = async ({
-  file,
-  folder,
-  oldKey,
-}) => {
-  const newFile = await uploadFile({
-    file,
-    folder,
-  });
+export const replaceFile = async ({ file, folder, oldKey }) => {
+  const newFile = await uploadFile({ file, folder });
 
   if (oldKey) {
     try {

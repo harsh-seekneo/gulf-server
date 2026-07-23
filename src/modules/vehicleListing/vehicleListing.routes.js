@@ -24,6 +24,7 @@ import {
   saveAsDraft,
   submitListing,
   deleteDraftListing,
+  toggleListingActive,
 } from "./vehicleListing.controller.js";
 
 const router = Router();
@@ -44,6 +45,12 @@ router.delete(
   "/:listingId",
   validateRequest(vehicleListingIdParamSchema, "params"),
   deleteDraftListing
+);
+
+router.patch(
+  "/:listingId/toggle-active",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  toggleListingActive
 );
 
 router.patch(

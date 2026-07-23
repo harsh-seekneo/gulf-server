@@ -121,6 +121,10 @@ const vehicleListingSchema = new Schema(
       enum: ["DRAFT", "PENDING_REVIEW", "PUBLISHED", "REJECTED", "EXPIRED"],
       default: "DRAFT",
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
 
     currentStep: { type: Number, default: 1, min: 1, max: 11 },
 

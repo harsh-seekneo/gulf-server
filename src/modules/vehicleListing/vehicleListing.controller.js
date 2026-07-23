@@ -11,6 +11,7 @@ import {
   saveAsDraftService,
   submitListingService,
   deleteDraftListingService,
+  toggleListingActiveService,
 } from "./vehicleListing.service.js";
 
 export const createDraftListing = asyncHandler(async (req, res) => {
@@ -102,4 +103,18 @@ export const deleteDraftListing = asyncHandler(async (req, res) => {
   await deleteDraftListingService(listingId, userId);
 
   return ApiResponse(res, 200, null, "Draft deleted successfully");
+});
+
+export const toggleListingActive = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await toggleListingActiveService(listingId, userId);
+
+  return ApiResponse(
+    res,
+    200,
+    listing,
+    `Listing ${listing.isActive ? "activated" : "deactivated"} successfully`
+  );
 });

@@ -485,3 +485,25 @@ export const deleteDraftListingService = async (listingId, userId) => {
 
   return null;
 };
+
+export const toggleListingActiveService = async (listingId, userId) => {
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    owner: userId,
+    isDeleted: false,
+  });
+
+  if (!listing) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  if (listing.status !== "PUBLISHED") {
+    throw ApiError(400, "Only published listings can be activated or deactivated");
+  }
+
+  listing.isActive = !listing.isActive;
+
+  await listing.save();
+
+  return listing;
+};

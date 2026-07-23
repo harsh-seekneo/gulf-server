@@ -149,3 +149,14 @@ export const listQuerySchema = Joi.object({
     "EXPIRED"
   ),
 });
+
+export const listingIdWithStepParamSchema = Joi.object({
+  listingId: objectId.required().messages({
+    "any.required": "Listing id is required",
+  }),
+  step: Joi.number().integer().min(1).max(11).required().messages({
+    "any.required": "Step number is required",
+    "number.min": "Invalid step number",
+    "number.max": "Invalid step number",
+  }),
+});

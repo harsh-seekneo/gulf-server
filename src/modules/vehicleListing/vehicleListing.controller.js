@@ -63,10 +63,15 @@ export const saveListingMediaStep = asyncHandler(async (req, res) => {
   const userId = req.user._id;
   const { listingId } = req.validated.params;
 
+  const removedImageKeys = req.body?.removedImageKeys
+    ? JSON.parse(req.body.removedImageKeys)
+    : [];
+
   const listing = await saveListingMediaStepService(listingId, userId, {
     featuredImage: req.uploadedFeaturedImage || undefined,
     images: req.uploadedImages || [],
     video: req.uploadedVideo || undefined,
+    removedImageKeys,
   });
 
   return ApiResponse(res, 200, listing, "Media saved successfully");

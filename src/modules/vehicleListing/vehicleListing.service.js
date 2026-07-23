@@ -56,7 +56,20 @@ export const createDraftListingService = async (userId) => {
 |--------------------------------------------------------------------------
 */
 export const getListingByIdService = async (listingId, userId) => {
-  return findOwnedDraftOrFail(listingId, userId);
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    owner: userId,
+    isDeleted: false,
+  })
+    .populate("category", "name parentCategory categoryImage")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name");
+
+  if (!listing) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  return listing;
 };
 
 /*
@@ -184,7 +197,10 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
 
   await listing.save();
 
-  return listing;
+  return VehicleListing.findById(listing._id)
+    .populate("category", "name parentCategory categoryImage")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name");
 };
 
 /*
@@ -265,7 +281,10 @@ export const saveListingPlanStepService = async (
 
   await listing.save();
 
-  return listing;
+  return VehicleListing.findById(listing._id)
+    .populate("category", "name parentCategory categoryImage")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name");
 };
 
 /*
@@ -276,7 +295,7 @@ export const saveListingPlanStepService = async (
 export const saveListingMediaStepService = async (
   listingId,
   userId,
-  { featuredImage, images = [], video }
+  { featuredImage, images = [], video, removedImageKeys = [] }
 ) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
 
@@ -291,7 +310,17 @@ export const saveListingMediaStepService = async (
   const maxPhotos = listing.planLimitsSnapshot.maxPhotosSnapshot;
   const maxVideos = listing.planLimitsSnapshot.maxVideosSnapshot;
 
-  if (maxPhotos !== null && maxPhotos !== undefined && images.length > maxPhotos) {
+  const remainingExistingImages = (listing.media.images || []).filter(
+    (image) => !removedImageKeys.includes(image.key)
+  );
+
+  const totalImagesAfterSave = remainingExistingImages.length + images.length;
+
+  if (
+    maxPhotos !== null &&
+    maxPhotos !== undefined &&
+    totalImagesAfterSave > maxPhotos
+  ) {
     throw ApiError(
       403,
       `Your plan (${listing.planLimitsSnapshot.planNameSnapshot}) allows a maximum of ${maxPhotos} photos`
@@ -309,7 +338,7 @@ export const saveListingMediaStepService = async (
     listing.media.featuredImage = featuredImage;
   }
 
-  listing.media.images = images;
+  listing.media.images = [...remainingExistingImages, ...images];
 
   if (video !== undefined) {
     listing.media.video = video;
@@ -321,7 +350,10 @@ export const saveListingMediaStepService = async (
 
   await listing.save();
 
-  return listing;
+  return VehicleListing.findById(listing._id)
+    .populate("category", "name parentCategory categoryImage")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name");
 };
 
 /*

@@ -10,7 +10,7 @@ import {
 
 import {
   vehicleListingIdParamSchema,
-  stepParamSchema,
+  listingIdWithStepParamSchema,
   stepSchemaMap,
   listQuerySchema,
 } from "./vehicleListing.validation.js";
@@ -74,8 +74,7 @@ const validateStepBody = (req, res, next) => {
 
 router.patch(
   "/:listingId/step/:step",
-  validateRequest(vehicleListingIdParamSchema, "params"),
-  validateRequest(stepParamSchema, "params"),
+  validateRequest(listingIdWithStepParamSchema, "params"),
   validateStepBody,
   saveListingStep
 );

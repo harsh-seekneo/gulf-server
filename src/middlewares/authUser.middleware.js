@@ -8,7 +8,10 @@ import asyncHandler from "../utils/asyncHandler.js";
 const getAccessToken = (req) => {
   const authorizationHeader = req.headers.authorization;
 
-  if (authorizationHeader && authorizationHeader.startsWith("Bearer ")) {
+  if (
+    authorizationHeader &&
+    authorizationHeader.startsWith("Bearer ")
+  ) {
     return authorizationHeader.split(" ")[1];
   }
 
@@ -19,38 +22,49 @@ export const authenticateUser = asyncHandler(async (req, res, next) => {
   const accessToken = getAccessToken(req);
 
   if (!accessToken) {
-    throw ApiError(401, "User access token is required");
+    throw new ApiError(401, "User access token is required");
   }
 
   let decodedToken;
 
   try {
-    decodedToken = jwt.verify(accessToken, process.env.JWT_ACCESS_SECRET);
-  } catch {
-    throw ApiError(401, "Invalid or expired access token");
+    decodedToken = jwt.verify(
+      accessToken,
+      process.env.JWT_ACCESS_SECRET
+    );
+  } catch (error) {
+    throw new ApiError(401, "Invalid or expired access token");
   }
 
   if (decodedToken.accountType !== "USER") {
-    throw ApiError(403, "This route is available only for users");
+    throw new ApiError(
+      403,
+      "This route is available only for users"
+    );
   }
 
   const user = await User.findById(decodedToken.userId);
 
   if (!user) {
-    throw ApiError(401, "User account not found");
+    throw new ApiError(401, "User account not found");
   }
 
   if (!user.isActive) {
-    throw ApiError(403, "Your account is inactive");
+    throw new ApiError(403, "Your account is inactive");
   }
 
   req.user = user;
+
   req.auth = {
     userId: user._id,
     accountType: "USER",
     userAccountType: user.accountType,
   };
+
   req.currentUser = serializeUser(user);
 
   next();
 });
+
+// Default export for compatibility
+export default authenticateUser;

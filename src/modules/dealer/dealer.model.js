@@ -1,0 +1,374 @@
+import mongoose from "mongoose";
+
+const hoursDaySchema = new mongoose.Schema(
+  {
+    open: {
+      type: Boolean,
+      default: false,
+    },
+    opens: {
+      type: String,
+      default: "",
+    },
+    closes: {
+      type: String,
+      default: "",
+    },
+  },
+  {
+    _id: false,
+  }
+);
+
+const dealerSchema = new mongoose.Schema(
+  {
+    // Logged in User
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
+
+    // Dealer onboarding status
+   status: {
+  type: String,
+  enum: [
+    "DRAFT",
+    "PENDING_VERIFICATION",
+    "APPROVED",
+    "REJECTED",
+    "BLOCKED",       // ADD
+    "INCOMPLETE",    // ADD
+  ],
+  default: "DRAFT",
+  index: true,
+},
+
+    // Current wizard step
+    currentStep: {
+      type: Number,
+      default: 1,
+      min: 1,
+      max: 9,
+    },
+    submittedAt: {
+  type: Date,
+  default: null,
+},
+
+    /*
+    |--------------------------------------------------------------------------
+    | Step 1 - Business
+    |--------------------------------------------------------------------------
+    */
+
+    business: {
+      name: {
+        type: String,
+        default: "",
+      },
+
+      category: {
+        type: String,
+        default: "",
+      },
+
+      description: {
+        type: String,
+        default: "",
+        maxlength: 500,
+      },
+
+      email: {
+        type: String,
+        default: "",
+      },
+
+      phone: {
+        type: String,
+        default: "",
+      },
+
+      whatsapp: {
+        type: String,
+        default: "",
+      },
+
+      website: {
+        type: String,
+        default: "",
+      },
+
+      instagram: {
+        type: String,
+        default: "",
+      },
+
+      twitter: {
+        type: String,
+        default: "",
+      },
+
+      facebook: {
+        type: String,
+        default: "",
+      },
+
+      tradeLicenseUrl: {
+        type: String,
+        default: "",
+      },
+    },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Step 2 - Branding
+    |--------------------------------------------------------------------------
+    */
+
+    branding: {
+      logoUrl: {
+        type: String,
+        default: "",
+      },
+
+      coverBannerUrl: {
+        type: String,
+        default: "",
+      },
+    },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Step 3 - Location
+    |--------------------------------------------------------------------------
+    */
+
+    location: {
+      address: {
+        type: String,
+        default: "",
+      },
+
+      country: {
+        type: String,
+        default: "",
+      },
+
+      state: {
+        type: String,
+        default: "",
+      },
+
+      city: {
+        type: String,
+        default: "",
+      },
+
+      mapsLink: {
+        type: String,
+        default: "",
+      },
+
+      lat: {
+        type: Number,
+        default: null,
+      },
+
+      lng: {
+        type: Number,
+        default: null,
+      },
+    },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Step 4 - Business Hours
+    |--------------------------------------------------------------------------
+    */
+
+    hours: {
+      mon: {
+        type: hoursDaySchema,
+        default: () => ({}),
+      },
+
+      tue: {
+        type: hoursDaySchema,
+        default: () => ({}),
+      },
+
+      wed: {
+        type: hoursDaySchema,
+        default: () => ({}),
+      },
+
+      thu: {
+        type: hoursDaySchema,
+        default: () => ({}),
+      },
+
+      fri: {
+        type: hoursDaySchema,
+        default: () => ({}),
+      },
+
+      sat: {
+        type: hoursDaySchema,
+        default: () => ({}),
+      },
+
+      sun: {
+        type: hoursDaySchema,
+        default: () => ({}),
+      },
+    },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Step 6 - Draft Plan Selection
+    |--------------------------------------------------------------------------
+    */
+
+    plan: {
+      planId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "SubscriptionPlan",
+        default: null,
+      },
+
+      durationDays: {
+        type: Number,
+        default: null,
+      },
+    },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Step 8 - Draft Payment
+    |--------------------------------------------------------------------------
+    */
+
+    payment: {
+      paymentMethod: {
+        type: String,
+        default: "",
+      },
+
+      status: {
+        type: String,
+        enum: [
+          "PENDING",
+          "PAID",
+          "FAILED",
+        ],
+        default: "PENDING",
+      },
+    },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Final Selected Subscription
+    |--------------------------------------------------------------------------
+    */
+
+    selectedPlan: {
+      plan: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "SubscriptionPlan",
+        default: null,
+      },
+
+      planNameSnapshot: {
+        type: String,
+        default: "",
+      },
+
+      durationDays: {
+        type: Number,
+        default: null,
+      },
+
+      amount: {
+        type: Number,
+        default: null,
+      },
+    },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Active Subscription
+    |--------------------------------------------------------------------------
+    */
+
+    subscription: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "DealerSubscription",
+      default: null,
+    },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Add-on Subscriptions
+    |--------------------------------------------------------------------------
+    */
+
+    addOnSubscriptions: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "DealerSubscription",
+      },
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Admin Review
+    |--------------------------------------------------------------------------
+    */
+
+ adminReview: {
+  reviewedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User",
+    default: null,
+  },
+  reviewedAt: {
+    type: Date,
+    default: null,
+  },
+  reason: {          // ADD
+    type: String,     // ADD
+    default: "",      // ADD
+  },                  // ADD
+  note: {
+    type: String,
+    default: "",
+  },
+},
+
+    /*
+    |--------------------------------------------------------------------------
+    | Publish Status
+    |--------------------------------------------------------------------------
+    */
+
+    isPublished: {
+      type: Boolean,
+      default: false,
+    },
+  },
+  {
+    timestamps: true,
+    versionKey: false,
+  }
+);
+
+dealerSchema.index({
+  user: 1,
+  status: 1,
+});
+
+const Dealer = mongoose.model("Dealer", dealerSchema);
+
+export default Dealer;

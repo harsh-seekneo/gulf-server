@@ -18,6 +18,7 @@ import careerRoutes from "./modules/career/career.routes.js";
 import userSubscriptionRoutes from "./modules/userSubscription/userSubscription.routes.js";
 import vehicleListingRoutes from "./modules/vehicleListing/vehicleListing.routes.js";
 import catalogPublicRoutes from "./modules/catalog/catalog.public.routes.js";
+import vehicleListingAdminRoutes from "./modules/vehicleListing/vehicleListing.admin.routes.js";
 
 
 const app = express();
@@ -54,7 +55,7 @@ app.use("/api/v1/admin/career", careerRoutes);
 app.use("/api/v1/user-subscriptions", userSubscriptionRoutes);
 app.use("/api/v1/vehicle-listings", vehicleListingRoutes);
 app.use("/api/v1/catalog", catalogPublicRoutes);
-
+app.use("/api/v1/admin/vehicle-listings", vehicleListingAdminRoutes);
 // This must always be last.
 app.use(errorHandler);
 

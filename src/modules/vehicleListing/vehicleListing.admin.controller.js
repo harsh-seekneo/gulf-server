@@ -1,0 +1,91 @@
+import ApiResponse from "../../utils/ApiResponse.js";
+import asyncHandler from "../../utils/asyncHandler.js";
+import { createListingByAdminService } from "./vehicleListing.admin.service.js";
+
+import {
+  getListingOverviewService,
+  getAllListingsService,
+  getPendingApprovalListingsService,
+  getListingDetailService,
+  approveListingService,
+  rejectListingService,
+  toggleListingBlockService,
+} from "./vehicleListing.admin.service.js";
+
+export const getListingOverview = asyncHandler(async (req, res) => {
+  const overview = await getListingOverviewService();
+
+  return ApiResponse(res, 200, overview, "Listing overview fetched successfully");
+});
+
+export const getAllListings = asyncHandler(async (req, res) => {
+  const result = await getAllListingsService(req.validated.query);
+
+  return ApiResponse(res, 200, result, "Listings fetched successfully");
+});
+
+export const getPendingApprovalListings = asyncHandler(async (req, res) => {
+  const { limit } = req.validated.query;
+
+  const listings = await getPendingApprovalListingsService(limit);
+
+  return ApiResponse(res, 200, listings, "Pending approval listings fetched successfully");
+});
+
+export const getListingDetail = asyncHandler(async (req, res) => {
+  const { listingId } = req.validated.params;
+
+  const listing = await getListingDetailService(listingId);
+
+  return ApiResponse(res, 200, listing, "Listing detail fetched successfully");
+});
+
+export const approveListing = asyncHandler(async (req, res) => {
+  const { listingId } = req.validated.params;
+  const adminId = req.admin._id;
+
+  const listing = await approveListingService(listingId, adminId);
+
+  return ApiResponse(res, 200, listing, "Listing approved and published successfully");
+});
+
+export const rejectListing = asyncHandler(async (req, res) => {
+  const { listingId } = req.validated.params;
+  const adminId = req.admin._id;
+
+  const listing = await rejectListingService(listingId, adminId, req.validated.body);
+
+  return ApiResponse(res, 200, listing, "Listing rejected successfully");
+});
+
+export const toggleListingBlock = asyncHandler(async (req, res) => {
+  const { listingId } = req.validated.params;
+  const adminId = req.admin._id;
+
+  const listing = await toggleListingBlockService(listingId, adminId, req.validated.body);
+
+  return ApiResponse(
+    res,
+    200,
+    listing,
+    `Listing ${listing.isBlocked ? "blocked" : "unblocked"} successfully`
+  );
+});
+
+export const createListingByAdmin = asyncHandler(async (req, res) => {
+  const adminId = req.admin._id;
+
+  const media = {
+    featuredImage: req.uploadedFeaturedImage || null,
+    images: req.uploadedImages || [],
+    video: req.uploadedVideo || null,
+  };
+
+  const listing = await createListingByAdminService(adminId, {
+    ...req.validated.body,
+    media,
+  });
+
+  return ApiResponse(res, 201, listing, "Listing created and published successfully");
+});
+

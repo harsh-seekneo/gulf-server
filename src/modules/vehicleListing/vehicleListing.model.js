@@ -112,7 +112,24 @@ const addOnSchema = new Schema(
 
 const vehicleListingSchema = new Schema(
   {
-    owner: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    owner: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: function () {
+        return !this.createdByAdmin;
+      },
+      default: null,
+    },
+    createdByAdmin: {
+      type: Boolean,
+      default: false,
+    },
+
+    createdByAdminId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
 
     listingId: { type: String, unique: true, required: true },
 
@@ -124,6 +141,28 @@ const vehicleListingSchema = new Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+
+    isBlocked: {
+      type: Boolean,
+      default: false,
+    },
+
+    blockedAt: {
+      type: Date,
+      default: null,
+    },
+
+    blockedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
+
+    blockReason: {
+      type: String,
+      trim: true,
+      default: null,
     },
 
     currentStep: { type: Number, default: 1, min: 1, max: 11 },
@@ -157,12 +196,40 @@ const vehicleListingSchema = new Schema(
 
     // Step 9
     pricing: { type: pricingSchema, default: () => ({}) },
+    viewCount: {
+      type: Number,
+      default: 0,
+    },
 
     // Step 10/11
     submittedAt: { type: Date, default: null },
     publishedAt: { type: Date, default: null },
     expiresAt: { type: Date, default: null },
     rejectionReason: { type: String, default: null },
+    rejectionReasonCategory: {
+      type: String,
+      enum: [
+        "INCORRECT_INFORMATION",
+        "DUPLICATE_LISTING",
+        "POLICY_VIOLATION",
+        "INCOMPLETE_DETAILS",
+        "INVALID_IMAGES",
+        "SPAM",
+        "OTHER",
+      ],
+      default: null,
+    },
+
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
+
+    reviewedAt: {
+      type: Date,
+      default: null,
+    },
 
     isDeleted: { type: Boolean, default: false, select: false },
   },

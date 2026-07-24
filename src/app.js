@@ -57,7 +57,7 @@ app.use("/api/v1/user", userProfileRoutes);
 app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/admin", adminUserRoutes);
 app.use("/api/v1/admin/catalog", adminCatalogRoutes);
-app.use("/api/v1/catalog", adminCatalogRoutes);
+// app.use("/api/v1/catalog", adminCatalogRoutes);
 app.use("/api/v1/admin/subscription-plans", subscriptionPlanRoutes);
 app.use("/api/v1/subscription-plans", subscriptionPlanPublicRoutes);
 app.use("/api/v1/admin/advertisement-subscriptions", advertisementSubscriptionRoutes);

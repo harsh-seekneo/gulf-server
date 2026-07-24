@@ -1,0 +1,125 @@
+import mongoose from "mongoose";
+
+const userSubscriptionSchema = new mongoose.Schema(
+  {
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+
+    plan: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "SubscriptionPlan",
+      required: true,
+    },
+
+    category: {
+      type: String,
+      enum: [
+        "CARS_BIKES",
+        "COMMERCIAL_VEHICLES",
+        "HEAVY_EQUIPMENT",
+        "BULK_LISTING",
+        "BUSINESS_PAGE",
+        "ADVERTISEMENT",
+      ],
+      required: true,
+    },
+
+    isAddOn: {
+      type: Boolean,
+      default: false,
+    },
+
+    // Snapshot of the plan's details at time of purchase.
+    // Prevents admin edits to the live plan from silently
+    // changing what a user already paid for.
+    planNameSnapshot: {
+      type: String,
+      required: true,
+    },
+
+    listingDurationSnapshot: {
+      type: String,
+      default: null,
+    },
+
+    maxPhotosSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    maxVideosSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    activeListingCountSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    homepageBannerSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    largeAdsSpaceSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    smallAdsSpaceSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    featuresSnapshot: {
+      type: [String],
+      default: [],
+    },
+
+    pricePaid: {
+      type: Number,
+      required: true,
+    },
+
+    // How many listings/slots have been consumed from this
+    // specific purchased plan so far.
+    listingsUsed: {
+      type: Number,
+      default: 0,
+    },
+
+    status: {
+      type: String,
+      enum: ["ACTIVE", "EXHAUSTED", "CANCELLED"],
+      default: "ACTIVE",
+    },
+
+    paymentReference: {
+      type: String,
+      default: null,
+    },
+
+    purchasedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  {
+    timestamps: true,
+    versionKey: false,
+  }
+);
+
+// FIFO lookup: oldest active, non-exhausted plan for a category first.
+userSubscriptionSchema.index({ user: 1, category: 1, status: 1, purchasedAt: 1 });
+
+const UserSubscription = mongoose.model(
+  "UserSubscription",
+  userSubscriptionSchema
+);
+
+export default UserSubscription;

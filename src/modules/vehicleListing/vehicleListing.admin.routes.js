@@ -1,0 +1,119 @@
+import { Router } from "express";
+
+import {
+  authenticateAdmin,
+  authorizeAdminRoles,
+} from "../../middlewares/authAdmin.middleware.js";
+import validateRequest from "../../middlewares/validateRequest.middleware.js";
+
+import uploadVehicleMedia from "../../middlewares/uploadVehicleMedia.middleware.js";
+import {
+  uploadMultipleFiles,
+  cleanupMultipleUploadsOnError,
+} from "../../middlewares/fileStorage.middleware.js";
+
+import {
+  listingIdParamSchema,
+  listingListQuerySchema,
+  rejectListingSchema,
+  blockListingSchema,
+  pendingApprovalQuerySchema,
+  createListingByAdminSchema
+} from "./vehicleListing.admin.validation.js";
+
+import {
+  getListingOverview,
+  getAllListings,
+  getPendingApprovalListings,
+  getListingDetail,
+  approveListing,
+  rejectListing,
+  toggleListingBlock,
+  createListingByAdmin,
+} from "./vehicleListing.admin.controller.js";
+
+const parseJsonFields = (req, res, next) => {
+  const jsonFields = ["vehicleInfo", "specs", "features", "location", "pricing"];
+
+  jsonFields.forEach((field) => {
+    if (typeof req.body[field] === "string") {
+      try {
+        req.body[field] = JSON.parse(req.body[field]);
+      } catch {
+        // Leave as-is; Joi validation will catch the malformed shape.
+      }
+    }
+  });
+
+  next();
+};
+
+const router = Router();
+
+router.use(authenticateAdmin);
+
+const allowListingWrite = authorizeAdminRoles("SUPER_ADMIN", "ADMIN");
+
+router.get("/overview", getListingOverview);
+
+router.get(
+  "/pending-approval",
+  validateRequest(pendingApprovalQuerySchema, "query"),
+  getPendingApprovalListings
+);
+
+router.get(
+  "/",
+  validateRequest(listingListQuerySchema, "query"),
+  getAllListings
+);
+
+router.post(
+  "/",
+  allowListingWrite,
+  uploadVehicleMedia.fields([
+    { name: "featuredImage", maxCount: 1 },
+    { name: "images", maxCount: 20 },
+    { name: "video", maxCount: 1 },
+  ]),
+  uploadMultipleFiles({
+    folder: "vehicle-listings/media",
+  }),
+  parseJsonFields,
+  validateRequest(createListingByAdminSchema, "body"),
+  createListingByAdmin
+);
+
+router.get(
+  "/:listingId",
+  validateRequest(listingIdParamSchema, "params"),
+  getListingDetail
+);
+
+router.patch(
+  "/:listingId/approve",
+  allowListingWrite,
+  validateRequest(listingIdParamSchema, "params"),
+  approveListing
+);
+
+router.patch(
+  "/:listingId/reject",
+  allowListingWrite,
+  validateRequest(listingIdParamSchema, "params"),
+  validateRequest(rejectListingSchema, "body"),
+  rejectListing
+);
+
+router.patch(
+  "/:listingId/toggle-block",
+  allowListingWrite,
+  validateRequest(listingIdParamSchema, "params"),
+  validateRequest(blockListingSchema, "body"),
+  toggleListingBlock
+);
+
+router.use(cleanupMultipleUploadsOnError);
+
+export default router;
+

@@ -52,5 +52,11 @@ export const planStepSchema = Joi.object({
 });
 
 export const paymentStepSchema = Joi.object({
-  paymentMethod: Joi.string().valid("card", "wallet", "bank").required(),
+
+ dealerId:Joi.string()
+ .required(),
+
+ paymentMethod:Joi.string()
+ .required(),
+
 });

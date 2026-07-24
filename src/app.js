@@ -14,7 +14,7 @@ import subscriptionPlanRoutes from "./modules/subscriptionPlan/subscriptionPlan.
 import seoRoutes from "./modules/seo/seo.routes.js";
 import careerRoutes from "./modules/career/career.routes.js";
 import dealerRoutes from "./modules/dealer/dealer.routes.js";
-
+import dealerAdminRoutes from "./modules/dealer-verification/dealer.admin.routes.js";
 
 const app = express();
 
@@ -46,7 +46,7 @@ app.use("/api/v1/admin/subscription-plans", subscriptionPlanRoutes);
 app.use("/api/v1/admin/seo", seoRoutes);
 app.use("/api/v1/admin/career", careerRoutes);
 app.use("/api/v1/dealer", dealerRoutes);
-// This must always be last.
+app.use("/api/v1/admin/dealers", dealerAdminRoutes); // ADD THIS// This must always be last.
 app.use(errorHandler);
 
 export default app;

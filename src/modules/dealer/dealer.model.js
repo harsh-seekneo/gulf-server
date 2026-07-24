@@ -31,17 +31,19 @@ const dealerSchema = new mongoose.Schema(
     },
 
     // Dealer onboarding status
-    status: {
-      type: String,
-      enum: [
-        "DRAFT",
-        "PENDING_VERIFICATION",
-        "APPROVED",
-        "REJECTED",
-      ],
-      default: "DRAFT",
-      index: true,
-    },
+   status: {
+  type: String,
+  enum: [
+    "DRAFT",
+    "PENDING_VERIFICATION",
+    "APPROVED",
+    "REJECTED",
+    "BLOCKED",       // ADD
+    "INCOMPLETE",    // ADD
+  ],
+  default: "DRAFT",
+  index: true,
+},
 
     // Current wizard step
     currentStep: {
@@ -50,6 +52,10 @@ const dealerSchema = new mongoose.Schema(
       min: 1,
       max: 9,
     },
+    submittedAt: {
+  type: Date,
+  default: null,
+},
 
     /*
     |--------------------------------------------------------------------------
@@ -321,23 +327,25 @@ const dealerSchema = new mongoose.Schema(
     |--------------------------------------------------------------------------
     */
 
-    adminReview: {
-      reviewedBy: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: "User",
-        default: null,
-      },
-
-      reviewedAt: {
-        type: Date,
-        default: null,
-      },
-
-      note: {
-        type: String,
-        default: "",
-      },
-    },
+ adminReview: {
+  reviewedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User",
+    default: null,
+  },
+  reviewedAt: {
+    type: Date,
+    default: null,
+  },
+  reason: {          // ADD
+    type: String,     // ADD
+    default: "",      // ADD
+  },                  // ADD
+  note: {
+    type: String,
+    default: "",
+  },
+},
 
     /*
     |--------------------------------------------------------------------------

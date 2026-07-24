@@ -3,149 +3,282 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import * as dealerService from "./dealer.service.js";
 
 
+/*
+|--------------------------------------------------------------------------
+| GET DEALER DRAFT
+|--------------------------------------------------------------------------
+*/
+
 export const getDraft = asyncHandler(async (req, res) => {
 
-  const dealer = await dealerService.getOrCreateDraft(
+  console.log(
+    "GET DEALER DRAFT USER:",
     req.user._id
   );
 
+
+  const dealer =
+    await dealerService.getOrCreateDraft(
+      req.user._id
+    );
+
+
   return ApiResponse(
-  res,
-  200,
-  dealer,
-  "Draft fetched successfully"
-);
+    res,
+    200,
+    dealer,
+    "Draft fetched successfully"
+  );
+
 });
 
 
-export const patchDraft = asyncHandler(async (req,res)=>{
 
-  console.log("========== SAVE DEALER DRAFT ==========");
-  console.log("USER:", req.user._id);
-  console.log("BODY:", req.body);
+/*
+|--------------------------------------------------------------------------
+| SAVE DEALER DRAFT
+|--------------------------------------------------------------------------
+*/
+
+export const patchDraft = asyncHandler(async (req, res) => {
 
 
-  const dealer = await dealerService.saveDraft(
-    req.user._id,
+  console.log(
+    "========== SAVE DEALER DRAFT =========="
+  );
+
+
+  console.log(
+    "USER:",
+    req.user._id
+  );
+
+
+  console.log(
+    "BODY:",
+    JSON.stringify(req.body, null, 2)
+  );
+
+
+  const dealer =
+    await dealerService.saveDraft(
+      req.user._id,
+      req.body
+    );
+
+
+  console.log(
+    "SAVED STATUS:",
+    dealer.status
+  );
+
+
+  console.log(
+    "CURRENT STEP:",
+    dealer.currentStep
+  );
+
+
+  return ApiResponse(
+    res,
+    200,
+    dealer,
+    "Draft saved successfully"
+  );
+
+});
+
+
+
+/*
+|--------------------------------------------------------------------------
+| GET SUBSCRIPTION PLANS
+|--------------------------------------------------------------------------
+*/
+
+export const getPlans = asyncHandler(async (req, res) => {
+
+  const plans =
+    await dealerService.getBusinessPagePlans();
+
+
+  return ApiResponse(
+    res,
+    200,
+    plans,
+    "Plans fetched"
+  );
+
+});
+
+
+
+/*
+|--------------------------------------------------------------------------
+| GET ADDON PLANS
+|--------------------------------------------------------------------------
+*/
+
+export const getAddOnPlans = asyncHandler(async (req, res) => {
+
+
+  const plans =
+    await dealerService.getFeaturedAddOnPlans();
+
+
+  return ApiResponse(
+    res,
+    200,
+    plans,
+    "Addon plans fetched"
+  );
+
+});
+
+
+
+/*
+|--------------------------------------------------------------------------
+| SUBMIT SELECTED PLAN
+|--------------------------------------------------------------------------
+*/
+
+export const submitPlan = asyncHandler(async(req,res)=>{
+
+  console.log("========== SUBMIT PLAN ==========");
+
+  console.log("USER:");
+  console.log(req.user._id);
+
+  console.log("BODY:");
+  console.log(req.body);
+
+  console.log(
+ "BACKEND SUBMIT BODY:",
+ req.body
+);
+
+  const {
+    dealerId,
+    planId,
+    durationDays
+  } = req.body;
+
+
+  if(!dealerId){
+    return ApiResponse(
+      res,
+      400,
+      null,
+      "dealerId is required"
+    );
+  }
+
+
+  if(!planId){
+    return ApiResponse(
+      res,
+      400,
+      null,
+      "planId is required"
+    );
+  }
+
+
+  if(!durationDays){
+    return ApiResponse(
+      res,
+      400,
+      null,
+      "durationDays is required"
+    );
+  }
+
+
+  const result =
+    await dealerService.submitPlan(
+      dealerId,
+      req.user._id,
+      planId,
+      durationDays
+    );
+
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Plan submitted"
+  );
+
+});
+
+
+/*
+|--------------------------------------------------------------------------
+| PAYMENT + FINAL SUBMISSION
+|--------------------------------------------------------------------------
+*/
+
+export const pay = asyncHandler(async (req, res) => {
+
+  console.log(
+    "========== PAYMENT API =========="
+  );
+
+
+  console.log(
+    "BODY:",
     req.body
   );
 
 
- return ApiResponse(
-  res,
-  200,
-  dealer,
-  "Draft saved successfully"
-);
-});
+  const {
+    dealerId,
+    paymentMethod
+  } = req.body;
 
 
 
-export const getPlans = asyncHandler(async(req,res)=>{
-
- const plans =
- await dealerService.getBusinessPagePlans();
-
-
-return ApiResponse(
-  res,
-  200,
-  plans,
-  "Plans fetched"
-);
-
-});
+  const result =
+    await dealerService.processPayment(
+      dealerId,
+      req.user._id,
+      paymentMethod
+    );
 
 
-
-export const getAddOnPlans = asyncHandler(async(req,res)=>{
-
- const plans =
- await dealerService.getFeaturedAddOnPlans();
-
-
-return ApiResponse(
-  res,
-  200,
-  plans,
-  "Addon plans fetched"
-);
-});
-
-
-
-export const submitPlan = asyncHandler(async(req,res)=>{
-
-
- const {
-   dealerId,
-   planId,
-   durationDays
- } = req.body;
-
-
- const result =
- await dealerService.submitPlan(
-   dealerId,
-   req.user._id,
-   planId,
-   durationDays
- );
-
-
- return ApiResponse(
-  res,
-  200,
-  result,
-  "Plan submitted"
-);
-});
-
-
-
-export const pay = asyncHandler(async(req,res)=>{
-
-
-const {
- dealerId,
- paymentMethod
-}=req.body;
-
-
-const result =
-await dealerService.processPayment(
- dealerId,
- req.user._id,
- paymentMethod
-);
-
-
-return ApiResponse(
-  res,
-  200,
-  result,
-  "Payment completed"
-);
-
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Payment completed successfully"
+  );
 
 });
 
 
 
-export const getStatus = asyncHandler(async(req,res)=>{
+/*
+|--------------------------------------------------------------------------
+| DEALER STATUS
+|--------------------------------------------------------------------------
+*/
+
+export const getStatus = asyncHandler(async (req, res) => {
 
 
-const status =
-await dealerService.getStatus(
- req.user._id
-);
+  const status =
+    await dealerService.getStatus(
+      req.user._id
+    );
 
 
-return ApiResponse(
-  res,
-  200,
-  status,
-  "Status fetched"
-);
+  return ApiResponse(
+    res,
+    200,
+    status,
+    "Status fetched"
+  );
 
 });

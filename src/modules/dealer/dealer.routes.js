@@ -15,7 +15,10 @@ const router = Router();
 router.use(authUser);
 
 // Draft
-router.get("/draft", dealerController.getDraft);
+router.get("/draft", (req, res, next) => {
+  console.log("GET /dealer/draft called");
+  next();
+}, dealerController.getDraft);
 router.patch("/draft", dealerController.patchDraft);
 
 // Plans

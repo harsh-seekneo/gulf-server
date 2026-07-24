@@ -1,7 +1,7 @@
 import {
   uploadFile,
   deleteFile,
-} from "../utils/fileStorage.js";
+} from "../utils/storage.service.js";
 
 /**
  * Uploads the file received from Multer to permanent storage.

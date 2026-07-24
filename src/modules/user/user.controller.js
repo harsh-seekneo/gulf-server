@@ -2,15 +2,33 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import {
   blockUserService,
+  getUserProfileService,
   getUserByIdService,
   getUsersService,
   getUserStatisticsService,
+  updateUserProfileService,
 } from "./user.service.js";
 
 export const getUserStatistics = asyncHandler(async (req, res) => {
   const statistics = await getUserStatisticsService();
 
   return ApiResponse(res, 200, { statistics }, "User statistics fetched successfully");
+});
+
+export const getCurrentUser = asyncHandler(async (req, res) => {
+  const user = await getUserProfileService(req.user._id);
+
+  return ApiResponse(res, 200, { user }, "User profile fetched successfully");
+});
+
+export const updateCurrentUser = asyncHandler(async (req, res) => {
+  const user = await updateUserProfileService({
+    userId: req.user._id,
+    payload: req.validated?.body || req.body,
+    uploadedFile: req.uploadedFile,
+  });
+
+  return ApiResponse(res, 200, { user }, "User profile updated successfully");
 });
 
 export const getUsers = asyncHandler(async (req, res) => {

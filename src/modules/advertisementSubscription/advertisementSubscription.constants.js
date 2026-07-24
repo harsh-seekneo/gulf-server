@@ -1,0 +1,15 @@
+export const ADVERTISEMENT_CATEGORIES = [
+  "HOME_PAGE_BANNER",
+  "LISTING_BANNER",
+  "LARGE_CATEGORY_BANNER",
+  "SMALL_ADVERTISEMENT_SPACE",
+];
+
+export const ADVERTISEMENT_DURATIONS = [7, 15, 30, 60, 90];
+
+export const ADVERTISEMENT_CATEGORY_LABELS = {
+  HOME_PAGE_BANNER: "Home Page Banner",
+  LISTING_BANNER: "Listing Banner",
+  LARGE_CATEGORY_BANNER: "Large Category Banner",
+  SMALL_ADVERTISEMENT_SPACE: "Small Advertisement Space",
+};

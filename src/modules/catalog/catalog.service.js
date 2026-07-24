@@ -5,6 +5,130 @@ import Variant from "./models/variant.model.js";
 
 import ApiError from "../../utils/ApiError.js";
 
+const CATALOG_MENU_GROUPS = [
+  {
+    key: "cars",
+    categoryName: "Cars",
+    label: "Cars",
+    singularLabel: "Car",
+    parentCategory: "VEHICLE",
+    facetLabel: "Body Type",
+    brandColumns: 4,
+    facetColumns: 1,
+    facets: [
+      "Sedan",
+      "Hatchback",
+      "SUV (Sport Utility Vehicle)",
+      "Crossover",
+      "Coupe",
+      "Convertible",
+      "Wagon (Estate)",
+      "Pickup",
+      "MPV (Multi-Purpose Vehicle)",
+      "Minivan",
+      "Van",
+      "Fastback",
+      "Liftback",
+      "Roadster",
+      "TargaChassis",
+      "Cab",
+    ],
+  },
+  {
+    key: "bikes",
+    categoryName: "Bikes",
+    label: "Bikes",
+    singularLabel: "Bike",
+    parentCategory: "VEHICLE",
+    facetLabel: "Body Type",
+    brandColumns: 3,
+    facetColumns: 2,
+    facets: [
+      "Cruiser",
+      "Sport Bike",
+      "Touring",
+      "Adventure",
+      "Scooter",
+      "Moped",
+      "Naked",
+      "Dirt Bike",
+      "Electric Bike",
+    ],
+  },
+  {
+    key: "commercial-vehicles",
+    categoryName: "Commercial Vehicles",
+    categoryAliases: ["Commercial Vehicle"],
+    label: "Commercial Vehicles",
+    singularLabel: "Commercial Vehicle",
+    parentCategory: "VEHICLE",
+    facetLabel: "Body Type",
+    brandColumns: 2,
+    facetColumns: 1,
+    facets: [
+      "Bus",
+      "Chassis Cab",
+      "Delivery Van",
+      "Dump Truck",
+      "Flatbed Truck",
+      "Pickup Truck",
+      "Refrigerated Truck",
+      "Tipper",
+      "Tractor Head",
+      "Trailer",
+      "Van",
+    ],
+  },
+  {
+    key: "heavy-equipments",
+    categoryName: "Heavy Equipments",
+    categoryAliases: ["Heavy Equipment"],
+    label: "Heavy Equipments",
+    singularLabel: "Heavy Equipment",
+    parentCategory: "EQUIPMENT",
+    facetLabel: "Equipment Type",
+    brandColumns: 2,
+    facetColumns: 2,
+    facets: [
+      "Articulated Dump Truck",
+      "Asphalt Distributor",
+      "Asphalt Paver",
+      "Backhoe Loader",
+      "Boom Lift",
+      "Bulldozer",
+      "Cold Planer",
+      "Compact Track Loader",
+      "Compactor",
+      "Concrete Batching Plant",
+      "Concrete Mixer",
+      "Concrete Pump",
+      "Crawler Crane",
+      "Crawler Loader",
+      "Directional Drill",
+      "Drilling Rig",
+      "Excavator",
+      "Forklift",
+      "Generator",
+      "Mini Tractor",
+      "Mobile Crane",
+      "Motor Grader",
+      "Power Tiller",
+      "Reach Stacker",
+      "Road Roller",
+      "Scissor Lift",
+      "Skid Steer Loader",
+      "Telehandler",
+      "Tower Crane",
+      "Tractor",
+      "Trencher",
+      "Truck-Mounted Crane",
+      "Water Bowser",
+      "Wheel Loader",
+      "Wheel Tractor Scraper",
+    ],
+  },
+];
+
 /*
 |--------------------------------------------------------------------------
 | Common helpers
@@ -18,6 +142,13 @@ const escapeRegex = (value = "") => {
 const createExactRegex = (value) => {
   return new RegExp(`^${escapeRegex(value.trim())}$`, "i");
 };
+
+const normalizeLookupValue = (value = "") => value.trim().toLowerCase();
+
+const getMenuCategoryNames = (group) => [
+  group.categoryName,
+  ...(group.categoryAliases || []),
+];
 
 const getPagination = ({ page = 1, limit = 10 }) => {
   const currentPage = Number(page);
@@ -51,6 +182,43 @@ const createPaginationResponse = ({ items, page, limit, totalItems }) => {
       hasPreviousPage: page > 1,
     },
   };
+};
+
+const createSearchHref = (params) => {
+  const query = new URLSearchParams();
+
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      query.set(key, String(value));
+    }
+  });
+
+  return `/search?${query.toString()}`;
+};
+
+const mapMenuItems = (items, params) => {
+  return items.map((item) => ({
+    id: String(item._id || item.name),
+    label: item.name,
+    href: createSearchHref({
+      ...params,
+      brand: item._id,
+      brandName: item.name,
+    }),
+  }));
+};
+
+const createFacetItems = ({ facets, categoryKey, categoryId, facet }) => {
+  return facets.map((name) => ({
+    id: `${categoryKey}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+    label: name,
+    href: createSearchHref({
+      category: categoryKey,
+      categoryId,
+      facet,
+      value: name,
+    }),
+  }));
 };
 
 
@@ -1206,5 +1374,120 @@ export const getCatalogOverviewService = async () => {
       active: activeVariants,
       inactive: totalVariants - activeVariants,
     },
+  };
+};
+
+/*
+|--------------------------------------------------------------------------
+| Public catalog mega menu
+|--------------------------------------------------------------------------
+*/
+
+export const getCatalogMegaMenuService = async () => {
+  const menuCategoryNames = CATALOG_MENU_GROUPS.flatMap(getMenuCategoryNames);
+
+  const categories = await Category.find({
+    isDeleted: false,
+    status: "ACTIVE",
+    name: {
+      $in: menuCategoryNames.map(createExactRegex),
+    },
+  })
+    .select("name parentCategory status categoryImage")
+    .lean();
+
+  const categoryByName = new Map(
+    categories.map((category) => [normalizeLookupValue(category.name), category]),
+  );
+
+  const categoryIds = categories.map((category) => category._id);
+
+  const brands = await Brand.find({
+    isDeleted: false,
+    status: "ACTIVE",
+    category: {
+      $in: categoryIds,
+    },
+  })
+    .select("name category status brandLogo")
+    .sort({ name: 1 })
+    .lean();
+
+  const brandsByCategory = brands.reduce((result, brand) => {
+    const categoryId = String(brand.category);
+
+    if (!result.has(categoryId)) {
+      result.set(categoryId, []);
+    }
+
+    result.get(categoryId).push(brand);
+
+    return result;
+  }, new Map());
+
+  const groups = CATALOG_MENU_GROUPS.map((groupConfig) => {
+    const category = getMenuCategoryNames(groupConfig)
+      .map((name) => categoryByName.get(normalizeLookupValue(name)))
+      .find(Boolean);
+
+    if (!category || category.parentCategory !== groupConfig.parentCategory) {
+      return null;
+    }
+
+    const categoryId = String(category._id);
+    const categoryBrands = brandsByCategory.get(categoryId) || [];
+    const baseParams = {
+      category: groupConfig.key,
+      categoryId,
+    };
+
+    const brandTabs = ["new", "used", "rental"].map((listingType) => ({
+      key: listingType,
+      label: `${listingType[0].toUpperCase()}${listingType.slice(1)} ${groupConfig.singularLabel}`,
+      contentTitle: `${listingType[0].toUpperCase()}${listingType.slice(1)} ${groupConfig.singularLabel}`,
+      contentType: "brands",
+      columnCount: groupConfig.brandColumns,
+      viewAllHref: createSearchHref({
+        ...baseParams,
+        listingType,
+      }),
+      items: mapMenuItems(categoryBrands, {
+        ...baseParams,
+        listingType,
+      }),
+    }));
+
+    return {
+      key: groupConfig.key,
+      label: groupConfig.label,
+      categoryId,
+      parentCategory: category.parentCategory,
+      categoryImage: category.categoryImage || null,
+      viewAllHref: createSearchHref(baseParams),
+      tabs: [
+        ...brandTabs,
+        {
+          key: groupConfig.facetLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+          label: groupConfig.facetLabel,
+          contentTitle: groupConfig.facetLabel,
+          contentType: "facets",
+          columnCount: groupConfig.facetColumns,
+          viewAllHref: createSearchHref({
+            ...baseParams,
+            facet: groupConfig.facetLabel,
+          }),
+          items: createFacetItems({
+            facets: groupConfig.facets,
+            categoryKey: groupConfig.key,
+            categoryId,
+            facet: groupConfig.facetLabel,
+          }),
+        },
+      ],
+    };
+  }).filter(Boolean);
+
+  return {
+    groups,
   };
 };

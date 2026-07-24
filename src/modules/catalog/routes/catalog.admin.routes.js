@@ -39,6 +39,7 @@ import {
 } from "../catalog.validation.js";
 
 import {
+  getCatalogMegaMenu,
   getCatalogOverview,
   createCategory,
   getCategories,
@@ -71,6 +72,8 @@ import {
 } from "../catalog.controller.js";
 
 const router = express.Router();
+
+router.get("/menu", getCatalogMegaMenu);
 
 router.use(authenticateAdmin);
 

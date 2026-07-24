@@ -1,0 +1,235 @@
+import ApiResponse from "../../utils/ApiResponse.js";
+import asyncHandler from "../../utils/asyncHandler.js";
+import ApiError from "../../utils/ApiError.js";
+import { deleteFile, uploadFile } from "../../utils/storage.service.js";
+import {
+  createAdvertisementService,
+  approveAdvertisementService,
+  deleteAdvertisementService,
+  getAdvertisementByIdService,
+  getAdvertisementsService,
+  getUserAdvertisementByIdService,
+  getUserAdvertisementsService,
+  incrementAdvertisementViewService,
+  rejectAdvertisementService,
+  endUserAdvertisementService,
+  updateAdvertisementService,
+} from "./advertisement.service.js";
+
+const creativeDevices = ["desktop", "tablet", "mobile"];
+
+const uploadCreatives = async (files = {}, isRequired = false) => {
+  const creatives = {};
+
+  try {
+    for (const device of creativeDevices) {
+      const file = files[device]?.[0];
+
+      if (!file) {
+        if (isRequired) {
+          throw ApiError(400, `${device} creative image is required`);
+        }
+
+        continue;
+      }
+
+      creatives[device] = await uploadFile({
+        file,
+        folder: `advertisements/${device}`,
+      });
+    }
+
+    return creatives;
+  } catch (error) {
+    await cleanupCreatives(creatives);
+    throw error;
+  }
+};
+
+const cleanupCreatives = async (creatives = {}) => {
+  await Promise.all(
+    Object.values(creatives).map(async (creative) => {
+      if (!creative?.key) {
+        return;
+      }
+
+      try {
+        await deleteFile(creative.key);
+      } catch (error) {
+        console.error("[advertisement.controller.js: cleanup creative]", error);
+      }
+    }),
+  );
+};
+
+export const createAdvertisement = asyncHandler(async (req, res) => {
+  const creatives = await uploadCreatives(req.files, true);
+
+  let advertisement;
+
+  try {
+    advertisement = await createAdvertisementService({
+      ...req.validated.body,
+      creatives,
+      createdByAdmin: req.auth?.adminId,
+      createdByUser: req.auth?.userId,
+    });
+  } catch (error) {
+    await cleanupCreatives(creatives);
+    throw error;
+  }
+
+  return ApiResponse(
+    res,
+    201,
+    advertisement,
+    "Advertisement created successfully",
+  );
+});
+
+export const getAdvertisements = asyncHandler(async (req, res) => {
+  const result = await getAdvertisementsService(req.validated.query);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Advertisements fetched successfully",
+  );
+});
+
+export const getUserAdvertisements = asyncHandler(async (req, res) => {
+  const result = await getUserAdvertisementsService({
+    userId: req.auth?.userId,
+    query: req.validated?.query || req.query,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Your advertisements fetched successfully",
+  );
+});
+
+export const getUserAdvertisementById = asyncHandler(async (req, res) => {
+  const advertisement = await getUserAdvertisementByIdService({
+    advertisementId: req.validated.params.advertisementId,
+    userId: req.auth?.userId,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    advertisement,
+    "Your advertisement fetched successfully",
+  );
+});
+
+export const endUserAdvertisement = asyncHandler(async (req, res) => {
+  const advertisement = await endUserAdvertisementService({
+    advertisementId: req.validated.params.advertisementId,
+    userId: req.auth?.userId,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    advertisement,
+    "Advertisement ended successfully",
+  );
+});
+
+export const getAdvertisementById = asyncHandler(async (req, res) => {
+  const advertisement = await getAdvertisementByIdService(
+    req.validated.params.advertisementId,
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    advertisement,
+    "Advertisement fetched successfully",
+  );
+});
+
+export const incrementAdvertisementView = asyncHandler(async (req, res) => {
+  const result = await incrementAdvertisementViewService(
+    req.validated.params.advertisementId,
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Advertisement view counted successfully",
+  );
+});
+
+export const approveAdvertisement = asyncHandler(async (req, res) => {
+  const advertisement = await approveAdvertisementService({
+    advertisementId: req.validated.params.advertisementId,
+    adminId: req.auth?.adminId,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    advertisement,
+    "Advertisement approved successfully",
+  );
+});
+
+export const rejectAdvertisement = asyncHandler(async (req, res) => {
+  const advertisement = await rejectAdvertisementService({
+    advertisementId: req.validated.params.advertisementId,
+    adminId: req.auth?.adminId,
+    rejectionReason: req.validated.body?.rejectionReason,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    advertisement,
+    "Advertisement rejected successfully",
+  );
+});
+
+export const updateAdvertisement = asyncHandler(async (req, res) => {
+  const creatives = await uploadCreatives(req.files, false);
+
+  let advertisement;
+
+  try {
+    advertisement = await updateAdvertisementService(
+      req.validated.params.advertisementId,
+      {
+        ...req.validated.body,
+        creatives: Object.keys(creatives).length ? creatives : undefined,
+      },
+    );
+  } catch (error) {
+    await cleanupCreatives(creatives);
+    throw error;
+  }
+
+  return ApiResponse(
+    res,
+    200,
+    advertisement,
+    "Advertisement updated successfully",
+  );
+});
+
+export const deleteAdvertisement = asyncHandler(async (req, res) => {
+  const result = await deleteAdvertisementService(
+    req.validated.params.advertisementId,
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Advertisement deleted successfully",
+  );
+});

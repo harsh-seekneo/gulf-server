@@ -53,6 +53,40 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
+    profileImage: {
+      url: {
+        type: String,
+        trim: true,
+        default: "",
+      },
+      key: {
+        type: String,
+        trim: true,
+        default: "",
+      },
+    },
+
+    nationality: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+      default: "",
+    },
+
+    preferredLanguage: {
+      type: String,
+      trim: true,
+      maxlength: 40,
+      default: "English",
+    },
+
+    locationCity: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+      default: "",
+    },
+
     accountType: {
       type: String,
       enum: USER_ACCOUNT_TYPES,

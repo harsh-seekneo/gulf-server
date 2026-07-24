@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { getCountryCallingCode } from "libphonenumber-js";
 
 import ApiError from "../../utils/ApiError.js";
 import User from "./user.model.js";
@@ -7,7 +8,117 @@ import {
   escapeRegex,
   serializeUser,
 } from "../../utils/user.utils.js";
-import { USER_ACCOUNT_TYPES } from "../../../constant/user.constants.js";
+import {
+  MIDDLE_EAST_COUNTRIES,
+  MOBILE_NATIONAL_LENGTHS,
+  USER_ACCOUNT_TYPES,
+} from "../../../constant/user.constants.js";
+import { deleteFile } from "../../utils/storage.service.js";
+
+const PROFILE_SERVICE_COUNTRIES = [
+  {
+    name: "Bahrain",
+    iso2: "BH",
+    cities: [
+      "Muharraq Governorate",
+      "Capital Governorate",
+      "Northern Governorate",
+      "Southern Governorate",
+    ],
+  },
+  {
+    name: "Saudi Arabia",
+    iso2: "SA",
+    cities: [
+      "Riyadh",
+      "Makkah",
+      "Madinah",
+      "Eastern Province",
+      "Asir",
+      "Tabuk",
+      "Hail",
+      "Jazan",
+      "Najran",
+      "Al-Baha",
+      "Al-Jawf",
+      "Northern Borders",
+    ],
+  },
+  {
+    name: "Kuwait",
+    iso2: "KW",
+    cities: [
+      "Al Asimah",
+      "Hawalli",
+      "Farwaniya",
+      "Ahmadi",
+      "Jahra",
+      "Mubarak Al-Kabeer",
+    ],
+  },
+  {
+    name: "United Arab Emirates",
+    iso2: "AE",
+    cities: [
+      "Abu Dhabi",
+      "Dubai",
+      "Sharjah",
+      "Ajman",
+      "Umm Al Quwain",
+      "Ras Al Khaimah",
+      "Fujairah",
+    ],
+  },
+  {
+    name: "Oman",
+    iso2: "OM",
+    cities: [
+      "Muscat",
+      "Dhofar",
+      "Musandam",
+      "Al Buraimi",
+      "Al Dakhiliyah",
+      "Al Dhahirah",
+      "North Al Batinah",
+      "South Al Batinah",
+      "North Al Sharqiyah",
+      "South Al Sharqiyah",
+      "Al Wusta",
+    ],
+  },
+  {
+    name: "Qatar",
+    iso2: "QA",
+    cities: [
+      "Doha",
+      "Al Rayyan",
+      "Al Wakrah",
+      "Al Khor",
+      "Al Daayen",
+      "Umm Salal",
+      "Al Shamal",
+      "Al Shahaniya",
+    ],
+  },
+];
+
+const normalizePhone = (phone, countryIso) => {
+  const normalizedPhone = String(phone || "").replace(/\D/g, "");
+  const expectedLength = MOBILE_NATIONAL_LENGTHS[countryIso];
+
+  if (!expectedLength || normalizedPhone.length !== expectedLength) {
+    throw ApiError(400, "Phone number length does not match selected country");
+  }
+
+  return normalizedPhone;
+};
+
+const getCountryNameByIso = (countryIso) =>
+  MIDDLE_EAST_COUNTRIES.find((country) => country.iso2 === countryIso)?.name || "";
+
+const getSupportedCountryByName = (countryName = "") =>
+  PROFILE_SERVICE_COUNTRIES.find((country) => country.name === countryName.trim()) ||
+  null;
 
 export const getUserProfileService = async (userId) => {
   const user = await User.findById(userId);
@@ -18,6 +129,153 @@ export const getUserProfileService = async (userId) => {
 
   if (!user.isActive) {
     throw ApiError(403, "Your account is inactive");
+  }
+
+  return serializeUser(user);
+};
+
+export const updateUserProfileService = async ({
+  userId,
+  payload = {},
+  uploadedFile = null,
+}) => {
+  const user = await User.findById(userId);
+
+  if (!user) {
+    throw ApiError(404, "User account not found");
+  }
+
+  if (!user.isActive) {
+    throw ApiError(403, "Your account is inactive");
+  }
+
+  const oldProfileImageKey = user.profileImage?.key || "";
+
+  if (payload.fullName !== undefined) {
+    user.fullName = payload.fullName.trim();
+  }
+
+  if (payload.email !== undefined) {
+    const normalizedEmail = payload.email.toLowerCase().trim();
+
+    if (user.isEmailVerified && user.email !== normalizedEmail) {
+      throw ApiError(403, "Verified email address cannot be changed");
+    }
+
+    const existingEmailUser = await User.findOne({
+      _id: { $ne: user._id },
+      email: normalizedEmail,
+    })
+      .select("_id")
+      .lean();
+
+    if (existingEmailUser) {
+      throw ApiError(409, "Another user already uses this email");
+    }
+
+    if (user.email !== normalizedEmail) {
+      user.email = normalizedEmail;
+      user.isEmailVerified = false;
+    }
+  }
+
+  if (payload.phone !== undefined || payload.countryCode !== undefined) {
+    if (!payload.phone || !payload.countryIso || !payload.countryCode) {
+      throw ApiError(
+        400,
+        "Country, country code and phone number are required when changing phone",
+      );
+    }
+
+    const expectedCode = `+${getCountryCallingCode(payload.countryIso)}`;
+
+    if (payload.countryCode !== expectedCode) {
+      throw ApiError(400, "Country code does not match selected country");
+    }
+
+    const normalizedPhone = normalizePhone(payload.phone, payload.countryIso);
+    const isChangingVerifiedPhone =
+      user.isPhoneVerified &&
+      (user.countryIso !== payload.countryIso ||
+        user.countryCode !== payload.countryCode ||
+        user.phone !== normalizedPhone);
+
+    if (isChangingVerifiedPhone) {
+      throw ApiError(403, "Verified phone number cannot be changed");
+    }
+
+    const existingPhoneUser = await User.findOne({
+      _id: { $ne: user._id },
+      countryIso: payload.countryIso,
+      countryCode: payload.countryCode,
+      phone: normalizedPhone,
+    })
+      .select("_id")
+      .lean();
+
+    if (existingPhoneUser) {
+      throw ApiError(409, "Another user already uses this phone number");
+    }
+
+    const hasPhoneChanged =
+      user.countryIso !== payload.countryIso ||
+      user.countryCode !== payload.countryCode ||
+      user.phone !== normalizedPhone;
+
+    user.countryIso = payload.countryIso;
+    user.countryCode = payload.countryCode;
+    user.phone = normalizedPhone;
+
+    if (hasPhoneChanged) {
+      user.isPhoneVerified = false;
+    }
+  }
+
+  if (payload.nationality !== undefined) {
+    const supportedCountry = getSupportedCountryByName(payload.nationality);
+
+    if (!supportedCountry) {
+      throw ApiError(400, "Please select a supported nationality");
+    }
+
+    user.nationality = supportedCountry.name;
+  } else if (!user.nationality && user.countryIso) {
+    user.nationality = getCountryNameByIso(user.countryIso);
+  }
+
+  if (payload.preferredLanguage !== undefined) {
+    user.preferredLanguage = payload.preferredLanguage.trim() || "English";
+  }
+
+  if (payload.locationCity !== undefined) {
+    const countryForCity =
+      getSupportedCountryByName(user.nationality) ||
+      MIDDLE_EAST_COUNTRIES.find((country) => country.iso2 === user.countryIso);
+    const selectedCity = payload.locationCity.trim();
+    const isSupportedCity = countryForCity?.cities?.includes(selectedCity);
+
+    if (!isSupportedCity) {
+      throw ApiError(400, "Please select a supported city");
+    }
+
+    user.locationCity = selectedCity;
+  }
+
+  if (uploadedFile) {
+    user.profileImage = {
+      url: uploadedFile.url,
+      key: uploadedFile.key,
+    };
+  }
+
+  await user.save();
+
+  if (uploadedFile && oldProfileImageKey && oldProfileImageKey !== uploadedFile.key) {
+    try {
+      await deleteFile(oldProfileImageKey);
+    } catch (error) {
+      console.error("[updateUserProfileService old profile image cleanup]", error);
+    }
   }
 
   return serializeUser(user);

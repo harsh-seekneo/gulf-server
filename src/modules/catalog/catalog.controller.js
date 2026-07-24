@@ -31,6 +31,7 @@ import {
   deleteVariantService,
   getVariantOptionsService,
   getCatalogOverviewService,
+  getCatalogMegaMenuService,
 } from "./catalog.service.js";
 
 /*
@@ -490,3 +491,20 @@ export const getCatalogOverview = asyncHandler(
     );
   },
 );
+
+/*
+|--------------------------------------------------------------------------
+| Public catalog mega menu controller
+|--------------------------------------------------------------------------
+*/
+
+export const getCatalogMegaMenu = asyncHandler(async (req, res) => {
+  const menu = await getCatalogMegaMenuService();
+
+  return ApiResponse(
+    res,
+    200,
+    menu,
+    "Catalog mega menu fetched successfully",
+  );
+});

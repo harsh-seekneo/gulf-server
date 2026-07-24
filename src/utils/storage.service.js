@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import fs from "fs/promises";
+import path from "path";
 
 import {
   DeleteObjectCommand,
@@ -8,17 +10,54 @@ import {
 
 import ApiError from "../utils/ApiError.js";
 
-const s3Client = new S3Client({
-  region: process.env.AWS_REGION,
+const getBucketName = () =>
+  process.env.AWS_S3_BUCKET_NAME ||
+  process.env.S3_BUCKET_NAME ||
+  process.env.AWS_BUCKET_NAME;
 
-  credentials: {
-    accessKeyId:
-      process.env.AWS_ACCESS_KEY_ID,
+const hasS3Config = () =>
+  Boolean(
+    process.env.AWS_REGION &&
+      process.env.AWS_ACCESS_KEY_ID &&
+      process.env.AWS_SECRET_ACCESS_KEY &&
+      getBucketName()
+  );
 
-    secretAccessKey:
-      process.env.AWS_SECRET_ACCESS_KEY,
-  },
-});
+const createS3Client = () =>
+  new S3Client({
+    region: process.env.AWS_REGION,
+
+    credentials: {
+      accessKeyId:
+        process.env.AWS_ACCESS_KEY_ID,
+
+      secretAccessKey:
+        process.env.AWS_SECRET_ACCESS_KEY,
+    },
+  });
+
+const getPublicBaseUrl = () => {
+  const configuredBaseUrl = process.env.AWS_S3_PUBLIC_URL?.replace(
+    /\/$/,
+    ""
+  );
+
+  if (configuredBaseUrl) {
+    return configuredBaseUrl;
+  }
+
+  const bucketName = getBucketName();
+  const region = process.env.AWS_REGION;
+
+  if (!bucketName || !region) {
+    throw ApiError(
+      500,
+      "S3 bucket and region are required to build public image URLs"
+    );
+  }
+
+  return `https://${bucketName}.s3.${region}.amazonaws.com`;
+};
 
 const getFileExtension = (fileName = "") => {
   const extension = fileName
@@ -27,6 +66,32 @@ const getFileExtension = (fileName = "") => {
     ?.toLowerCase();
 
   return extension || "jpg";
+};
+
+const uploadLocalFile = async ({
+  file,
+  folder,
+  uniqueName,
+}) => {
+  const normalizedFolder = folder
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "");
+
+  const key = `${normalizedFolder}/${uniqueName}`;
+  const targetDirectory = path.resolve(
+    process.cwd(),
+    "public",
+    normalizedFolder
+  );
+  const targetPath = path.join(targetDirectory, uniqueName);
+
+  await fs.mkdir(targetDirectory, { recursive: true });
+  await fs.writeFile(targetPath, file.buffer);
+
+  return {
+    url: `/${key}`,
+    key,
+  };
 };
 
 export const uploadFile = async ({
@@ -48,10 +113,20 @@ export const uploadFile = async ({
 
   const key = `${folder}/${uniqueName}`;
 
+  if (!hasS3Config()) {
+    return uploadLocalFile({
+      file,
+      folder,
+      uniqueName,
+    });
+  }
+
+  const s3Client = createS3Client();
+
   await s3Client.send(
     new PutObjectCommand({
       Bucket:
-        process.env.AWS_S3_BUCKET_NAME,
+        getBucketName(),
 
       Key: key,
 
@@ -64,18 +139,7 @@ export const uploadFile = async ({
     })
   );
 
-  const baseUrl =
-    process.env.AWS_S3_PUBLIC_URL?.replace(
-      /\/$/,
-      ""
-    );
-
-  if (!baseUrl) {
-    throw ApiError(
-      500,
-      "AWS_S3_PUBLIC_URL is not configured"
-    );
-  }
+  const baseUrl = getPublicBaseUrl();
 
   return {
     url: `${baseUrl}/${key}`,
@@ -88,10 +152,30 @@ export const deleteFile = async (key) => {
     return;
   }
 
+  if (!hasS3Config()) {
+    const targetPath = path.resolve(
+      process.cwd(),
+      "public",
+      key
+    );
+
+    try {
+      await fs.unlink(targetPath);
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        throw error;
+      }
+    }
+
+    return;
+  }
+
+  const s3Client = createS3Client();
+
   await s3Client.send(
     new DeleteObjectCommand({
       Bucket:
-        process.env.AWS_S3_BUCKET_NAME,
+        getBucketName(),
 
       Key: key,
     })

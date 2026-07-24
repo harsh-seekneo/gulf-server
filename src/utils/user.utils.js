@@ -13,6 +13,13 @@ export const serializeUser = (user) => {
     countryIso: user.countryIso,
     countryCode: user.countryCode,
     phone: user.phone,
+    profileImage: user.profileImage || {
+      url: "",
+      key: "",
+    },
+    nationality: user.nationality || "",
+    preferredLanguage: user.preferredLanguage || "English",
+    locationCity: user.locationCity || "",
     accountType: user.accountType,
     role: user.accountType,
     isActive: user.isActive,

@@ -9,14 +9,20 @@ import authRoutes from "./modules/auth/auth.routes.js";
 import adminRoutes from "./modules/admin/admin.routes.js";
 import adminCatalogRoutes from "./modules/catalog/routes/catalog.admin.routes.js";
 import adminUserRoutes from "./modules/user/user.router.js";
+import userProfileRoutes from "./modules/user/user.profile.router.js";
 import path from "path";
 
 import subscriptionPlanRoutes from "./modules/subscriptionPlan/subscriptionPlan.routes.js";
 import subscriptionPlanPublicRoutes from "./modules/subscriptionPlan/subscriptionPlan.public.routes.js";
+import advertisementSubscriptionRoutes from "./modules/advertisementSubscription/advertisementSubscription.routes.js";
+import advertisementSubscriptionPublicRoutes from "./modules/advertisementSubscription/advertisementSubscription.public.routes.js";
+import advertisementRoutes from "./modules/advertisement/advertisement.routes.js";
+import advertisementPublicRoutes from "./modules/advertisement/advertisement.public.routes.js";
 import seoRoutes from "./modules/seo/seo.routes.js";
 import careerRoutes from "./modules/career/career.routes.js";
 
 const app = express();
+
 
 app.use(
   express.static(
@@ -40,11 +46,17 @@ app.get("/health", (req, res) => {
 });
 
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/user", userProfileRoutes);
 app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/admin", adminUserRoutes);
 app.use("/api/v1/admin/catalog", adminCatalogRoutes);
+app.use("/api/v1/catalog", adminCatalogRoutes);
 app.use("/api/v1/admin/subscription-plans", subscriptionPlanRoutes);
 app.use("/api/v1/subscription-plans", subscriptionPlanPublicRoutes);
+app.use("/api/v1/admin/advertisement-subscriptions", advertisementSubscriptionRoutes);
+app.use("/api/v1/admin/advertisements", advertisementRoutes);
+app.use("/api/v1/advertisement-subscriptions", advertisementSubscriptionPublicRoutes);
+app.use("/api/v1/advertisements", advertisementPublicRoutes);
 app.use("/api/v1/admin/seo", seoRoutes);
 app.use("/api/v1/admin/career", careerRoutes);
 

@@ -105,24 +105,25 @@ if(payload.hours){
 
 
 
-if(payload.plan){
-
- dealer.plan = {
-  ...(dealer.plan || {}),
-  ...payload.plan
- };
-
+if (payload.plan) {
+  dealer.plan = {
+    ...(dealer.plan || {}),
+    ...payload.plan,
+  };
 }
 
+if (payload.selectedPlan) {
+  dealer.selectedPlan = {
+    ...(dealer.selectedPlan || {}),
+    ...payload.selectedPlan,
+  };
+}
 
-
-if(payload.payment){
-
- dealer.payment = {
-  ...(dealer.payment || {}),
-  ...payload.payment
- };
-
+if (payload.payment) {
+  dealer.payment = {
+    ...(dealer.payment || {}),
+    ...payload.payment,
+  };
 }
 
 
@@ -134,9 +135,18 @@ if(payload.currentStep){
 
 }
 
+console.log("============== SAVE DRAFT ==============");
+console.log("Incoming selectedPlan:");
+console.log(payload.selectedPlan);
+
+console.log("Dealer selectedPlan before save:");
+console.log(dealer.selectedPlan);
+
 
 
 await dealer.save();
+console.log("Dealer selectedPlan after save:");
+console.log(dealer.selectedPlan);
 
 
 console.log(

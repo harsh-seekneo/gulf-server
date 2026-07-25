@@ -15,11 +15,14 @@ import {
   getBrandOptions,
   getCatalogModelOptions,
   getVariantOptions,
+  getCatalogMegaMenu,
 } from "./catalog.controller.js";
 
 const router = express.Router();
 
 router.use(authenticateUser);
+
+router.get("/menu", getCatalogMegaMenu);
 
 router.get(
   "/categories/options",

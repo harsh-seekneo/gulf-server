@@ -6,6 +6,7 @@ import {
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/storage.service.js";
 import { getNextSequence } from "../../shared/counter/counter.service.js";
+import { sendAdvertisementRejectionEmail } from "../../utils/email.service.js";
 
 const escapeRegex = (value = "") => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -377,6 +378,7 @@ export const approveAdvertisementService = async ({
   advertisement.reviewedAt = new Date();
   advertisement.reviewedByAdmin = adminId;
   advertisement.rejectionReason = null;
+  advertisement.rejectionRemark = null;
   advertisement.startsAt = advertisement.startsAt || new Date();
 
   const endsAt = new Date(advertisement.startsAt);
@@ -392,11 +394,12 @@ export const rejectAdvertisementService = async ({
   advertisementId,
   adminId,
   rejectionReason,
+  rejectionRemark,
 }) => {
   const advertisement = await Advertisement.findOne({
     _id: advertisementId,
     isDeleted: false,
-  });
+  }).populate("createdByUser", "fullName name email");
 
   if (!advertisement) {
     throw ApiError(404, "Advertisement not found");
@@ -406,9 +409,32 @@ export const rejectAdvertisementService = async ({
   advertisement.paymentStatus = "PAID";
   advertisement.reviewedAt = new Date();
   advertisement.reviewedByAdmin = adminId;
-  advertisement.rejectionReason = rejectionReason || null;
+  advertisement.rejectionReason = rejectionReason;
+  advertisement.rejectionRemark = rejectionRemark;
 
   await advertisement.save();
+
+  const userEmail = advertisement.createdByUser?.email;
+
+  if (userEmail) {
+    try {
+      await sendAdvertisementRejectionEmail({
+        to: userEmail,
+        fullName:
+          advertisement.createdByUser?.fullName ||
+          advertisement.createdByUser?.name,
+        advertisementId: advertisement.advertisementId,
+        advertisementName: advertisement.name,
+        reason: rejectionReason,
+        remark: rejectionRemark,
+      });
+    } catch (error) {
+      console.error(
+        "[advertisement.service.js: rejection email]",
+        error,
+      );
+    }
+  }
 
   return attachCategoryLabel(advertisement.toObject());
 };

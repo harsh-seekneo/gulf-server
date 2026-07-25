@@ -185,6 +185,7 @@ export const rejectAdvertisement = asyncHandler(async (req, res) => {
     advertisementId: req.validated.params.advertisementId,
     adminId: req.auth?.adminId,
     rejectionReason: req.validated.body?.rejectionReason,
+    rejectionRemark: req.validated.body?.rejectionRemark,
   });
 
   return ApiResponse(

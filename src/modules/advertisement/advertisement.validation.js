@@ -59,5 +59,6 @@ export const updateAdvertisementSchema = Joi.object({
 }).min(1);
 
 export const rejectAdvertisementSchema = Joi.object({
-  rejectionReason: Joi.string().trim().max(500).allow("", null),
+  rejectionReason: Joi.string().trim().min(3).max(500).required(),
+  rejectionRemark: Joi.string().trim().min(5).max(1000).required(),
 });

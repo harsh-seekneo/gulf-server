@@ -81,6 +81,13 @@ const generateAdvertisementId = async () => {
   return `${ADVERTISEMENT_ID_PREFIX}-${String(sequence).padStart(ADVERTISEMENT_ID_LENGTH, "0")}`;
 };
 
+const getAdvertisementEndDate = ({ startsAt, durationDays }) => {
+  const endsAt = new Date(startsAt);
+  endsAt.setDate(endsAt.getDate() + durationDays);
+
+  return endsAt;
+};
+
 const deleteCreativeFiles = async (creatives, devices = ["desktop", "tablet", "mobile"]) => {
   await Promise.all(
     devices.map(async (device) => {
@@ -100,12 +107,22 @@ const deleteCreativeFiles = async (creatives, devices = ["desktop", "tablet", "m
 };
 
 export const createAdvertisementService = async (payload) => {
-  const price = await getAdvertisementPrice({
-    category: payload.category,
-    durationDays: payload.durationDays,
-  });
-  const totals = calculateAdvertisementTotals(price);
+  const isAdminCreated = Boolean(payload.createdByAdmin);
+  const price = isAdminCreated
+    ? 0
+    : await getAdvertisementPrice({
+        category: payload.category,
+        durationDays: payload.durationDays,
+      });
+  const totals = isAdminCreated
+    ? {
+        vatRate: 0,
+        vatAmount: 0,
+        totalAmount: 0,
+      }
+    : calculateAdvertisementTotals(price);
   const advertisementId = await generateAdvertisementId();
+  const startsAt = isAdminCreated ? new Date() : null;
 
   const advertisement = await Advertisement.create({
     advertisementId,
@@ -116,9 +133,18 @@ export const createAdvertisementService = async (payload) => {
     price,
     ...totals,
     creatives: payload.creatives,
-    status: payload.status || "PENDING",
+    status: isAdminCreated ? "ACTIVE" : payload.status || "PENDING",
     paymentStatus: "PAID",
-    paidAt: new Date(),
+    paidAt: isAdminCreated ? null : new Date(),
+    reviewedAt: isAdminCreated ? new Date() : null,
+    reviewedByAdmin: isAdminCreated ? payload.createdByAdmin : null,
+    startsAt,
+    endsAt: isAdminCreated
+      ? getAdvertisementEndDate({
+          startsAt,
+          durationDays: payload.durationDays,
+        })
+      : null,
     createdByAdmin: payload.createdByAdmin,
     createdByUser: payload.createdByUser,
   });
@@ -158,6 +184,7 @@ export const getAdvertisementsService = async (query) => {
   const [items, totalItems] = await Promise.all([
     Advertisement.find(filter)
       .populate("createdByUser", "fullName name email accountType")
+      .populate("createdByAdmin", "name email role")
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -253,6 +280,7 @@ export const getAdvertisementByIdService = async (advertisementId) => {
     isDeleted: false,
   })
     .populate("createdByUser", "fullName name email accountType")
+    .populate("createdByAdmin", "name email role")
     .lean();
 
   if (!advertisement) {
@@ -379,9 +407,10 @@ export const approveAdvertisementService = async ({
   advertisement.rejectionReason = null;
   advertisement.startsAt = advertisement.startsAt || new Date();
 
-  const endsAt = new Date(advertisement.startsAt);
-  endsAt.setDate(endsAt.getDate() + advertisement.durationDays);
-  advertisement.endsAt = endsAt;
+  advertisement.endsAt = getAdvertisementEndDate({
+    startsAt: advertisement.startsAt,
+    durationDays: advertisement.durationDays,
+  });
 
   await advertisement.save();
 

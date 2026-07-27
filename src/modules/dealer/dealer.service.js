@@ -301,7 +301,7 @@ export const processPayment = async (dealerId, userId, paymentMethod) => {
   // ✅ Connect User -> Dealer
   await User.findByIdAndUpdate(userId, {
     accountType: "DEALER",
-    dealer: dealer._id,
+    "dealerProfile.dealer": dealer._id,
     "dealerProfile.businessName": dealer.business?.name || "",
     "dealerProfile.tradeLicenseNumber": dealer.business?.tradeLicenseUrl || "",
   });
@@ -317,12 +317,16 @@ export const processPayment = async (dealerId, userId, paymentMethod) => {
 export const getStatus = async (userId) => {
   const dealer = await Dealer.findOne({
     user: userId,
-  }).sort({
-    createdAt: -1,
-  });
+  })
+    .sort({
+      createdAt: -1,
+    })
+    .populate("subscription")
+    .populate("addOnSubscriptions");
 
   return {
     status: dealer?.status || null,
+    dealer: dealer || null,
   };
 };
 
@@ -371,5 +375,15 @@ export const updateReviewStatus = async (id, status, adminUserId, { reason, note
   dealer.isPublished = status === "APPROVED";
 
   await dealer.save();
+
+  if (status === "APPROVED") {
+    await User.findByIdAndUpdate(dealer.user, {
+      accountType: "DEALER",
+      "dealerProfile.dealer": dealer._id,
+      "dealerProfile.businessName": dealer.business?.name || "",
+      "dealerProfile.tradeLicenseNumber": dealer.business?.tradeLicenseUrl || "",
+    });
+  }
+
   return dealer;
 };

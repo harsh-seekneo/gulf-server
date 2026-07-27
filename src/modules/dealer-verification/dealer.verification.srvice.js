@@ -115,7 +115,7 @@ export const updateReviewStatus = async (
       {
         accountType:"DEALER",
 
-        dealer:dealer._id,
+        "dealerProfile.dealer": dealer._id,
 
         "dealerProfile.businessName":
           dealer.business?.name || "",

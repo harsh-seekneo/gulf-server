@@ -27,23 +27,30 @@ const dealerSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
+      unique: true,
       index: true,
     },
 
     // Dealer onboarding status
-   status: {
-  type: String,
-  enum: [
-    "DRAFT",
-    "PENDING_VERIFICATION",
-    "APPROVED",
-    "REJECTED",
-    "BLOCKED",       // ADD
-    "INCOMPLETE",    // ADD
-  ],
-  default: "DRAFT",
-  index: true,
-},
+    status: {
+      type: String,
+      enum: [
+        "DRAFT",
+        "PENDING_VERIFICATION",
+        "APPROVED",
+        "REJECTED",
+        "BLOCKED",
+        "INCOMPLETE",
+      ],
+      default: "DRAFT",
+      index: true,
+    },
+    appId: {
+      type: String,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
 
     // Current wizard step
     currentStep: {
@@ -53,9 +60,9 @@ const dealerSchema = new mongoose.Schema(
       max: 9,
     },
     submittedAt: {
-  type: Date,
-  default: null,
-},
+      type: Date,
+      default: null,
+    },
 
     /*
     |--------------------------------------------------------------------------
@@ -138,6 +145,36 @@ const dealerSchema = new mongoose.Schema(
         default: "",
       },
     },
+
+    /*
+    |--------------------------------------------------------------------------
+    | Documents
+    |--------------------------------------------------------------------------
+    */
+
+    documents: [
+      {
+        name: {
+          type: String,
+          required: true,
+        },
+
+        url: {
+          type: String,
+          required: true,
+        },
+
+        key: {
+          type: String,
+          default: "",
+        },
+
+        uploadedAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
 
     /*
     |--------------------------------------------------------------------------
@@ -327,25 +364,25 @@ const dealerSchema = new mongoose.Schema(
     |--------------------------------------------------------------------------
     */
 
- adminReview: {
-  reviewedBy: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: "User",
-    default: null,
-  },
-  reviewedAt: {
-    type: Date,
-    default: null,
-  },
-  reason: {          // ADD
-    type: String,     // ADD
-    default: "",      // ADD
-  },                  // ADD
-  note: {
-    type: String,
-    default: "",
-  },
-},
+    adminReview: {
+      reviewedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Admin",
+        default: null,
+      },
+      reviewedAt: {
+        type: Date,
+        default: null,
+      },
+      reason: {
+        type: String,
+        default: "",
+      },
+      note: {
+        type: String,
+        default: "",
+      },
+    },
 
     /*
     |--------------------------------------------------------------------------

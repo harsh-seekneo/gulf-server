@@ -1,7 +1,9 @@
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import * as dealerService from "./dealer.service.js";
-
+import Dealer from "./dealer.model.js";
+import { uploadFile } from "../../utils/fileStorage.js";
+import ApiError from "../../utils/ApiError.js";
 
 /*
 |--------------------------------------------------------------------------
@@ -259,7 +261,33 @@ export const pay = asyncHandler(async (req, res) => {
 
 });
 
+export const checkDealerProfile = asyncHandler(
+  async (req, res) => {
 
+    const userId = req.user._id;
+
+    const dealer = await Dealer.findOne({
+      user: userId,
+      status: { $ne: "DRAFT" },
+    });
+
+    console.log(
+      "CHECK DEALER USER:",
+      userId
+    );
+
+    console.log(
+      "EXISTING DEALER:",
+      dealer?._id
+    );
+
+    return res.status(200).json({
+      success: true,
+      exists: Boolean(dealer),
+    });
+
+  }
+);
 
 /*
 |--------------------------------------------------------------------------
@@ -284,3 +312,81 @@ export const getStatus = asyncHandler(async (req, res) => {
   );
 
 });
+
+export const uploadDealerDocument = async (req,res,next)=>{
+
+try {
+
+
+const dealer = await Dealer.findOne({
+ user:req.user._id
+});
+
+
+if(!dealer){
+
+ throw new ApiError(
+ 404,
+ "Dealer profile not found"
+ );
+
+}
+
+
+
+if(!req.file){
+
+ throw new ApiError(
+ 400,
+ "Document file required"
+ );
+
+}
+
+
+
+const uploaded =
+await uploadFile({
+
+ file:req.file,
+
+ folder:"dealer-documents"
+
+});
+
+
+
+dealer.documents.push({
+
+ name:req.body.name || req.file.originalname,
+
+ url:uploaded.url,
+
+ key:uploaded.key,
+
+});
+
+
+
+await dealer.save();
+
+
+
+res.status(200).json({
+
+ success:true,
+
+ message:"Document uploaded successfully",
+
+ data:dealer.documents
+
+});
+
+
+}
+catch(error){
+
+next(error);
+
+}
+};

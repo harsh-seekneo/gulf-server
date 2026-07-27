@@ -1,4 +1,5 @@
 import { Router } from "express";
+
 import authUser from "../../middlewares/authUser.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 
@@ -9,37 +10,91 @@ import {
   paymentStepSchema,
 } from "./dealer.validation.js";
 
+import upload from "../../middlewares/upload.middleware.js";
+
+
 const router = Router();
 
-// All dealer routes require a logged-in user
+
 router.use(authUser);
 
+
 // Draft
-router.get("/draft", (req, res, next) => {
-  console.log("GET /dealer/draft called");
-  next();
-}, dealerController.getDraft);
-router.patch("/draft", dealerController.patchDraft);
+
+router.get(
+  "/draft",
+  dealerController.getDraft
+);
+
+
+router.patch(
+  "/draft",
+  dealerController.patchDraft
+);
+
+
+
+// Upload Documents
+
+router.post(
+  "/upload-document",
+  upload.single("document"),
+  dealerController.uploadDealerDocument
+);
+
+
 
 // Plans
-router.get("/plans", dealerController.getPlans);
-router.get("/addon-plans", dealerController.getAddOnPlans);
 
-// Submit selected plan
+router.get(
+  "/plans",
+  dealerController.getPlans
+);
+
+
+router.get(
+  "/addon-plans",
+  dealerController.getAddOnPlans
+);
+
+
+
+// Submit
+
 router.post(
   "/submit",
   validateRequest(planStepSchema),
   dealerController.submitPlan
 );
 
+
+
 // Payment
+
 router.post(
   "/payment",
   validateRequest(paymentStepSchema),
   dealerController.pay
 );
 
-// Dealer onboarding status
-router.get("/status", dealerController.getStatus);
+
+
+// Existing profile check
+
+router.get(
+  "/profile/check",
+  dealerController.checkDealerProfile
+);
+
+
+
+// Status
+
+router.get(
+  "/status",
+  dealerController.getStatus
+);
+
+
 
 export default router;

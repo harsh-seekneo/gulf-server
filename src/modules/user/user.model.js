@@ -93,26 +93,27 @@ const userSchema = new mongoose.Schema(
       default: "BUYER",
     },
 
-    dealerProfile: {
-      businessName: {
-        type: String,
-        trim: true,
-        maxlength: 120,
-        default: "",
-      },
-      // Add to userSchema, near dealerProfile
-dealer: {
-  type: mongoose.Schema.Types.ObjectId,
-  ref: "Dealer",
-  default: null,
+dealerProfile: {
+  businessName: {
+    type: String,
+    trim: true,
+    maxlength: 120,
+    default: "",
+  },
+
+  dealer: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Dealer",
+    default: undefined,
+  },
+
+  tradeLicenseNumber: {
+    type: String,
+    trim: true,
+    maxlength: 80,
+    default: "",
+  },
 },
-      tradeLicenseNumber: {
-        type: String,
-        trim: true,
-        maxlength: 80,
-        default: "",
-      },
-    },
 
     password: {
       type: String,

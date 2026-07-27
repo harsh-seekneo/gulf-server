@@ -7,31 +7,22 @@ import User from "../user/user.model.js"; // add this import at the top
 export const getOrCreateDraft = async (userId) => {
 
   let dealer = await Dealer.findOne({
-    user:userId,
-    status:{
-      $in:[
-        "DRAFT",
-        "PENDING_VERIFICATION"
-      ]
-    }
-  })
-  .sort({
-    createdAt:-1
+    user: userId,
   });
 
 
-  if(!dealer){
-
-    dealer = await Dealer.create({
-      user:userId,
-      status:"DRAFT"
-    });
-
+  if (dealer) {
+    return dealer;
   }
 
 
-  return dealer;
+  dealer = await Dealer.create({
+    user: userId,
+    status: "DRAFT",
+  });
 
+
+  return dealer;
 };
 /*
 |--------------------------------------------------------------------------
@@ -44,22 +35,12 @@ export const saveDraft = async (
  payload
 )=>{
 
-
-let dealer =
-await Dealer.findOne({
- user:userId,
- status:"DRAFT"
+let dealer = await Dealer.findOne({
+  user: userId,
 });
 
-
-if(!dealer){
-
- dealer =
- await Dealer.create({
-  user:userId,
-  status:"DRAFT"
- });
-
+if (!dealer) {
+  throw new ApiError(404, "Dealer profile not found");
 }
 
 
@@ -82,6 +63,12 @@ if(payload.branding){
  };
 
 }
+if(payload.documents){
+
+ dealer.documents = payload.documents;
+
+}
+
 
 
 
@@ -209,10 +196,9 @@ export const submitPlan = async (
   }
 
   const dealer = await Dealer.findOne({
-    _id: dealerId,
-    user: userId,
-    status: "DRAFT",
-  });
+  _id: dealerId,
+  user: userId,
+});
 
   console.log("========== FIND DEALER DEBUG ==========");
 
@@ -260,53 +246,232 @@ console.log(
 |--------------------------------------------------------------------------
 */
 
+/*
+|--------------------------------------------------------------------------
+| Payment
+|--------------------------------------------------------------------------
+*/
 
-export const processPayment = async (dealerId, userId, paymentMethod) => {
-  const dealer = await Dealer.findOne({ _id: dealerId, user: userId });
+export const processPayment = async (
+  dealerId,
+  userId,
+  paymentMethod
+) => {
 
-  if (!dealer) {
-    throw new ApiError(404, "Dealer draft not found");
-  }
-
-  if (!dealer.selectedPlan?.plan) {
-    throw new ApiError(400, "No plan selected");
-  }
-
-  const startDate = new Date();
-  const endDate = new Date(startDate);
-  endDate.setDate(endDate.getDate() + dealer.selectedPlan.durationDays);
-
-  const subscription = await DealerSubscription.create({
-    subId: `SUB-${Date.now()}`,
-    dealer: dealer._id,
-    plan: dealer.selectedPlan.plan,
-    planNameSnapshot: dealer.selectedPlan.planNameSnapshot,
-    startDate,
-    endDate,
-    amount: dealer.selectedPlan.amount,
-    status: "ACTIVE",
+  const dealer = await Dealer.findOne({
+    _id: dealerId,
+    user: userId,
   });
 
-  dealer.subscription = subscription._id;
-  dealer.status = "PENDING_VERIFICATION";
-  dealer.currentStep = 9;
+
+  if (!dealer) {
+    throw new ApiError(
+      404,
+      "Dealer profile not found"
+    );
+  }
+
+
+
+  // Prevent duplicate submission
+  if (
+    dealer.status === "PENDING_VERIFICATION" ||
+    dealer.status === "APPROVED"
+  ) {
+
+    throw new ApiError(
+      409,
+      "Dealer profile has already been submitted."
+    );
+
+  }
+
+
+
+  if (!dealer.selectedPlan?.plan) {
+
+    throw new ApiError(
+      400,
+      "No plan selected"
+    );
+
+  }
+
+
+
+  const startDate = new Date();
+
+
+  const endDate = new Date(startDate);
+
+
+  endDate.setDate(
+    endDate.getDate() +
+    dealer.selectedPlan.durationDays
+  );
+
+
+
+  const subscription =
+    await DealerSubscription.create({
+
+      subId: `SUB-${Date.now()}`,
+
+      dealer: dealer._id,
+
+      plan: dealer.selectedPlan.plan,
+
+      planNameSnapshot:
+        dealer.selectedPlan.planNameSnapshot,
+
+      startDate,
+
+      endDate,
+
+      amount:
+        dealer.selectedPlan.amount,
+
+      status: "ACTIVE",
+
+    });
+
+
+
+
+  /*
+  |--------------------------------------------------------------------------
+  | Generate Dealer Application ID
+  |--------------------------------------------------------------------------
+  */
+
+  if (!dealer.appId) {
+
+
+    const lastDealer =
+      await Dealer.findOne({
+        appId: {
+          $exists: true,
+          $ne: null,
+        },
+      })
+      .sort({
+        createdAt: -1,
+      });
+
+
+
+    let nextNumber = 3001;
+
+
+
+    if (lastDealer?.appId) {
+
+
+      const lastNumber =
+        Number(
+          lastDealer.appId.replace(
+            "APP-",
+            ""
+          )
+        );
+
+
+      if (!Number.isNaN(lastNumber)) {
+
+        nextNumber =
+          lastNumber + 1;
+
+      }
+
+    }
+
+
+
+    dealer.appId =
+      `APP-${nextNumber}`;
+
+  }
+
+
+
+
+  /*
+  |--------------------------------------------------------------------------
+  | Update Dealer Status
+  |--------------------------------------------------------------------------
+  */
+
+
+  dealer.subscription =
+    subscription._id;
+
+
+  dealer.status =
+    "PENDING_VERIFICATION";
+
+
+  dealer.currentStep =
+    9;
+
+
+
+
   dealer.payment = {
+
     ...(dealer.payment || {}),
+
     paymentMethod,
-    status: "PAID",
+
+    status:
+      "PAID",
+
   };
+
+
 
   await dealer.save();
 
-  // ✅ Connect User -> Dealer
-  await User.findByIdAndUpdate(userId, {
-    accountType: "DEALER",
-    dealer: dealer._id,
-    "dealerProfile.businessName": dealer.business?.name || "",
-    "dealerProfile.tradeLicenseNumber": dealer.business?.tradeLicenseUrl || "",
-  });
 
-  return { dealer, subscription };
+
+
+
+  /*
+  |--------------------------------------------------------------------------
+  | Update User Dealer Profile
+  |--------------------------------------------------------------------------
+  */
+
+
+  await User.findByIdAndUpdate(
+    userId,
+    {
+
+      accountType:
+        "DEALER",
+
+      dealer:
+        dealer._id,
+
+      "dealerProfile.businessName":
+        dealer.business?.name || "",
+
+      "dealerProfile.tradeLicenseNumber":
+        dealer.business?.tradeLicenseUrl || "",
+
+    }
+  );
+
+
+
+
+  return {
+
+    dealer,
+
+    subscription,
+
+  };
+
 };
 /*
 |--------------------------------------------------------------------------
@@ -345,15 +510,19 @@ export const getAllForAdmin = async ({ status, country, sort = "-createdAt" }) =
   const filter = { status: { $ne: "DRAFT" } };
   if (status) filter.status = status;
   if (country) filter["location.country"] = country;
-  return Dealer.find(filter).populate("user", "name email phone").sort(sort);
+  return Dealer.find(filter).populate("user", "fullname email phone").sort(sort);
 };
 
 export const getByIdForAdmin = async (id) => {
   const dealer = await Dealer.findById(id)
-    .populate("user", "name email phone")
+    .populate("user", "fullName email phone")
     .populate("subscription")
     .populate("addOnSubscriptions");
-  if (!dealer) throw new ApiError(404, "Dealer not found");
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
   return dealer;
 };
 

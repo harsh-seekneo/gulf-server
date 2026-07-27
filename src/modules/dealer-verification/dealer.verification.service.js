@@ -170,10 +170,13 @@ export const getAllForAdmin = async ({
       "user",
       "fullName email phone"
     )
+    .populate(
+      "adminReview.reviewedBy",
+      "name email"
+    )
     .sort(sort);
 
 };
-
 
 
 /*
@@ -191,6 +194,11 @@ export const getByIdForAdmin = async(id)=>{
     .populate(
       "user",
       "fullName email phone"
+    )
+
+    .populate(
+      "adminReview.reviewedBy",
+      "name email"
     )
 
     .populate("subscription")

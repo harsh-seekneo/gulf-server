@@ -36,6 +36,12 @@ const categorySchema = new Schema(
       required: true,
     },
 
+    vehicleFormType: {
+      type: String,
+      enum: ["CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE"],
+      default: null,
+    },
+
     status: {
       type: String,
       enum: ["ACTIVE", "INACTIVE"],

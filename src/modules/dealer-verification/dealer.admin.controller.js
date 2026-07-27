@@ -1,7 +1,6 @@
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
-import * as dealerService from "./dealer.verification.srvice.js";
-
+import * as dealerService from "./dealer.verification.service.js";
 /*
 |--------------------------------------------------------------------------
 | Dashboard Stats

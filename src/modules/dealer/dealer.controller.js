@@ -33,6 +33,72 @@ export const getDraft = asyncHandler(async (req, res) => {
   );
 
 });
+// [SERVER] add to /Users/personal/Desktop/Gulf-server/gulf-server/src/modules/dealer/dealer.controller.js
+// (append these — keep existing imports/exports above)
+
+/*
+|--------------------------------------------------------------------------
+| GET DEALER PROFILE
+|--------------------------------------------------------------------------
+*/
+
+export const getProfile = asyncHandler(async (req, res) => {
+  const profile = await dealerService.getProfile(req.user._id);
+
+  console.log("PROFILE RESPONSE");
+  console.log(profile);
+
+  return ApiResponse(
+    res,
+    200,
+    profile,
+    "Profile fetched successfully"
+  );
+});
+
+/*
+|--------------------------------------------------------------------------
+| GET ACTIVE SUBSCRIPTION
+|--------------------------------------------------------------------------
+*/
+
+/*
+|--------------------------------------------------------------------------
+| GET ACTIVE SUBSCRIPTION
+|--------------------------------------------------------------------------
+*/
+
+export const getSubscription = asyncHandler(async (req, res) => {
+  const subscription = await dealerService.getSubscription(req.user._id);
+
+  return ApiResponse(
+    res,
+    200,
+    subscription,
+    subscription
+      ? "Subscription fetched successfully"
+      : "No active subscription found"
+  );
+});
+
+/*
+|--------------------------------------------------------------------------
+| UPDATE DEALER PROFILE
+|--------------------------------------------------------------------------
+*/
+
+export const updateProfile = asyncHandler(async (req, res) => {
+  const profile = await dealerService.updateProfile(req.user._id, req.body);
+
+  return ApiResponse(
+    res,
+    200,
+    profile,
+    "Profile updated successfully"
+  );
+});
+
+
 
 
 
@@ -390,3 +456,31 @@ next(error);
 
 }
 };
+
+export const updateLogo = asyncHandler(async (req, res) => {
+  const profile = await dealerService.updateLogo(
+    req.user._id,
+    req.file
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    profile,
+    "Logo updated successfully"
+  );
+});
+
+export const updateCoverBanner = asyncHandler(async (req, res) => {
+  const profile = await dealerService.updateCoverBanner(
+    req.user._id,
+    req.file
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    profile,
+    "Cover banner updated successfully"
+  );
+});

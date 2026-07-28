@@ -4,6 +4,8 @@ import VehicleListing from "./vehicleListing.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import Category from "../catalog/models/category.model.js";
 import ApiError from "../../utils/ApiError.js";
+import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import Dealer from "../dealer/dealer.model.js";
 
 const generateListingId = () => {
   const year = new Date().getFullYear();
@@ -78,34 +80,373 @@ export const getListingByIdService = async (listingId, userId) => {
 |--------------------------------------------------------------------------
 */
 export const getMyListingsService = async (userId, query) => {
+
+  console.log("Incoming User:", userId);
+
+
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 10;
   const skip = (page - 1) * limit;
 
-  const filter = { owner: userId, isDeleted: false };
+
+
+  const search = query.search?.trim();
+
+
+
+  const matchStage = {
+    owner: new mongoose.Types.ObjectId(userId),
+    isDeleted: false,
+  };
+
+
 
   if (query.status) {
-    filter.status = query.status;
+    matchStage.status = query.status;
   }
 
-  const [items, totalItems] = await Promise.all([
-    VehicleListing.find(filter)
-      .sort({ updatedAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    VehicleListing.countDocuments(filter),
-  ]);
+
+
+  const pipeline = [
+
+    {
+      $match: matchStage,
+    },
+
+
+    // Join Brand collection
+    {
+      $lookup: {
+        from: "brands",
+        localField: "vehicleInfo.brand",
+        foreignField: "_id",
+        as: "brandDetails",
+      },
+    },
+
+
+    // Join Model collection
+    {
+      $lookup: {
+        from: "catalogmodels",
+        localField: "vehicleInfo.catalogModel",
+        foreignField: "_id",
+        as: "modelDetails",
+      },
+    },
+
+
+    {
+      $unwind: {
+        path: "$brandDetails",
+        preserveNullAndEmptyArrays: true,
+      },
+    },
+
+
+    {
+      $unwind: {
+        path: "$modelDetails",
+        preserveNullAndEmptyArrays: true,
+      },
+    },
+
+  ];
+
+
+
+  // Search
+  if (search) {
+
+    pipeline.push({
+
+      $match: {
+
+        $or: [
+
+          {
+            "vehicleInfo.title": {
+              $regex: search,
+              $options: "i",
+            },
+          },
+
+
+          {
+            "brandDetails.name": {
+              $regex: search,
+              $options: "i",
+            },
+          },
+
+
+          {
+            "modelDetails.name": {
+              $regex: search,
+              $options: "i",
+            },
+          },
+
+
+          {
+            "vehicleInfo.variantTrim": {
+              $regex: search,
+              $options: "i",
+            },
+          },
+
+
+        ],
+
+      },
+
+    });
+
+  }
+
+
+
+  pipeline.push(
+
+    {
+      $sort:{
+        updatedAt:-1,
+      },
+    },
+
+
+    {
+      $skip:skip,
+    },
+
+
+    {
+      $limit:limit,
+    }
+
+  );
+
+
+
+  const listings =
+    await VehicleListing.aggregate(pipeline);
+
+
+
+  // Total count
+  const countPipeline = [
+
+    {
+      $match: matchStage,
+    },
+
+
+    {
+      $lookup:{
+        from:"brands",
+        localField:"vehicleInfo.brand",
+        foreignField:"_id",
+        as:"brandDetails",
+      },
+    },
+
+
+    {
+      $lookup:{
+        from:"catalogmodels",
+        localField:"vehicleInfo.catalogModel",
+        foreignField:"_id",
+        as:"modelDetails",
+      },
+    },
+
+
+    {
+      $unwind:{
+        path:"$brandDetails",
+        preserveNullAndEmptyArrays:true,
+      },
+    },
+
+
+    {
+      $unwind:{
+        path:"$modelDetails",
+        preserveNullAndEmptyArrays:true,
+      },
+    },
+
+  ];
+
+
+
+  if(search){
+
+    countPipeline.push({
+
+      $match:{
+
+        $or:[
+
+          {
+            "vehicleInfo.title":{
+              $regex:search,
+              $options:"i",
+            },
+          },
+
+
+          {
+            "brandDetails.name":{
+              $regex:search,
+              $options:"i",
+            },
+          },
+
+
+          {
+            "modelDetails.name":{
+              $regex:search,
+              $options:"i",
+            },
+          },
+
+
+          {
+            "vehicleInfo.variantTrim":{
+              $regex:search,
+              $options:"i",
+            },
+          },
+
+        ],
+
+      },
+
+    });
+
+  }
+
+
+
+  countPipeline.push({
+    $count:"total",
+  });
+
+
+
+  const countResult =
+    await VehicleListing.aggregate(countPipeline);
+
+
+
+  const totalItems =
+    countResult[0]?.total || 0;
+
+
+
+
+  // Dealer subscription days
+  const dealer = await Dealer.findOne({
+    user:userId,
+  });
+
+
+
+  let dealerSubscription = null;
+
+
+
+  if(dealer){
+
+    dealerSubscription =
+      await DealerSubscription.findOne({
+        dealer:dealer._id,
+        status:"ACTIVE",
+      });
+
+  }
+
+
+
+  let subscriptionDaysRemaining = 0;
+
+  let subscriptionDaysLabel =
+    "No Active Plan";
+
+
+
+  if(dealerSubscription?.endDate){
+
+    const today = new Date();
+
+    const expiryDate =
+      new Date(dealerSubscription.endDate);
+
+
+
+    today.setHours(0,0,0,0);
+
+    expiryDate.setHours(0,0,0,0);
+
+
+
+    const diff = Math.ceil(
+      (expiryDate - today) /
+      (1000*60*60*24)
+    );
+
+
+
+    subscriptionDaysRemaining =
+      Math.max(diff,0);
+
+
+
+    subscriptionDaysLabel =
+      diff > 0
+      ? `${diff} days remaining`
+      : "Expired";
+
+  }
+
+
+
+  const items = listings.map((listing)=>({
+
+    ...listing,
+
+    daysRemaining:
+      subscriptionDaysRemaining,
+
+
+    daysLabel:
+      subscriptionDaysLabel,
+
+  }));
+
+
 
   return {
+
     items,
-    pagination: {
+
+
+    pagination:{
+
       page,
+
       limit,
+
       totalItems,
-      totalPages: Math.ceil(totalItems / limit),
+
+      totalPages:
+        Math.ceil(totalItems / limit),
+
     },
+
   };
+
 };
 
 /*

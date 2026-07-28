@@ -27,6 +27,7 @@ import vehicleListingAdminRoutes from "./modules/vehicleListing/vehicleListing.a
 
 import dealerRoutes from "./modules/dealer/dealer.routes.js";
 import dealerAdminRoutes from "./modules/dealer-verification/dealer.admin.routes.js";
+import dealerDashboardRoutes from "./modules/dealerDashboard/dealerDashboard.routes.js";
 
 const app = express();
 
@@ -73,6 +74,10 @@ app.use("/api/v1/admin/vehicle-listings", vehicleListingAdminRoutes);
 // This must always be last.
 app.use("/api/v1/dealer", dealerRoutes);
 app.use("/api/v1/admin/dealers", dealerAdminRoutes);
+app.use(
+"/api/v1/dealer/dashboard",
+  dealerDashboardRoutes
+);
 app.use(errorHandler);
 
 export default app;

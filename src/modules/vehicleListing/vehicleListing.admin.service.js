@@ -163,6 +163,7 @@ export const approveListingService = async (listingId, adminId) => {
   }
 
   listing.status = "PUBLISHED";
+  
   listing.publishedAt = new Date();
   listing.reviewedBy = adminId;
   listing.reviewedAt = new Date();
@@ -299,6 +300,11 @@ export const toggleListingBlockService = async (
 | the admin account rather than a regular user's quota.
 |--------------------------------------------------------------------------
 */
+/*
+|--------------------------------------------------------------------------
+| Admin creates a listing directly
+|--------------------------------------------------------------------------
+*/
 export const createListingByAdminService = async (adminId, payload) => {
   const category = await Category.findOne({
     _id: payload.category,
@@ -317,7 +323,10 @@ export const createListingByAdminService = async (adminId, payload) => {
     });
 
     if (duplicateVin) {
-      throw ApiError(409, "This VIN number is already listed on another vehicle");
+      throw ApiError(
+        409,
+        "This VIN number is already listed on another vehicle"
+      );
     }
   }
 
@@ -327,23 +336,34 @@ export const createListingByAdminService = async (adminId, payload) => {
 
   const listing = await VehicleListing.create({
     listingId,
+
     status: "PUBLISHED",
     currentStep: 11,
+
     category: payload.category,
     listingType: payload.listingType,
     condition: payload.condition,
-    vehicleInfo: payload.vehicleInfo,
-    specs: payload.specs,
-    features: payload.features,
-    media: payload.media,
-    location: payload.location,
-    pricing: payload.pricing,
+
+    vehicleInfo: payload.vehicleInfo || {},
+    specs: payload.specs || {},
+    features: payload.features || {},
+    media: payload.media || {},
+    location: payload.location || {},
+    pricing: payload.pricing || {},
+
     planLimitsSnapshot: payload.planLimitsSnapshot || null,
+
     createdByAdmin: true,
     createdByAdminId: adminId,
+
+    owner: null,
+
     reviewedBy: adminId,
     reviewedAt: new Date(),
     publishedAt: new Date(),
+
+    isActive: true,
+    isBlocked: false,
   });
 
   return getListingDetailService(listing._id);

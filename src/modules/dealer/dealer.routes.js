@@ -1,3 +1,4 @@
+// [SERVER] /Users/personal/Desktop/Gulf-server/gulf-server/src/modules/dealer/dealer.routes.js
 import { Router } from "express";
 
 import authUser from "../../middlewares/authUser.middleware.js";
@@ -87,13 +88,42 @@ router.get(
 );
 
 
+// Profile (NEW — added for dealer portal profile page)
+
+router.get(
+  "/profile",
+  dealerController.getProfile
+);
+
+
+router.patch(
+  "/profile",
+  dealerController.updateProfile
+);
+// Current Subscription
+router.get(
+  "/subscription",
+  dealerController.getSubscription
+);
+
 
 // Status
+router.patch(
+  "/profile/logo",
+  upload.single("logo"),
+  dealerController.updateLogo
+);
 
+router.patch(
+  "/profile/cover-banner",
+  upload.single("coverBanner"),
+  dealerController.updateCoverBanner
+);
 router.get(
   "/status",
   dealerController.getStatus
 );
+
 
 
 

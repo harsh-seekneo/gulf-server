@@ -1,3 +1,4 @@
+// [SERVER] /Users/personal/Desktop/Gulf-server/gulf-server/src/modules/subscriptionPlan/subscriptionPlan.model.js
 import mongoose from "mongoose";
 
 const pricingTierSchema = new mongoose.Schema(
@@ -82,7 +83,40 @@ const subscriptionPlanSchema = new mongoose.Schema(
       type: Number,
       default: null,
     },
-    
+
+    // --- Compare Plans table capabilities (added for dynamic comparison) ---
+
+    hasVehicleVideo: {
+      type: Boolean,
+      default: false,
+    },
+
+    visibility: {
+      type: String,
+      enum: ["Standard", "Better", "Higher", "Highest"],
+      default: "Standard",
+    },
+
+    hasFeaturedListing: {
+      type: Boolean,
+      default: false,
+    },
+
+    hasAutomaticListingRefresh: {
+      type: Boolean,
+      default: false,
+    },
+
+    hasWhatsappPhoneEnquiries: {
+      type: Boolean,
+      default: true,
+    },
+
+    requiresAdminApproval: {
+      type: Boolean,
+      default: true,
+    },
+
     features: {
       type: [String],
       default: [],

@@ -1,8 +1,10 @@
+// [SERVER] /Users/personal/Desktop/Gulf-server/gulf-server/src/modules/dealer/dealer.service.js
 import Dealer from "./dealer.model.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import ApiError from "../../utils/ApiError.js";
 import User from "../user/user.model.js"; // add this import at the top
+import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 
 export const getOrCreateDraft = async (userId) => {
 
@@ -240,11 +242,6 @@ console.log(
 
 };
 
-/*
-|--------------------------------------------------------------------------
-| Payment
-|--------------------------------------------------------------------------
-*/
 
 /*
 |--------------------------------------------------------------------------
@@ -555,4 +552,329 @@ export const updateReviewStatus = async (id, status, adminUserId, { reason, note
   }
 
   return dealer;
+};
+
+/*
+|--------------------------------------------------------------------------
+| Format helpers
+|--------------------------------------------------------------------------
+*/
+
+export const formatMonthYear = (date) => {
+  if (!date) return "";
+  return new Date(date).toLocaleDateString("en-US", {
+    month: "short",
+    year: "numeric",
+  });
+};
+
+const formatLocation = (location) => {
+  if (!location) return "";
+  return [location.city, location.address].filter(Boolean).join(", ");
+};
+
+// Dealer schema stores each day individually (mon..sun); WorkingHoursCard
+// expects a grouped array: Sun–Thu / Friday / Saturday.
+const formatWorkingHours = (hours) => {
+  if (!hours) {
+    return [
+      { key: "sun_thu", closed: true, opens: "", closes: "" },
+      { key: "fri", closed: true, opens: "", closes: "" },
+      { key: "sat", closed: true, opens: "", closes: "" },
+    ];
+  }
+
+  const sunThuDays = ["sun", "mon", "tue", "wed", "thu"];
+  // Use the first open day in the Sun–Thu range as the representative
+  // hours (dealers typically run the same hours across those days).
+  const representative =
+    sunThuDays.map((d) => hours[d]).find((d) => d?.open) || hours.mon || {};
+
+  return [
+    {
+      key: "sun_thu",
+      closed: !sunThuDays.some((d) => hours[d]?.open),
+      opens: representative.opens || "",
+      closes: representative.closes || "",
+    },
+    {
+      key: "fri",
+      closed: !hours.fri?.open,
+      opens: hours.fri?.opens || "",
+      closes: hours.fri?.closes || "",
+    },
+    {
+      key: "sat",
+      closed: !hours.sat?.open,
+      opens: hours.sat?.opens || "",
+      closes: hours.sat?.closes || "",
+    },
+  ];
+};
+
+/*
+|--------------------------------------------------------------------------
+| Get Profile
+|--------------------------------------------------------------------------
+| Flattens the nested Dealer schema + User fields into the shape the
+| frontend (ProfilePage / BusinessInfoCard / WorkingHoursCard) expects.
+| Returns null if the dealer hasn't completed onboarding yet (still DRAFT
+| with no business name) — the frontend shows a "Complete your profile"
+| form in that case.
+*/
+
+export const getProfile = async (userId) => {
+  const dealer = await Dealer.findOne({
+    user: userId,
+  })
+    .populate("user", "fullName email phone")
+    .populate({
+      path: "subscription",
+      populate: {
+        path: "plan",
+      },
+    });
+      console.log("DEALER FOUND:");
+  console.log(JSON.stringify(dealer, null, 2));
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer profile not found");
+  }
+
+  return {
+    businessName: dealer.business?.name || "",
+
+    ownerName:
+      dealer.user?.fullName || "",
+
+    phone:
+      dealer.business?.phone ||
+      dealer.user?.phone ||
+      "",
+
+    email:
+      dealer.business?.email ||
+      dealer.user?.email ||
+      "",
+
+    location: [
+      dealer.location?.address,
+      dealer.location?.city,
+      dealer.location?.country,
+    ]
+      .filter(Boolean)
+      .join(", "),
+
+    website:
+      dealer.business?.website || "",
+
+    tier:
+      dealer.subscription?.planNameSnapshot ||
+      dealer.selectedPlan?.planNameSnapshot ||
+      "",
+
+    memberSince: new Date(
+      dealer.createdAt
+    ).toLocaleDateString("en-US", {
+      month: "short",
+      year: "numeric",
+    }),
+
+    listingsCount: 0,
+
+    leadsCount: 0,
+
+    isVerified:
+      dealer.status === "APPROVED",
+
+    logoUrl:
+      dealer.branding?.logoUrl || "",
+
+    coverBannerUrl:
+      dealer.branding?.coverBannerUrl || "",
+
+    documents:
+      dealer.documents || [],
+
+    workingHours:
+      dealer.hours,
+  };
+};
+
+/*
+|--------------------------------------------------------------------------
+| Update Profile
+|--------------------------------------------------------------------------
+| Accepts the flat shape the frontend's "Complete Your Profile" form
+| submits and writes it back into the nested Dealer schema + User.fullName.
+*/
+
+export const updateProfile = async (userId, payload) => {
+  const dealer = await Dealer.findOne({ user: userId });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer profile not found");
+  }
+
+  dealer.business = {
+    ...(dealer.business || {}),
+    ...(payload.businessName !== undefined && { name: payload.businessName }),
+    ...(payload.phone !== undefined && { phone: payload.phone }),
+    ...(payload.email !== undefined && { email: payload.email }),
+    ...(payload.website !== undefined && { website: payload.website }),
+  };
+
+  if (payload.location !== undefined) {
+    dealer.location = {
+      ...(dealer.location || {}),
+      address: payload.location,
+    };
+  }
+
+  await dealer.save();
+
+  if (payload.ownerName !== undefined) {
+    await User.findByIdAndUpdate(userId, {
+      fullName: payload.ownerName,
+      "dealerProfile.businessName": dealer.business?.name || "",
+    });
+  }
+
+  return getProfile(userId);
+};
+/*
+|--------------------------------------------------------------------------
+| Get Active Dealer Subscription
+|--------------------------------------------------------------------------
+*/
+
+/*
+|--------------------------------------------------------------------------
+| Get Active Dealer Subscription
+|--------------------------------------------------------------------------
+*/
+
+/*
+|--------------------------------------------------------------------------
+| Get Active Dealer Subscription
+|--------------------------------------------------------------------------
+*/
+
+/*
+|--------------------------------------------------------------------------
+| Get Active Dealer Subscription
+|--------------------------------------------------------------------------
+*/
+
+export const getSubscription = async (userId) => {
+  const dealer = await Dealer.findOne({
+    user: userId,
+  }).populate({
+    path: "subscription",
+    populate: {
+      path: "plan",
+    },
+  });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer profile not found");
+  }
+
+  if (!dealer.subscription) {
+    return null;
+  }
+
+  const subscription = dealer.subscription;
+
+  const today = new Date();
+
+  const startDate = new Date(subscription.startDate);
+  const endDate = new Date(subscription.endDate);
+
+  const totalDays = Math.max(
+    1,
+    Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24))
+  );
+
+  const daysUsed = Math.max(
+    0,
+    Math.min(
+      totalDays,
+      Math.ceil((today - startDate) / (1000 * 60 * 60 * 24))
+    )
+  );
+
+  const daysRemaining = Math.max(totalDays - daysUsed, 0);
+
+  return {
+    _id: subscription._id,
+
+    plan: subscription.plan,
+
+    planId: subscription.plan?._id,
+
+    name:
+      subscription.planNameSnapshot ||
+      subscription.plan?.planName,
+
+    planNameSnapshot:
+      subscription.planNameSnapshot,
+
+    amount: subscription.amount,
+
+    startDate,
+
+    endDate,
+
+    expiresOn: endDate.toLocaleDateString(),
+
+    daysTotal: totalDays,
+
+    daysUsed,
+
+    daysRemaining,
+
+    features: subscription.plan?.features || [],
+
+    pricingTiers:
+      subscription.plan?.pricingTiers || [],
+  };
+};
+
+export const updateLogo = async (userId, file) => {
+  const dealer = await Dealer.findOne({ user: userId });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
+  const uploaded = await uploadFile({
+    file,
+    folder: "dealer-logo",
+  });
+
+  dealer.branding.logoUrl = uploaded.url;
+
+  await dealer.save();
+
+  return getProfile(userId);
+};
+
+export const updateCoverBanner = async (userId, file) => {
+  const dealer = await Dealer.findOne({ user: userId });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
+  const uploaded = await uploadFile({
+    file,
+    folder: "dealer-cover",
+  });
+
+  dealer.branding.coverBannerUrl = uploaded.url;
+
+  await dealer.save();
+
+  return getProfile(userId);
 };

@@ -1,19 +1,80 @@
-// modules/dealerSubscription/dealerSubscription.model.js
+// src/modules/dealerSubscription/dealerSubscription.model.js
+
 import mongoose from "mongoose";
 
 const dealerSubscriptionSchema = new mongoose.Schema(
   {
-    subId: { type: String, required: true, unique: true },
-    dealer: { type: mongoose.Schema.Types.ObjectId, ref: "Dealer", required: true },
-    plan: { type: mongoose.Schema.Types.ObjectId, ref: "SubscriptionPlan", required: true },
-    planNameSnapshot: { type: String, required: true },
-    startDate: { type: Date, required: true },
-    endDate: { type: Date, default: null },
-    amount: { type: Number, required: true },
-    status: { type: String, enum: ["ACTIVE", "EXPIRED", "CANCELLED"], default: "ACTIVE" },
+    // Unique subscription ID
+    subId: {
+      type: String,
+      required: true,
+      unique: true,
+      trim: true,
+      index: true,
+    },
+
+    // Dealer owning this subscription
+    dealer: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Dealer",
+      required: true,
+      index: true,
+    },
+
+    // Selected subscription plan
+    plan: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "SubscriptionPlan",
+      required: true,
+    },
+
+    // Snapshot of the plan name at purchase time
+    planNameSnapshot: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    // Subscription start date
+    startDate: {
+      type: Date,
+      required: true,
+    },
+
+    // Subscription expiry date
+    endDate: {
+      type: Date,
+      default: null,
+    },
+
+    // Amount paid
+    amount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    // Subscription status
+    status: {
+      type: String,
+      enum: ["ACTIVE", "EXPIRED", "CANCELLED"],
+      default: "ACTIVE",
+      index: true,
+    },
   },
-  { timestamps: true, versionKey: false }
+  {
+    timestamps: true,
+    versionKey: false,
+  }
 );
 
-const DealerSubscription = mongoose.model("DealerSubscription", dealerSubscriptionSchema);
+// Helpful indexes
+dealerSubscriptionSchema.index({ dealer: 1, status: 1 });
+dealerSubscriptionSchema.index({ plan: 1 });
+
+const DealerSubscription = mongoose.model(
+  "DealerSubscription",
+  dealerSubscriptionSchema
+);
+
 export default DealerSubscription;

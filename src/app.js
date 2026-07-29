@@ -71,13 +71,11 @@ app.use("/api/v1/user-subscriptions", userSubscriptionRoutes);
 app.use("/api/v1/vehicle-listings", vehicleListingRoutes);
 app.use("/api/v1/catalog", catalogPublicRoutes);
 app.use("/api/v1/admin/vehicle-listings", vehicleListingAdminRoutes);
+
 // This must always be last.
 app.use("/api/v1/dealer", dealerRoutes);
 app.use("/api/v1/admin/dealers", dealerAdminRoutes);
-app.use(
-"/api/v1/dealer/dashboard",
-  dealerDashboardRoutes
-);
+app.use("/api/v1/dealer/dashboard", dealerDashboardRoutes);
 app.use(errorHandler);
 
 export default app;

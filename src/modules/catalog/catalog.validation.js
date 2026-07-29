@@ -57,6 +57,17 @@ export const createCategorySchema = Joi.object({
     "any.required": "Category name is required",
   }),
 
+  vehicleFormType: Joi.string()
+    .valid("CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE")
+    .when("parentCategory", {
+      is: "VEHICLE",
+      then: Joi.required(),
+      otherwise: Joi.optional().allow(null),
+    })
+    .messages({
+      "any.required": "Vehicle form type is required for vehicle categories",
+    }),
+
   parentCategory: Joi.string()
       .trim()
       .uppercase()
@@ -78,6 +89,16 @@ export const createCategorySchema = Joi.object({
 
 export const updateCategorySchema = Joi.object({
   name: Joi.string().trim().min(2).max(100),
+  vehicleFormType: Joi.string()
+    .valid("CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE")
+    .when("parentCategory", {
+      is: "VEHICLE",
+      then: Joi.required(),
+      otherwise: Joi.optional().allow(null),
+    })
+    .messages({
+      "any.required": "Vehicle form type is required for vehicle categories",
+    }),
 
   parentCategory: Joi.string()
       .trim()

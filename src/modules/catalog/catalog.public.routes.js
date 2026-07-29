@@ -21,6 +21,7 @@ const router = express.Router();
 
 router.get("/menu", getCatalogMegaMenu);
 
+
 router.get(
   "/categories/options",
   validateRequest(categoryOptionsQuerySchema, "query"),

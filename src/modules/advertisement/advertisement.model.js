@@ -158,6 +158,12 @@ const advertisementSchema = new mongoose.Schema(
       default: null,
     },
 
+    rejectionRemark: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+
     viewCount: {
       type: Number,
       min: 0,

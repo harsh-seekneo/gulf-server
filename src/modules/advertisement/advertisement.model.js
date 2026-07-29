@@ -37,25 +37,25 @@ const advertisementSchema = new mongoose.Schema(
       type: String,
       trim: true,
       maxlength: 120,
-      required: true,
+      default: "",
     },
 
     category: {
       type: String,
       enum: ADVERTISEMENT_CATEGORIES,
-      required: true,
+      default: null,
     },
 
     redirectTo: {
       type: String,
       trim: true,
-      required: true,
+      default: "",
     },
 
     durationDays: {
       type: Number,
       enum: ADVERTISEMENT_DURATIONS,
-      required: true,
+      default: null,
     },
 
     price: {
@@ -85,23 +85,23 @@ const advertisementSchema = new mongoose.Schema(
     creatives: {
       desktop: {
         type: imageSchema,
-        required: true,
+        default: null,
       },
 
       tablet: {
         type: imageSchema,
-        required: true,
+        default: null,
       },
 
       mobile: {
         type: imageSchema,
-        required: true,
+        default: null,
       },
     },
 
     status: {
       type: String,
-      enum: ["PENDING", "APPROVED", "REJECTED", "ACTIVE", "INACTIVE", "EXPIRED"],
+      enum: ["DRAFT", "PENDING", "APPROVED", "REJECTED", "ACTIVE", "INACTIVE", "EXPIRED"],
       default: "PENDING",
     },
 
@@ -111,9 +111,34 @@ const advertisementSchema = new mongoose.Schema(
       default: "PAID",
     },
 
+    paymentMethod: {
+      type: String,
+      enum: ["CARD", "WALLET", "BANK_TRANSFER", "ADMIN"],
+      default: "CARD",
+    },
+
+    paymentReference: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    walletTransaction: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "WalletTransaction",
+      default: null,
+    },
+
     paidAt: {
       type: Date,
       default: Date.now,
+    },
+
+    currentStep: {
+      type: Number,
+      min: 1,
+      max: 7,
+      default: 1,
     },
 
     reviewedAt: {

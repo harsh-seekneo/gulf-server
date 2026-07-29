@@ -1,11 +1,22 @@
+import mongoose from "mongoose";
+
 import Advertisement from "./advertisement.model.js";
 import AdvertisementSubscription from "../advertisementSubscription/advertisementSubscription.model.js";
+import User from "../user/user.model.js";
 import {
   ADVERTISEMENT_CATEGORY_LABELS,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/storage.service.js";
 import { getNextSequence } from "../../shared/counter/counter.service.js";
+import {
+  creditAdvertisementRefundService,
+  debitWalletForPaymentService,
+} from "../wallet/wallet.service.js";
+import {
+  sendAdvertisementApprovalEmail,
+  sendAdvertisementRejectionEmail,
+} from "../../utils/reviewNotification.email.js";
 
 const escapeRegex = (value = "") => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -106,6 +117,121 @@ const deleteCreativeFiles = async (creatives, devices = ["desktop", "tablet", "m
   );
 };
 
+const normalizePaymentMethod = (method) => {
+  const normalized = String(method || "card").trim().toUpperCase();
+
+  if (normalized === "BANK") {
+    return "BANK_TRANSFER";
+  }
+
+  if (["CARD", "WALLET", "BANK_TRANSFER", "ADMIN"].includes(normalized)) {
+    return normalized;
+  }
+
+  return "CARD";
+};
+
+const applyPaidPayment = async ({
+  advertisement,
+  userId,
+  paymentMethod,
+  session,
+}) => {
+  const normalizedMethod = normalizePaymentMethod(paymentMethod);
+
+  advertisement.paymentMethod = normalizedMethod;
+
+  if (normalizedMethod !== "WALLET") {
+    advertisement.paymentStatus = "PAID";
+    advertisement.paidAt = new Date();
+    advertisement.paymentReference =
+      advertisement.paymentReference ||
+      `${normalizedMethod}_BYPASS_${advertisement.advertisementId}`;
+    return null;
+  }
+
+  const walletPayment = await debitWalletForPaymentService({
+    userId,
+    amount: advertisement.totalAmount,
+    type: "PAYMENT",
+    referenceModel: "Advertisement",
+    referenceId: advertisement._id,
+    description: `Advertisement payment for ${advertisement.advertisementId}`,
+    metadata: {
+      advertisementId: advertisement.advertisementId,
+      category: advertisement.category,
+      price: advertisement.price,
+      vatAmount: advertisement.vatAmount,
+      totalAmount: advertisement.totalAmount,
+      paymentMethod: "WALLET",
+    },
+    session,
+  });
+
+  advertisement.paymentStatus = "PAID";
+  advertisement.paidAt = new Date();
+  advertisement.walletTransaction = walletPayment.transaction._id;
+  advertisement.paymentReference = walletPayment.transaction.transactionId;
+
+  return walletPayment;
+};
+
+const applyAdvertisementPayload = (advertisement, payload) => {
+  if (payload.name !== undefined) {
+    advertisement.name = payload.name?.trim?.() || "";
+  }
+
+  if (payload.category !== undefined) {
+    advertisement.category = payload.category || null;
+  }
+
+  if (payload.redirectTo !== undefined) {
+    advertisement.redirectTo = payload.redirectTo?.trim?.() || "";
+  }
+
+  if (payload.durationDays !== undefined) {
+    advertisement.durationDays = payload.durationDays || null;
+  }
+
+  if (payload.currentStep !== undefined) {
+    advertisement.currentStep = payload.currentStep;
+  }
+
+  if (payload.creatives) {
+    advertisement.creatives = {
+      desktop: payload.creatives.desktop || advertisement.creatives?.desktop || null,
+      tablet: payload.creatives.tablet || advertisement.creatives?.tablet || null,
+      mobile: payload.creatives.mobile || advertisement.creatives?.mobile || null,
+    };
+  }
+};
+
+const validateAdvertisementReadyForSubmission = (advertisement) => {
+  if (!advertisement.category) {
+    throw ApiError(400, "Advertisement placement is required");
+  }
+
+  if (!advertisement.name?.trim()) {
+    throw ApiError(400, "Advertisement name is required");
+  }
+
+  if (!advertisement.redirectTo?.trim()) {
+    throw ApiError(400, "Redirect URL is required");
+  }
+
+  if (!advertisement.durationDays) {
+    throw ApiError(400, "Advertisement duration is required");
+  }
+
+  const missingDevice = ["desktop", "tablet", "mobile"].find(
+    (device) => !advertisement.creatives?.[device]?.url,
+  );
+
+  if (missingDevice) {
+    throw ApiError(400, `${missingDevice} creative image is required`);
+  }
+};
+
 export const createAdvertisementService = async (payload) => {
   const isAdminCreated = Boolean(payload.createdByAdmin);
   const price = isAdminCreated
@@ -121,35 +247,176 @@ export const createAdvertisementService = async (payload) => {
         totalAmount: 0,
       }
     : calculateAdvertisementTotals(price);
-  const advertisementId = await generateAdvertisementId();
-  const startsAt = isAdminCreated ? new Date() : null;
+  const session = await mongoose.startSession();
 
-  const advertisement = await Advertisement.create({
-    advertisementId,
-    name: payload.name.trim(),
-    category: payload.category,
-    redirectTo: payload.redirectTo.trim(),
-    durationDays: payload.durationDays,
-    price,
-    ...totals,
-    creatives: payload.creatives,
-    status: isAdminCreated ? "ACTIVE" : payload.status || "PENDING",
-    paymentStatus: "PAID",
-    paidAt: isAdminCreated ? null : new Date(),
-    reviewedAt: isAdminCreated ? new Date() : null,
-    reviewedByAdmin: isAdminCreated ? payload.createdByAdmin : null,
-    startsAt,
-    endsAt: isAdminCreated
-      ? getAdvertisementEndDate({
-          startsAt,
+  try {
+    session.startTransaction();
+
+    const advertisementId = await generateAdvertisementId();
+    const startsAt = isAdminCreated ? new Date() : null;
+    const [advertisement] = await Advertisement.create(
+      [
+        {
+          advertisementId,
+          name: payload.name.trim(),
+          category: payload.category,
+          redirectTo: payload.redirectTo.trim(),
           durationDays: payload.durationDays,
-        })
-      : null,
-    createdByAdmin: payload.createdByAdmin,
-    createdByUser: payload.createdByUser,
-  });
+          price,
+          ...totals,
+          creatives: payload.creatives,
+          status: isAdminCreated ? "ACTIVE" : payload.status || "PENDING",
+          paymentStatus: isAdminCreated ? "PAID" : "PENDING",
+          paymentMethod: isAdminCreated
+            ? "ADMIN"
+            : normalizePaymentMethod(payload.paymentMethod),
+          paidAt: null,
+          reviewedAt: isAdminCreated ? new Date() : null,
+          reviewedByAdmin: isAdminCreated ? payload.createdByAdmin : null,
+          startsAt,
+          endsAt: isAdminCreated
+            ? getAdvertisementEndDate({
+                startsAt,
+                durationDays: payload.durationDays,
+              })
+            : null,
+          createdByAdmin: payload.createdByAdmin,
+          createdByUser: payload.createdByUser,
+        },
+      ],
+      { session },
+    );
+
+    if (isAdminCreated) {
+      advertisement.paymentReference = "ADMIN_CREATED";
+      advertisement.paidAt = null;
+    } else {
+      await applyPaidPayment({
+        advertisement,
+        userId: payload.createdByUser,
+        paymentMethod: payload.paymentMethod,
+        session,
+      });
+    }
+
+    await advertisement.save({ session });
+    await session.commitTransaction();
+
+    return attachCategoryLabel(advertisement.toObject());
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
+export const saveAdvertisementDraftService = async ({
+  advertisementId = null,
+  userId,
+  payload,
+}) => {
+  let advertisement;
+  let oldCreatives = null;
+  let replacedDevices = [];
+
+  if (advertisementId) {
+    advertisement = await Advertisement.findOne({
+      _id: advertisementId,
+      createdByUser: userId,
+      status: "DRAFT",
+      isDeleted: false,
+    });
+
+    if (!advertisement) {
+      throw ApiError(404, "Advertisement draft not found");
+    }
+
+    oldCreatives = advertisement.creatives?.toObject?.() || advertisement.creatives;
+    replacedDevices = Object.keys(payload.creatives || {});
+    applyAdvertisementPayload(advertisement, payload);
+  } else {
+    advertisement = new Advertisement({
+      advertisementId: await generateAdvertisementId(),
+      status: "DRAFT",
+      paymentStatus: "PENDING",
+      paidAt: null,
+      price: 0,
+      vatRate: 0,
+      vatAmount: 0,
+      totalAmount: 0,
+      createdByUser: userId,
+    });
+
+    applyAdvertisementPayload(advertisement, payload);
+  }
+
+  await advertisement.save();
+
+  if (oldCreatives && replacedDevices.length) {
+    await deleteCreativeFiles(oldCreatives, replacedDevices);
+  }
 
   return attachCategoryLabel(advertisement.toObject());
+};
+
+export const submitAdvertisementDraftService = async ({
+  advertisementId,
+  userId,
+  payload,
+}) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const advertisement = await Advertisement.findOne({
+      _id: advertisementId,
+      createdByUser: userId,
+      status: "DRAFT",
+      isDeleted: false,
+    }).session(session);
+
+    if (!advertisement) {
+      throw ApiError(404, "Advertisement draft not found");
+    }
+
+    const oldCreatives = advertisement.creatives?.toObject?.() || advertisement.creatives;
+    const replacedDevices = Object.keys(payload.creatives || {});
+
+    applyAdvertisementPayload(advertisement, payload);
+    validateAdvertisementReadyForSubmission(advertisement);
+
+    advertisement.price = await getAdvertisementPrice({
+      category: advertisement.category,
+      durationDays: advertisement.durationDays,
+    });
+    Object.assign(advertisement, calculateAdvertisementTotals(advertisement.price));
+    advertisement.status = "PENDING";
+    advertisement.paymentStatus = "PENDING";
+    advertisement.currentStep = 7;
+
+    await applyPaidPayment({
+      advertisement,
+      userId,
+      paymentMethod: payload.paymentMethod,
+      session,
+    });
+
+    await advertisement.save({ session });
+    await session.commitTransaction();
+
+    if (replacedDevices.length) {
+      await deleteCreativeFiles(oldCreatives, replacedDevices);
+    }
+
+    return attachCategoryLabel(advertisement.toObject());
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
 };
 
 export const getAdvertisementsService = async (query) => {
@@ -159,6 +426,7 @@ export const getAdvertisementsService = async (query) => {
 
   const filter = {
     isDeleted: false,
+    status: { $ne: "DRAFT" },
   };
 
   if (query.search) {
@@ -177,7 +445,7 @@ export const getAdvertisementsService = async (query) => {
     filter.category = query.category;
   }
 
-  if (query.status) {
+  if (query.status && query.status !== "DRAFT") {
     filter.status = query.status;
   }
 
@@ -185,6 +453,52 @@ export const getAdvertisementsService = async (query) => {
     Advertisement.find(filter)
       .populate("createdByUser", "fullName name email accountType")
       .populate("createdByAdmin", "name email role")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Advertisement.countDocuments(filter),
+  ]);
+
+  return createPaginationResponse({
+    items: items.map(attachCategoryLabel),
+    page,
+    limit,
+    totalItems,
+  });
+};
+
+export const getPublicAdvertisementsService = async (query = {}) => {
+  const page = Number(query.page || 1);
+  const limit = Number(query.limit || 10);
+  const skip = (page - 1) * limit;
+  const now = new Date();
+
+  const filter = {
+    isDeleted: false,
+    status: "ACTIVE",
+    $and: [
+      {
+        $or: [
+          { startsAt: null },
+          { startsAt: { $lte: now } },
+        ],
+      },
+      {
+        $or: [
+          { endsAt: null },
+          { endsAt: { $gte: now } },
+        ],
+      },
+    ],
+  };
+
+  if (query.category) {
+    filter.category = query.category;
+  }
+
+  const [items, totalItems] = await Promise.all([
+    Advertisement.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -212,6 +526,22 @@ export const getUserAdvertisementsService = async ({ userId, query = {} }) => {
 
   if (query.status) {
     filter.status = query.status;
+  }
+
+  if (query.category) {
+    filter.category = query.category;
+  }
+
+  if (query.search) {
+    const searchRegex = {
+      $regex: escapeRegex(query.search),
+      $options: "i",
+    };
+
+    filter.$or = [
+      { name: searchRegex },
+      { advertisementId: searchRegex },
+    ];
   }
 
   const [items, totalItems] = await Promise.all([
@@ -271,6 +601,17 @@ export const endUserAdvertisementService = async ({
 
   await advertisement.save();
 
+  if (advertisement.createdByUser) {
+    const user = await User.findById(advertisement.createdByUser).select(
+      "fullName name email",
+    );
+
+    await sendAdvertisementApprovalEmail({
+      user,
+      advertisement,
+    });
+  }
+
   return attachCategoryLabel(advertisement.toObject());
 };
 
@@ -278,6 +619,7 @@ export const getAdvertisementByIdService = async (advertisementId) => {
   const advertisement = await Advertisement.findOne({
     _id: advertisementId,
     isDeleted: false,
+    status: { $ne: "DRAFT" },
   })
     .populate("createdByUser", "fullName name email accountType")
     .populate("createdByAdmin", "name email role")
@@ -322,6 +664,7 @@ export const updateAdvertisementService = async (
   const advertisement = await Advertisement.findOne({
     _id: advertisementId,
     isDeleted: false,
+    status: { $ne: "DRAFT" },
   });
 
   if (!advertisement) {
@@ -394,6 +737,7 @@ export const approveAdvertisementService = async ({
   const advertisement = await Advertisement.findOne({
     _id: advertisementId,
     isDeleted: false,
+    status: { $ne: "DRAFT" },
   });
 
   if (!advertisement) {
@@ -422,30 +766,81 @@ export const rejectAdvertisementService = async ({
   adminId,
   rejectionReason,
 }) => {
-  const advertisement = await Advertisement.findOne({
-    _id: advertisementId,
-    isDeleted: false,
-  });
+  const session = await mongoose.startSession();
 
-  if (!advertisement) {
-    throw ApiError(404, "Advertisement not found");
+  try {
+    session.startTransaction();
+
+    const advertisement = await Advertisement.findOne({
+      _id: advertisementId,
+      isDeleted: false,
+      status: { $ne: "DRAFT" },
+    }).session(session);
+
+    if (!advertisement) {
+      throw ApiError(404, "Advertisement not found");
+    }
+
+    const shouldRefundToWallet =
+      advertisement.createdByUser &&
+      advertisement.paymentStatus === "PAID" &&
+      advertisement.totalAmount > 0;
+
+    advertisement.status = "REJECTED";
+    advertisement.paymentStatus = "PAID";
+    advertisement.reviewedAt = new Date();
+    advertisement.reviewedByAdmin = adminId;
+    advertisement.rejectionReason = rejectionReason || null;
+
+    let walletRefund = null;
+
+    if (shouldRefundToWallet) {
+      walletRefund = await creditAdvertisementRefundService({
+        advertisement,
+        adminId,
+        session,
+      });
+    }
+
+    await advertisement.save({ session });
+    await session.commitTransaction();
+
+    const response = attachCategoryLabel(advertisement.toObject());
+
+    if (advertisement.createdByUser) {
+      const user = await User.findById(advertisement.createdByUser).select(
+        "fullName name email",
+      );
+
+      await sendAdvertisementRejectionEmail({
+        user,
+        advertisement,
+        reason: rejectionReason,
+      });
+    }
+
+    if (walletRefund) {
+      response.walletRefund = {
+        amount: walletRefund.transaction.amount,
+        transactionId: walletRefund.transaction.transactionId,
+        alreadyProcessed: walletRefund.alreadyProcessed,
+      };
+    }
+
+    return response;
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
   }
-
-  advertisement.status = "REJECTED";
-  advertisement.paymentStatus = "PAID";
-  advertisement.reviewedAt = new Date();
-  advertisement.reviewedByAdmin = adminId;
-  advertisement.rejectionReason = rejectionReason || null;
-
-  await advertisement.save();
-
-  return attachCategoryLabel(advertisement.toObject());
 };
 
 export const deleteAdvertisementService = async (advertisementId) => {
   const advertisement = await Advertisement.findOne({
     _id: advertisementId,
     isDeleted: false,
+    status: { $ne: "DRAFT" },
   });
 
   if (!advertisement) {

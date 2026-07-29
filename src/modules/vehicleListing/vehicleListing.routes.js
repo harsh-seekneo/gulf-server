@@ -13,9 +13,11 @@ import {
   listingIdWithStepParamSchema,
   stepSchemaMap,
   listQuerySchema,
+  publicListingSearchQuerySchema,
 } from "./vehicleListing.validation.js";
 
 import {
+  searchPublicListings,
   createDraftListing,
   getListingById,
   getMyListings,
@@ -28,6 +30,12 @@ import {
 } from "./vehicleListing.controller.js";
 
 const router = Router();
+
+router.get(
+  "/search",
+  validateRequest(publicListingSearchQuerySchema, "query"),
+  searchPublicListings
+);
 
 router.use(authenticateUser);
 

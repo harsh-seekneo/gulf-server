@@ -4,6 +4,10 @@ import VehicleListing from "./vehicleListing.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import ApiError from "../../utils/ApiError.js";
 import Category from "../catalog/models/category.model.js";
+import {
+  sendVehicleApprovalEmail,
+  sendVehicleRejectionEmail,
+} from "../../utils/reviewNotification.email.js";
 
 const populateListingRefs = (query) => {
   return query
@@ -171,7 +175,14 @@ export const approveListingService = async (listingId, adminId) => {
 
   await listing.save();
 
-  return getListingDetailService(listing._id);
+  const reviewedListing = await getListingDetailService(listing._id);
+
+  await sendVehicleApprovalEmail({
+    user: reviewedListing.owner,
+    listing: reviewedListing,
+  });
+
+  return reviewedListing;
 };
 
 /*
@@ -186,6 +197,7 @@ export const rejectListingService = async (
   { rejectionReasonCategory, rejectionReason }
 ) => {
   const session = await mongoose.startSession();
+  let transactionCommitted = false;
 
   try {
     session.startTransaction();
@@ -239,10 +251,22 @@ export const rejectListingService = async (
     await listing.save({ session });
 
     await session.commitTransaction();
+    transactionCommitted = true;
 
-    return getListingDetailService(listing._id);
+    const reviewedListing = await getListingDetailService(listing._id);
+
+    await sendVehicleRejectionEmail({
+      user: reviewedListing.owner,
+      listing: reviewedListing,
+      reason: rejectionReasonCategory,
+      note: rejectionReason,
+    });
+
+    return reviewedListing;
   } catch (error) {
-    await session.abortTransaction();
+    if (!transactionCommitted) {
+      await session.abortTransaction();
+    }
     throw error;
   } finally {
     session.endSession();

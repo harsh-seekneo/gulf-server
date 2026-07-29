@@ -24,6 +24,8 @@ import userSubscriptionRoutes from "./modules/userSubscription/userSubscription.
 import vehicleListingRoutes from "./modules/vehicleListing/vehicleListing.routes.js";
 import catalogPublicRoutes from "./modules/catalog/catalog.public.routes.js";
 import vehicleListingAdminRoutes from "./modules/vehicleListing/vehicleListing.admin.routes.js";
+import walletRoutes from "./modules/wallet/wallet.routes.js";
+import walletAdminRoutes from "./modules/wallet/wallet.admin.routes.js";
 
 import dealerRoutes from "./modules/dealer/dealer.routes.js";
 import dealerAdminRoutes from "./modules/dealer-verification/dealer.admin.routes.js";
@@ -67,9 +69,11 @@ app.use("/api/v1/advertisements", advertisementPublicRoutes);
 app.use("/api/v1/admin/seo", seoRoutes);
 app.use("/api/v1/admin/career", careerRoutes);
 app.use("/api/v1/user-subscriptions", userSubscriptionRoutes);
+app.use("/api/v1/wallet", walletRoutes);
 app.use("/api/v1/vehicle-listings", vehicleListingRoutes);
 app.use("/api/v1/catalog", catalogPublicRoutes);
 app.use("/api/v1/admin/vehicle-listings", vehicleListingAdminRoutes);
+app.use("/api/v1/admin/wallets", walletAdminRoutes);
 // This must always be last.
 app.use("/api/v1/dealer", dealerRoutes);
 app.use("/api/v1/admin/dealers", dealerAdminRoutes);

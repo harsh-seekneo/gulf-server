@@ -1,6 +1,5 @@
 import express from "express";
 
-import { authenticateUser } from "../../middlewares/authUser.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 
 import {
@@ -11,6 +10,7 @@ import {
 } from "./catalog.validation.js";
 
 import {
+  getCatalogMegaMenu,
   getCategoryOptions,
   getBrandOptions,
   getCatalogModelOptions,
@@ -19,7 +19,7 @@ import {
 
 const router = express.Router();
 
-router.use(authenticateUser);
+router.get("/menu", getCatalogMegaMenu);
 
 router.get(
   "/categories/options",

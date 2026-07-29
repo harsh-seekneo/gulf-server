@@ -1,6 +1,11 @@
 import Dealer from "../dealer/dealer.model.js";
 import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
+import {
+  sendDealerApprovalEmail,
+  sendDealerIncompleteEmail,
+  sendDealerRejectionEmail,
+} from "../../utils/reviewNotification.email.js";
 
 
 /*
@@ -125,6 +130,35 @@ export const updateReviewStatus = async (
       }
     );
 
+  }
+
+  const user = await User.findById(dealer.user).select(
+    "fullName name email"
+  );
+
+  if(status === "APPROVED"){
+    await sendDealerApprovalEmail({
+      user,
+      dealer
+    });
+  }
+
+  if(status === "REJECTED"){
+    await sendDealerRejectionEmail({
+      user,
+      dealer,
+      reason,
+      note
+    });
+  }
+
+  if(status === "INCOMPLETE"){
+    await sendDealerIncompleteEmail({
+      user,
+      dealer,
+      reason,
+      note
+    });
   }
 
 

@@ -3,9 +3,470 @@ import mongoose from "mongoose";
 import VehicleListing from "./vehicleListing.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import Category from "../catalog/models/category.model.js";
+import Brand from "../catalog/models/brand.model.js";
+import CatalogModel from "../catalog/models/catalogModel.model.js";
+import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
+
+const SEARCH_CATEGORY_CONFIG = {
+  cars: {
+    parentCategory: "VEHICLE",
+    names: ["Cars"],
+  },
+  bikes: {
+    parentCategory: "VEHICLE",
+    names: ["Bikes", "Motorcycles"],
+  },
+  "commercial-vehicles": {
+    parentCategory: "VEHICLE",
+    names: ["Commercial Vehicles", "Commercial Vehicle"],
+  },
+  "heavy-equipments": {
+    parentCategory: "EQUIPMENT",
+    names: ["Heavy Equipments", "Heavy Equipment"],
+  },
+};
+
+const categoryAliases = {
+  car: "cars",
+  cars: "cars",
+  vehicle: "cars",
+  vehicles: "cars",
+  buggy: "cars",
+  caravan: "cars",
+  carvaan: "cars",
+  "special-number": "cars",
+  "special-numbers": "cars",
+  showroom: "cars",
+  showrooms: "cars",
+  dealer: "cars",
+  dealers: "cars",
+  bike: "bikes",
+  bikes: "bikes",
+  motorcycle: "bikes",
+  motorcycles: "bikes",
+  commercial: "commercial-vehicles",
+  "commercial-vehicle": "commercial-vehicles",
+  "commercial-vehicles": "commercial-vehicles",
+  truck: "commercial-vehicles",
+  trucks: "commercial-vehicles",
+  bus: "commercial-vehicles",
+  equipment: "heavy-equipments",
+  equipments: "heavy-equipments",
+  "heavy-equipment": "heavy-equipments",
+  "heavy-equipments": "heavy-equipments",
+};
+
+const escapeRegex = (value = "") => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const normalizeToken = (value = "") =>
+  String(value)
+    .toLowerCase()
+    .trim()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+const humanizeSlug = (value = "") =>
+  String(value || "")
+    .replace(/[-_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const parseCsv = (value) =>
+  String(value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+const createLooseRegex = (value) => {
+  const normalized = humanizeSlug(value).replace(/\([^)]*\)/g, "").trim();
+  return new RegExp(escapeRegex(normalized || value), "i");
+};
+
+const addRangeFilter = (filter, field, min, max) => {
+  const range = {};
+
+  if (min !== undefined) range.$gte = Number(min);
+  if (max !== undefined) range.$lte = Number(max);
+
+  if (Object.keys(range).length) {
+    filter[field] = range;
+  }
+};
+
+const getSearchText = (query) =>
+  query.q ||
+  query.keyword ||
+  humanizeSlug(query.listing) ||
+  humanizeSlug(query.dealer) ||
+  "";
+
+const resolveCategoryKey = (value = "") => {
+  const normalized = normalizeToken(value);
+  return SEARCH_CATEGORY_CONFIG[normalized] ? normalized : categoryAliases[normalized] || "";
+};
+
+const getCategoryIdsForSearch = async ({ category, categoryId }) => {
+  if (categoryId) {
+    return [new mongoose.Types.ObjectId(categoryId)];
+  }
+
+  const categoryKey = resolveCategoryKey(category);
+  const config = SEARCH_CATEGORY_CONFIG[categoryKey];
+
+  if (!config) return [];
+
+  const categories = await Category.find({
+    isDeleted: false,
+    status: "ACTIVE",
+    parentCategory: config.parentCategory,
+    name: {
+      $in: config.names.map((name) => new RegExp(`^${escapeRegex(name)}$`, "i")),
+    },
+  }).select("_id");
+
+  return categories.map((item) => item._id);
+};
+
+const getReferencedIdsForText = async (text, categoryIds = []) => {
+  if (!text) {
+    return { brandIds: [], modelIds: [] };
+  }
+
+  const regex = createLooseRegex(text);
+  const scopedCategoryFilter = categoryIds.length ? { category: { $in: categoryIds } } : {};
+
+  const [brands, models] = await Promise.all([
+    Brand.find({
+      isDeleted: false,
+      status: "ACTIVE",
+      ...scopedCategoryFilter,
+      name: regex,
+    }).select("_id"),
+    CatalogModel.find({
+      isDeleted: false,
+      status: "ACTIVE",
+      ...scopedCategoryFilter,
+      name: regex,
+    }).select("_id"),
+  ]);
+
+  return {
+    brandIds: brands.map((item) => item._id),
+    modelIds: models.map((item) => item._id),
+  };
+};
+
+const mapListingTypeFilters = (queryValues, conditionValues) => {
+  const conditions = new Set(parseCsv(conditionValues).map((item) => normalizeToken(item).toUpperCase()));
+  const listingTypes = new Set();
+
+  parseCsv(queryValues).forEach((item) => {
+    const value = normalizeToken(item);
+
+    if (value === "new") conditions.add("NEW");
+    if (value === "used") conditions.add("USED");
+    if (value === "certified") conditions.add("CERTIFIED");
+    if (value === "rental" || value === "rent") listingTypes.add("RENT");
+    if (value === "sale" || value === "sell") listingTypes.add("SALE");
+  });
+
+  return {
+    conditions: Array.from(conditions).filter((value) =>
+      ["NEW", "USED", "CERTIFIED"].includes(value),
+    ),
+    listingTypes: Array.from(listingTypes),
+  };
+};
+
+const getSortForSearch = (sort) => {
+  if (sort === "featured") return { viewCount: -1, publishedAt: -1, createdAt: -1 };
+  if (sort === "price-low") return { "pricing.price": 1, publishedAt: -1 };
+  if (sort === "price-high") return { "pricing.price": -1, publishedAt: -1 };
+  if (sort === "mileage-low") return { "vehicleInfo.mileage": 1, publishedAt: -1 };
+  return { publishedAt: -1, createdAt: -1 };
+};
+
+const mapPublicListing = (listing) => {
+  const vehicleInfo = listing.vehicleInfo || {};
+  const specs = listing.specs || {};
+  const location = listing.location || {};
+  const pricing = listing.pricing || {};
+  const owner = listing.owner || {};
+  const brandName = vehicleInfo.brand?.name || "";
+  const modelName = vehicleInfo.catalogModel?.name || "";
+  const title = vehicleInfo.title || [brandName, modelName].filter(Boolean).join(" ") || "Vehicle listing";
+  const featuredImage = listing.media?.featuredImage?.url || listing.media?.images?.[0]?.url || null;
+
+  return {
+    id: String(listing._id),
+    listingId: listing.listingId,
+    title,
+    brand: brandName,
+    model: modelName,
+    category: listing.category,
+    listingType: listing.listingType,
+    condition: listing.condition,
+    type: vehicleInfo.bodyType || specs.vehicleClass || "",
+    year: vehicleInfo.manufacturingYear,
+    mileage: vehicleInfo.mileage,
+    fuelType: vehicleInfo.fuelType || "",
+    transmission: vehicleInfo.transmission || "",
+    exteriorColor: vehicleInfo.exteriorColor || "",
+    seats: specs.seats,
+    price: pricing.price,
+    isNegotiable: pricing.isNegotiable,
+    location: [location.city, location.governorate, location.country].filter(Boolean).join(", "),
+    country: location.country || "",
+    sellerType: listing.createdByAdmin ? "admin" : owner.accountType === "DEALER" ? "dealer" : "owner",
+    dealer: owner.fullName || (listing.createdByAdmin ? "GulfInCart" : "Private seller"),
+    image: featuredImage,
+    views: listing.viewCount || 0,
+    publishedAt: listing.publishedAt || listing.createdAt,
+  };
+};
+
+/*
+|--------------------------------------------------------------------------
+| Public marketplace search
+|--------------------------------------------------------------------------
+*/
+export const searchPublicListingsService = async (query) => {
+  const page = Number(query.page) || 1;
+  const limit = Number(query.limit) || 12;
+  const skip = (page - 1) * limit;
+  const categoryIds = await getCategoryIdsForSearch(query);
+  const searchText = getSearchText(query);
+
+  const filter = {
+    isDeleted: false,
+    status: "PUBLISHED",
+    isActive: true,
+    isBlocked: false,
+  };
+
+  if (categoryIds.length) {
+    filter.category = { $in: categoryIds };
+  }
+
+  const brandValues = parseCsv(query.brand);
+  const brandIds = brandValues
+    .filter((item) => mongoose.Types.ObjectId.isValid(item))
+    .map((item) => new mongoose.Types.ObjectId(item));
+  const brandNameValues = [
+    ...brandValues.filter((item) => !mongoose.Types.ObjectId.isValid(item)),
+    query.brandName,
+  ].filter(Boolean);
+
+  if (brandNameValues.length) {
+    const brandNameFilters = brandNameValues.map(createLooseRegex);
+    const matchedBrands = await Brand.find({
+      isDeleted: false,
+      status: "ACTIVE",
+      ...(categoryIds.length ? { category: { $in: categoryIds } } : {}),
+      $or: brandNameFilters.map((regex) => ({ name: regex })),
+    }).select("_id");
+
+    brandIds.push(...matchedBrands.map((item) => item._id));
+  }
+
+  if (brandIds.length) {
+    filter["vehicleInfo.brand"] = { $in: brandIds };
+  }
+
+  const typeValues = parseCsv(query.type);
+
+  if (typeValues.length) {
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: typeValues.flatMap((value) => {
+          const regex = createLooseRegex(value);
+
+          return [
+            { "vehicleInfo.bodyType": regex },
+            { "specs.vehicleClass": regex },
+          ];
+        }),
+      },
+    ];
+  }
+
+  const { conditions, listingTypes } = mapListingTypeFilters(
+    query.listingType,
+    query.condition,
+  );
+
+  if (conditions.length) {
+    filter.condition = { $in: conditions };
+  }
+
+  if (listingTypes.length) {
+    filter.listingType = { $in: listingTypes };
+  }
+
+  const fuelValues = parseCsv(query.fuelType);
+  if (fuelValues.length) {
+    filter["vehicleInfo.fuelType"] = {
+      $in: fuelValues.map(createLooseRegex),
+    };
+  }
+
+  const transmissionValues = parseCsv(query.transmission);
+  if (transmissionValues.length) {
+    filter["vehicleInfo.transmission"] = {
+      $in: transmissionValues.map(createLooseRegex),
+    };
+  }
+
+  const colorValues = parseCsv(query.color);
+  if (colorValues.length) {
+    filter["vehicleInfo.exteriorColor"] = {
+      $in: colorValues.map(createLooseRegex),
+    };
+  }
+
+  const driveValues = parseCsv(query.driveType);
+  if (driveValues.length) {
+    filter["specs.driveType"] = {
+      $in: driveValues.map(createLooseRegex),
+    };
+  }
+
+  const axleValues = parseCsv(query.axle);
+  if (axleValues.length) {
+    filter["specs.vehicleClass"] = {
+      $in: axleValues.map(createLooseRegex),
+    };
+  }
+
+  const seatValues = parseCsv(query.seats)
+    .map((item) => Number(String(item).match(/\d+/)?.[0]))
+    .filter(Number.isFinite);
+
+  if (seatValues.length) {
+    filter["specs.seats"] = { $in: seatValues };
+  }
+
+  const featureValues = parseCsv(query.features);
+  if (featureValues.length) {
+    filter.$and = [
+      ...(filter.$and || []),
+      ...featureValues.map((value) => {
+        const regex = createLooseRegex(value);
+
+        return {
+          $or: [
+            { "features.comfort": regex },
+            { "features.safety": regex },
+            { "features.exterior": regex },
+            { "features.performance": regex },
+          ],
+        };
+      }),
+    ];
+  }
+
+  addRangeFilter(filter, "pricing.price", query.minPrice, query.maxPrice);
+  addRangeFilter(filter, "vehicleInfo.manufacturingYear", query.minYear, query.maxYear);
+  addRangeFilter(filter, "vehicleInfo.mileage", query.minMileage, query.maxMileage);
+  addRangeFilter(filter, "specs.horsepower", query.minHp, query.maxHp);
+
+  if (
+    query.minHp === undefined &&
+    query.maxHp === undefined &&
+    (query.minEngine !== undefined || query.maxEngine !== undefined)
+  ) {
+    addRangeFilter(filter, "specs.horsepower", query.minEngine, query.maxEngine);
+  }
+
+  const sellerValues = parseCsv(query.sellerType).map(normalizeToken);
+
+  if (sellerValues.length) {
+    const sellerOr = [];
+
+    if (sellerValues.includes("dealer")) {
+      const dealerUsers = await User.find({
+        accountType: "DEALER",
+        isActive: true,
+      }).select("_id");
+
+      sellerOr.push({ owner: { $in: dealerUsers.map((user) => user._id) } });
+      sellerOr.push({ createdByAdmin: true });
+    }
+
+    if (sellerValues.includes("owner")) {
+      const ownerUsers = await User.find({
+        accountType: { $ne: "DEALER" },
+        isActive: true,
+      }).select("_id");
+
+      sellerOr.push({ owner: { $in: ownerUsers.map((user) => user._id) } });
+    }
+
+    if (sellerOr.length) {
+      filter.$and = [...(filter.$and || []), { $or: sellerOr }];
+    }
+  }
+
+  if (searchText) {
+    const searchRegex = createLooseRegex(searchText);
+    const { brandIds: searchBrandIds, modelIds: searchModelIds } =
+      await getReferencedIdsForText(searchText, categoryIds);
+
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { "vehicleInfo.title": searchRegex },
+          { "vehicleInfo.variantTrim": searchRegex },
+          { "vehicleInfo.vinNumber": searchRegex },
+          { listingId: searchRegex },
+          { "location.country": searchRegex },
+          { "location.governorate": searchRegex },
+          { "location.city": searchRegex },
+          ...(searchBrandIds.length ? [{ "vehicleInfo.brand": { $in: searchBrandIds } }] : []),
+          ...(searchModelIds.length
+            ? [{ "vehicleInfo.catalogModel": { $in: searchModelIds } }]
+            : []),
+        ],
+      },
+    ];
+  }
+
+  const sort = getSortForSearch(query.sort);
+
+  const [items, totalItems] = await Promise.all([
+    VehicleListing.find(filter)
+      .populate("category", "name parentCategory categoryImage")
+      .populate("vehicleInfo.brand", "name brandLogo")
+      .populate("vehicleInfo.catalogModel", "name")
+      .populate("owner", "fullName accountType dealerProfile.businessName")
+      .sort(sort)
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    VehicleListing.countDocuments(filter),
+  ]);
+
+  return {
+    items: items.map(mapPublicListing),
+    filters: {
+      categoryIds: categoryIds.map(String),
+    },
+    pagination: {
+      page,
+      limit,
+      totalItems,
+      totalPages: Math.ceil(totalItems / limit),
+      hasNextPage: page * limit < totalItems,
+      hasPreviousPage: page > 1,
+    },
+  };
+};
 
 const generateListingId = () => {
   const year = new Date().getFullYear();

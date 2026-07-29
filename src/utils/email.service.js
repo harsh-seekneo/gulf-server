@@ -1,14 +1,9 @@
 import nodemailer from "nodemailer";
 
-let transporter;
+import { createAdvertisementRejectionEmail } from "./mailTemplates/advertisementRejection.template.js";
+import { escapeHtml } from "./mailTemplates/baseEmailTemplate.js";
 
-const escapeHtml = (value) => {
-  return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-};
+let transporter;
 
 const getTransporter = () => {
   if (transporter) return transporter;
@@ -94,5 +89,29 @@ export const sendPasswordResetOtpEmail = async ({ to, fullName, otp }) => {
         <p>This OTP expires in 10 minutes. If you did not request it, you can ignore this email.</p>
       </div>
     `,
+  });
+};
+
+export const sendAdvertisementRejectionEmail = async ({
+  to,
+  fullName,
+  advertisementId,
+  advertisementName,
+  reason,
+  remark,
+}) => {
+  const template = createAdvertisementRejectionEmail({
+    fullName,
+    advertisementId,
+    advertisementName,
+    reason,
+    remark,
+  });
+
+  return sendEmail({
+    to,
+    subject: template.subject,
+    text: template.text,
+    html: template.html,
   });
 };

@@ -361,6 +361,7 @@ const ensureCategoryNotDuplicate = async ({
 */
 
 export const createCategoryService = async (payload) => {
+  
 
   await ensureCategoryNotDuplicate({
     name: payload.name,
@@ -370,6 +371,7 @@ export const createCategoryService = async (payload) => {
   const category = await Category.create({
     name: payload.name.trim(),
     parentCategory: payload.parentCategory,
+    vehicleFormType: payload.vehicleFormType || null,
     status: payload.status || "ACTIVE",
     categoryImage: payload.categoryImage || null,
   });
@@ -466,12 +468,8 @@ export const updateCategoryService =
         payload.name.trim();
     }
 
-    if (
-      payload.parentCategory !==
-      undefined
-    ) {
-      category.parentCategory =
-        payload.parentCategory;
+    if (payload.vehicleFormType !== undefined) {
+      category.vehicleFormType = payload.vehicleFormType;
     }
 
     if (payload.newCategoryImage) {
@@ -553,9 +551,7 @@ export const getCategoryOptionsService =
     }
 
     return Category.find(filter)
-      .select(
-        "name parentCategory status categoryImage"
-      )
+      .select("name parentCategory status categoryImage vehicleFormType")
       .sort({
         parentCategory: 1,
         name: 1,

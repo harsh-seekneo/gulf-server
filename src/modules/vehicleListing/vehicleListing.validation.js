@@ -150,6 +150,53 @@ export const listQuerySchema = Joi.object({
   ),
 });
 
+const csvText = Joi.string().trim().max(500).allow("");
+
+export const publicListingSearchQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(60).default(12),
+
+  q: Joi.string().trim().max(120).allow(""),
+  keyword: Joi.string().trim().max(120).allow(""),
+  listing: Joi.string().trim().max(160).allow(""),
+  dealer: Joi.string().trim().max(160).allow(""),
+
+  category: Joi.string().trim().max(80).allow(""),
+  categoryId: objectId.allow("").optional(),
+  brand: csvText,
+  brandName: Joi.string().trim().max(100).allow(""),
+  type: csvText,
+  listingType: csvText,
+  condition: csvText,
+  sellerType: csvText,
+  fuelType: csvText,
+  transmission: csvText,
+  color: csvText,
+  features: csvText,
+  seats: csvText,
+  driveType: csvText,
+  axle: csvText,
+
+  minPrice: Joi.number().min(0),
+  maxPrice: Joi.number().min(0),
+  minYear: Joi.number().integer().min(1900).max(new Date().getFullYear() + 2),
+  maxYear: Joi.number().integer().min(1900).max(new Date().getFullYear() + 2),
+  minMileage: Joi.number().min(0),
+  maxMileage: Joi.number().min(0),
+  minHp: Joi.number().min(0),
+  maxHp: Joi.number().min(0),
+  minEngine: Joi.number().min(0),
+  maxEngine: Joi.number().min(0),
+  minHours: Joi.number().min(0),
+  maxHours: Joi.number().min(0),
+  minGvw: Joi.number().min(0),
+  maxGvw: Joi.number().min(0),
+
+  sort: Joi.string()
+    .valid("relevance", "featured", "newest", "price-low", "price-high", "mileage-low")
+    .default("relevance"),
+});
+
 export const listingIdWithStepParamSchema = Joi.object({
   listingId: objectId.required().messages({
     "any.required": "Listing id is required",

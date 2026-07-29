@@ -8,11 +8,14 @@ import {
   deleteAdvertisementService,
   getAdvertisementByIdService,
   getAdvertisementsService,
+  getPublicAdvertisementsService,
   getUserAdvertisementByIdService,
   getUserAdvertisementsService,
   incrementAdvertisementViewService,
   rejectAdvertisementService,
   endUserAdvertisementService,
+  saveAdvertisementDraftService,
+  submitAdvertisementDraftService,
   updateAdvertisementService,
 } from "./advertisement.service.js";
 
@@ -95,6 +98,71 @@ export const getAdvertisements = asyncHandler(async (req, res) => {
     200,
     result,
     "Advertisements fetched successfully",
+  );
+});
+
+export const saveAdvertisementDraft = asyncHandler(async (req, res) => {
+  const creatives = await uploadCreatives(req.files, false);
+
+  let advertisement;
+
+  try {
+    advertisement = await saveAdvertisementDraftService({
+      advertisementId: req.validated.params?.advertisementId,
+      userId: req.auth?.userId,
+      payload: {
+        ...req.validated.body,
+        creatives: Object.keys(creatives).length ? creatives : undefined,
+      },
+    });
+  } catch (error) {
+    await cleanupCreatives(creatives);
+    throw error;
+  }
+
+  return ApiResponse(
+    res,
+    req.validated.params?.advertisementId ? 200 : 201,
+    advertisement,
+    "Advertisement draft saved successfully",
+  );
+});
+
+export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
+  const creatives = await uploadCreatives(req.files, false);
+
+  let advertisement;
+
+  try {
+    advertisement = await submitAdvertisementDraftService({
+      advertisementId: req.validated.params.advertisementId,
+      userId: req.auth?.userId,
+      payload: {
+        ...req.validated.body,
+        creatives: Object.keys(creatives).length ? creatives : undefined,
+      },
+    });
+  } catch (error) {
+    await cleanupCreatives(creatives);
+    throw error;
+  }
+
+  return ApiResponse(
+    res,
+    200,
+    advertisement,
+    "Advertisement submitted successfully",
+  );
+});
+
+export const getPublicAdvertisements = asyncHandler(async (req, res) => {
+  const result = await getPublicAdvertisementsService(req.validated.query);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Public advertisements fetched successfully",
   );
 });
 
@@ -185,6 +253,7 @@ export const rejectAdvertisement = asyncHandler(async (req, res) => {
     advertisementId: req.validated.params.advertisementId,
     adminId: req.auth?.adminId,
     rejectionReason: req.validated.body?.rejectionReason,
+    rejectionRemark: req.validated.body?.rejectionRemark,
   });
 
   return ApiResponse(

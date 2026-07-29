@@ -2,6 +2,7 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 
 import {
+  searchPublicListingsService,
   createDraftListingService,
   getListingByIdService,
   getMyListingsService,
@@ -13,6 +14,12 @@ import {
   deleteDraftListingService,
   toggleListingActiveService,
 } from "./vehicleListing.service.js";
+
+export const searchPublicListings = asyncHandler(async (req, res) => {
+  const result = await searchPublicListingsService(req.validated.query);
+
+  return ApiResponse(res, 200, result, "Marketplace listings fetched successfully");
+});
 
 export const createDraftListing = asyncHandler(async (req, res) => {
   const userId = req.user._id;

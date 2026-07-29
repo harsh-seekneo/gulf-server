@@ -6,14 +6,19 @@ import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import {
   createAdvertisement,
   endUserAdvertisement,
+  getPublicAdvertisements,
   getUserAdvertisementById,
   getUserAdvertisements,
   incrementAdvertisementView,
+  saveAdvertisementDraft,
+  submitAdvertisementDraft,
 } from "./advertisement.controller.js";
 import {
   advertisementIdParamSchema,
-  advertisementListQuerySchema,
   createAdvertisementSchema,
+  publicAdvertisementListQuerySchema,
+  saveAdvertisementDraftSchema,
+  userAdvertisementListQuerySchema,
 } from "./advertisement.validation.js";
 
 const router = Router();
@@ -23,6 +28,12 @@ const creativeUpload = upload.fields([
   { name: "mobile", maxCount: 1 },
 ]);
 
+router.get(
+  "/",
+  validateRequest(publicAdvertisementListQuerySchema, "query"),
+  getPublicAdvertisements,
+);
+
 router.post(
   "/",
   authenticateUser,
@@ -31,10 +42,18 @@ router.post(
   createAdvertisement,
 );
 
+router.post(
+  "/draft",
+  authenticateUser,
+  creativeUpload,
+  validateRequest(saveAdvertisementDraftSchema, "body"),
+  saveAdvertisementDraft,
+);
+
 router.get(
   "/my",
   authenticateUser,
-  validateRequest(advertisementListQuerySchema, "query"),
+  validateRequest(userAdvertisementListQuerySchema, "query"),
   getUserAdvertisements,
 );
 
@@ -43,6 +62,24 @@ router.get(
   authenticateUser,
   validateRequest(advertisementIdParamSchema, "params"),
   getUserAdvertisementById,
+);
+
+router.patch(
+  "/my/:advertisementId/draft",
+  authenticateUser,
+  validateRequest(advertisementIdParamSchema, "params"),
+  creativeUpload,
+  validateRequest(saveAdvertisementDraftSchema, "body"),
+  saveAdvertisementDraft,
+);
+
+router.post(
+  "/my/:advertisementId/submit",
+  authenticateUser,
+  validateRequest(advertisementIdParamSchema, "params"),
+  creativeUpload,
+  validateRequest(createAdvertisementSchema, "body"),
+  submitAdvertisementDraft,
 );
 
 router.patch(

@@ -3,16 +3,16 @@ import express from "express";
 import {
   authenticateAdmin,
   authorizeAdminRoles,
-} from "../../../middlewares/authAdmin.middleware.js";
+} from "../../middlewares/authAdmin.middleware.js";
 
-import validateRequest from "../../../middlewares/validateRequest.middleware.js";
+import validateRequest from "../../middlewares/validateRequest.middleware.js";
 
-import upload from "../../../middlewares/upload.middleware.js";
+import upload from "../../middlewares/upload.middleware.js";
 
 import {
   uploadSingleFile,
   cleanupUploadedFileOnError,
-} from "../../../middlewares/fileStorage.middleware.js";
+} from "../../middlewares/fileStorage.middleware.js";
 
 import {
   createCategorySchema,
@@ -36,7 +36,7 @@ import {
   variantListQuerySchema,
   variantOptionsQuerySchema,
   updateStatusSchema,
-} from "../catalog.validation.js";
+} from "./catalog.validation.js";
 
 import {
   getCatalogMegaMenu,
@@ -69,7 +69,7 @@ import {
   updateVariant,
   updateVariantStatus,
   deleteVariant,
-} from "../catalog.controller.js";
+} from "./catalog.controller.js";
 
 const router = express.Router();
 

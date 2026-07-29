@@ -61,7 +61,7 @@ export const getListingByIdService = async (listingId, userId) => {
     owner: userId,
     isDeleted: false,
   })
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
 
@@ -122,24 +122,14 @@ const stepFieldMap = {
     listing.condition = data.condition;
   },
   4: (listing, data) => {
-    listing.vehicleInfo = {
-      title: data.title,
-      brand: data.brand,
-      catalogModel: data.catalogModel,
-      variantTrim: data.variantTrim || null,
-      manufacturingYear: data.manufacturingYear,
-      bodyType: data.bodyType,
-      fuelType: data.fuelType,
-      transmission: data.transmission,
-      engineCapacity: data.engineCapacity || null,
-      mileage: data.mileage,
-      exteriorColor: data.exteriorColor || null,
-      interiorColor: data.interiorColor || null,
-      vinNumber: data.vinNumber || null,
-    };
+    const existing = listing.vehicleInfo ? listing.vehicleInfo.toObject() : {};
+    listing.vehicleInfo = { ...existing, ...data };
+    listing.markModified("vehicleInfo");
   },
   5: (listing, data) => {
-    listing.specs = { ...data };
+    const existing = listing.specs ? listing.specs.toObject() : {};
+    listing.specs = { ...existing, ...data };
+    listing.markModified("specs");
   },
   6: (listing, data) => {
     listing.features = { ...data };
@@ -198,7 +188,7 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
   await listing.save();
 
   return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
 };
@@ -282,7 +272,7 @@ export const saveListingPlanStepService = async (
   await listing.save();
 
   return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
 };
@@ -351,7 +341,7 @@ export const saveListingMediaStepService = async (
   await listing.save();
 
   return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
 };

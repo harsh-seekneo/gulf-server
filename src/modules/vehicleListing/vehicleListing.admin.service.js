@@ -7,7 +7,7 @@ import Category from "../catalog/models/category.model.js";
 
 const populateListingRefs = (query) => {
   return query
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name")
     .populate("owner", "fullName email phone countryCode accountType isActive")

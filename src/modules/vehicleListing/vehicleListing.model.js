@@ -23,7 +23,15 @@ const vehicleInfoSchema = new Schema(
     interiorColor: { type: String, trim: true, default: null },
     vinNumber: { type: String, trim: true, uppercase: true, default: null },
   },
-  { _id: false }
+  {
+    _id: false,
+    // Allows category-specific fields (e.g. payloadCapacity for
+    // Commercial, bucketCapacity for Heavy Equipment, bikeCategory
+    // for Motorbikes) to be saved even though they aren't declared
+    // above. Explicitly declared fields still get type casting;
+    // anything extra is stored as-is.
+    strict: false,
+  }
 );
 
 const specsSchema = new Schema(
@@ -45,8 +53,36 @@ const specsSchema = new Schema(
     isGccSpecs: { type: Boolean, default: false },
     isImported: { type: Boolean, default: false },
     hasOriginalPaint: { type: Boolean, default: true },
+
+    driveConfiguration: { type: String, trim: true, default: null },
+    enginePower: { type: String, trim: true, default: null },
+    torque: { type: String, trim: true, default: null },
+    emissionStandard: { type: String, trim: true, default: null },
+    payloadCapacity: { type: String, trim: true, default: null },
+    grossVehicleWeight: { type: String, trim: true, default: null },
+    fuelTankCapacity: { type: String, trim: true, default: null },
+    seatingCapacity: { type: Number, default: null },
+    insuranceValid: { type: Boolean, default: null },
+    engineCapacity: { type: String, trim: true, default: null },
+    enginePowerHp: { type: String, trim: true, default: null },
+    fuelType: { type: String, trim: true, default: null },
+    transmission: { type: String, trim: true, default: null },
+    sampleEquipment: { type: String, trim: true, default: null },
+    bucketCapacity: { type: String, trim: true, default: null },
+    liftCapacity: { type: String, trim: true, default: null },
+    boomLength: { type: String, trim: true, default: null },
+    maxDiggingDepth: { type: String, trim: true, default: null },
+    maxReach: { type: String, trim: true, default: null },
+    topSpeed: { type: String, trim: true, default: null },
+    coolingSystem: { type: String, trim: true, default: null },
+    weight: { type: Number, default: null },
+    registrationCountry: { type: String, trim: true, default: null },
+    numberOfOwners: { type: Number, default: null },
   },
-  { _id: false }
+  {
+    _id: false,
+    strict: false,
+  }
 );
 
 const featuresSchema = new Schema(

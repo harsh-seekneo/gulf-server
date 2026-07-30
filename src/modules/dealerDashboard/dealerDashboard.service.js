@@ -2,6 +2,7 @@ import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import { ViewLog } from "../vehicleListing/vehicleListing.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
+import { countDealerLeadsService } from "../leads/lead.service.js";
 
 const WEEKDAY_FORMAT = { weekday: "short" };
 
@@ -104,7 +105,7 @@ export const getDealerDashboardSummary = async (userId) => {
     };
   }
 
-  const [activeListings, viewResult, topVehicles, subscription, weeklyViews] =
+  const [activeListings, viewResult, topVehicles, subscription, weeklyViews, leadsReceived] =
     await Promise.all([
       VehicleListing.countDocuments({
         owner: userId,
@@ -133,13 +134,12 @@ export const getDealerDashboardSummary = async (userId) => {
 
       getSubscriptionStatus(dealer),
       getWeeklyViews(dealer),
+      countDealerLeadsService(userId),
     ]);
 
   const totalViews = viewResult.length ? viewResult[0].totalViews : 0;
 
   // Leads intentionally left at 0 — not wired yet.
-  const leadsReceived = 0;
-
   return {
     stats: {
       activeListings,

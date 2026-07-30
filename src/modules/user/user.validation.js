@@ -107,3 +107,17 @@ export const updateUserProfileSchema = Joi.object({
     "profile.phoneSet":
       "Country, country code and phone number are required when changing phone",
   });
+
+export const updateUserCurrentLocationSchema = Joi.object({
+  countryIso: countryIsoRule.required().messages({
+    "any.required": "Country is required",
+  }),
+  countryCode: countryCodeRule.required().messages({
+    "any.required": "Country code is required",
+  }),
+  city: Joi.string().trim().max(80).required().messages({
+    "any.required": "City is required",
+    "string.empty": "City is required",
+    "string.max": "City cannot exceed 80 characters",
+  }),
+});

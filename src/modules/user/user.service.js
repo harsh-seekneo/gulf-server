@@ -281,6 +281,38 @@ export const updateUserProfileService = async ({
   return serializeUser(user);
 };
 
+export const updateUserCurrentLocationService = async ({
+  userId,
+  payload = {},
+}) => {
+  const user = await User.findById(userId);
+
+  if (!user) {
+    throw ApiError(404, "User account not found");
+  }
+
+  if (!user.isActive) {
+    throw ApiError(403, "Your account is inactive");
+  }
+
+  const selectedCountry = PROFILE_SERVICE_COUNTRIES.find(
+    (country) => country.iso2 === payload.countryIso,
+  );
+  const selectedCity = payload.city.trim();
+
+  if (!selectedCountry || !selectedCountry.cities.includes(selectedCity)) {
+    throw ApiError(400, "Please select a supported city");
+  }
+
+  user.currentCountryIso = selectedCountry.iso2;
+  user.currentCountryCode = payload.countryCode;
+  user.currentCity = selectedCity;
+
+  await user.save();
+
+  return serializeUser(user);
+};
+
 export const getUserStatisticsService = async () => {
   const [result] = await User.aggregate([
     {

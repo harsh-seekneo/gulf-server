@@ -9,15 +9,25 @@ import {
 } from "../../middlewares/fileStorage.middleware.js";
 import {
   getCurrentUser,
+  updateCurrentUserLocation,
   updateCurrentUser,
 } from "./user.controller.js";
-import { updateUserProfileSchema } from "./user.validation.js";
+import {
+  updateUserCurrentLocationSchema,
+  updateUserProfileSchema,
+} from "./user.validation.js";
 
 const router = express.Router();
 
 router.use(authenticateUser);
 
 router.get("/me", getCurrentUser);
+
+router.patch(
+  "/me/current-location",
+  validateRequest(updateUserCurrentLocationSchema, "body"),
+  updateCurrentUserLocation,
+);
 
 router.patch(
   "/me",

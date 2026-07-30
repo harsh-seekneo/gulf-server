@@ -30,6 +30,8 @@ import walletAdminRoutes from "./modules/wallet/wallet.admin.routes.js";
 import dealerRoutes from "./modules/dealer/dealer.routes.js";
 import dealerAdminRoutes from "./modules/dealer-verification/dealer.admin.routes.js";
 import dealerDashboardRoutes from "./modules/dealerDashboard/dealerDashboard.routes.js";
+import leadRoutes from "./modules/leads/lead.routes.js";
+import dealerLeadRoutes from "./modules/leads/lead.dealer.routes.js";
 
 const app = express();
 
@@ -71,10 +73,12 @@ app.use("/api/v1/admin/career", careerRoutes);
 app.use("/api/v1/user-subscriptions", userSubscriptionRoutes);
 app.use("/api/v1/wallet", walletRoutes);
 app.use("/api/v1/vehicle-listings", vehicleListingRoutes);
+app.use("/api/v1/leads", leadRoutes);
 app.use("/api/v1/catalog", catalogPublicRoutes);
 app.use("/api/v1/admin/vehicle-listings", vehicleListingAdminRoutes);
 app.use("/api/v1/admin/wallets", walletAdminRoutes);
 // This must always be last.
+app.use("/api/v1/dealer/leads", dealerLeadRoutes);
 app.use("/api/v1/dealer", dealerRoutes);
 app.use("/api/v1/admin/dealers", dealerAdminRoutes);
 app.use(

@@ -605,30 +605,7 @@ const recordListingView = async (listing) => {
   }
 };
 
-export const getPublicListingByIdService = async (listingId) => {
-  const listing = await VehicleListing.findOne({
-    _id: listingId,
-    status: "PUBLISHED",
-    isActive: true,
-    isBlocked: false,
-    isDeleted: false,
-  })
-    .populate("category", "name parentCategory categoryImage")
-    .populate("vehicleInfo.brand", "name brandLogo")
-    .populate("vehicleInfo.catalogModel", "name")
-    .populate("owner", "fullName accountType dealerProfile.businessName");
 
-  if (!listing) {
-    throw ApiError(404, "Listing not found");
-  }
-
-  // Don't block the response on view tracking.
-  recordListingView(listing).catch((err) =>
-    console.error("Failed to record listing view:", err)
-  );
-
-  return listing;
-};
 
 /*
 |--------------------------------------------------------------------------

@@ -87,6 +87,26 @@ const userSchema = new mongoose.Schema(
       default: "",
     },
 
+    currentCountryIso: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: "",
+    },
+
+    currentCountryCode: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    currentCity: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+      default: "",
+    },
+
     accountType: {
       type: String,
       enum: USER_ACCOUNT_TYPES,

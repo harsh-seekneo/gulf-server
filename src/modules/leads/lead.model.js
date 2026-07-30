@@ -1,26 +1,40 @@
-// [SERVER] src/modules/leads/lead.model.js
-// NEW FILE
-
 import mongoose from "mongoose";
 const { Schema, model } = mongoose;
 
 const leadSchema = new Schema(
   {
-    dealerId: { type: Schema.Types.ObjectId, ref: 'Dealer', required: true, index: true },
-    listingId: { type: Schema.Types.ObjectId, ref: 'VehicleListing', required: true },
+    sellerId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    dealerId: { type: Schema.Types.ObjectId, ref: "Dealer", default: null, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: "User", index: true },
+    listingId: { type: Schema.Types.ObjectId, ref: "VehicleListing", required: true, index: true },
     name: { type: String, required: true, trim: true },
     phone: { type: String, required: true, trim: true },
     email: { type: String, trim: true },
+    countryIso: { type: String, trim: true, uppercase: true },
+    countryCode: { type: String, trim: true },
+    city: { type: String, trim: true },
     message: { type: String, trim: true },
     status: {
       type: String,
-      enum: ['new', 'contacted', 'closed'],
-      default: 'new',
+      enum: ["new", "contacted", "closed"],
+      default: "new",
     },
   },
   { timestamps: true }
 );
 
+leadSchema.index({ sellerId: 1, createdAt: -1 });
 leadSchema.index({ dealerId: 1, createdAt: -1 });
+leadSchema.index({ buyerId: 1, createdAt: -1 });
+leadSchema.index(
+  { buyerId: 1, listingId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      buyerId: { $type: "objectId" },
+      listingId: { $exists: true },
+    },
+  }
+);
 
 export default model("Lead", leadSchema);

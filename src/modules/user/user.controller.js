@@ -6,6 +6,7 @@ import {
   getUserByIdService,
   getUsersService,
   getUserStatisticsService,
+  updateUserCurrentLocationService,
   updateUserProfileService,
 } from "./user.service.js";
 
@@ -29,6 +30,15 @@ export const updateCurrentUser = asyncHandler(async (req, res) => {
   });
 
   return ApiResponse(res, 200, { user }, "User profile updated successfully");
+});
+
+export const updateCurrentUserLocation = asyncHandler(async (req, res) => {
+  const user = await updateUserCurrentLocationService({
+    userId: req.user._id,
+    payload: req.validated?.body || req.body,
+  });
+
+  return ApiResponse(res, 200, { user }, "Current location updated successfully");
 });
 
 export const getUsers = asyncHandler(async (req, res) => {

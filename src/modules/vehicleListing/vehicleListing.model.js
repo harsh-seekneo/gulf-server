@@ -167,6 +167,11 @@ const vehicleListingSchema = new Schema(
       default: null,
     },
 
+    isBulkListing: {
+      type: Boolean,
+      default: false,
+    },
+
     listingId: { type: String, unique: true, required: true },
 
     status: {
@@ -214,6 +219,12 @@ const vehicleListingSchema = new Schema(
     subscriptionUsed: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
     planLimitsSnapshot: { type: planLimitsSnapshotSchema, default: null },
     addOns: { type: [addOnSchema], default: [] },
+
+    bumpToTop: {
+      isActive: { type: Boolean, default: false },
+      subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
+      activatedAt: { type: Date, default: null },
+    },
 
     // Step 4
     vehicleInfo: { type: vehicleInfoSchema, default: () => ({}) },

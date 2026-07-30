@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import UserSubscription from "./userSubscription.model.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import ApiError from "../../utils/ApiError.js";
+import User from "../user/user.model.js";
 
 export const purchasePlanService = async (userId, planId) => {
   try {
@@ -14,6 +15,31 @@ export const purchasePlanService = async (userId, planId) => {
 
     if (plan.status !== "ACTIVE") {
       throw ApiError(400, "This plan is not currently available for purchase");
+    }
+
+    const isFreePlan = (plan.pricingTiers?.[0]?.price ?? 0) === 0;
+
+    if (isFreePlan) {
+      const user = await User.findById(userId).select("isEmailVerified");
+
+      if (!user?.isEmailVerified) {
+        throw ApiError(
+          403,
+          "Please verify your email address before purchasing a Free plan"
+        );
+      }
+
+      const hasUsedFreePlanBefore = await UserSubscription.findOne({
+        user: userId,
+        plan: plan._id,
+      });
+
+      if (hasUsedFreePlanBefore) {
+        throw ApiError(
+          409,
+          "The Free plan can only be used once per account"
+        );
+      }
     }
 
     const existingActiveSubscription = await UserSubscription.findOne({

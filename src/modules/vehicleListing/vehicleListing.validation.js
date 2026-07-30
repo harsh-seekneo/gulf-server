@@ -159,3 +159,15 @@ export const listingIdWithStepParamSchema = Joi.object({
     "number.max": "Invalid step number",
   }),
 });
+
+export const createBulkDraftSchema = Joi.object({
+  subscriptionId: objectId.required().messages({
+    "any.required": "Please select a bulk listing plan first",
+  }),
+});
+
+export const toggleBumpToTopSchema = Joi.object({
+  addOnSubscriptionId: objectId.required().messages({
+    "any.required": "Add-on subscription is required",
+  }),
+});

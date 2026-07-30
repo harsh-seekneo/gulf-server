@@ -4,8 +4,6 @@ import VehicleListing from "./vehicleListing.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import Category from "../catalog/models/category.model.js";
 import Brand from "../catalog/models/brand.model.js";
-import CatalogModel from "../catalog/models/catalogModel.model.js";
-import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
@@ -129,35 +127,6 @@ const getCategoryIdsForSearch = async ({ category, categoryId }) => {
   }).select("_id");
 
   return categories.map((item) => item._id);
-};
-
-const getReferencedIdsForText = async (text, categoryIds = []) => {
-  if (!text) {
-    return { brandIds: [], modelIds: [] };
-  }
-
-  const regex = createLooseRegex(text);
-  const scopedCategoryFilter = categoryIds.length ? { category: { $in: categoryIds } } : {};
-
-  const [brands, models] = await Promise.all([
-    Brand.find({
-      isDeleted: false,
-      status: "ACTIVE",
-      ...scopedCategoryFilter,
-      name: regex,
-    }).select("_id"),
-    CatalogModel.find({
-      isDeleted: false,
-      status: "ACTIVE",
-      ...scopedCategoryFilter,
-      name: regex,
-    }).select("_id"),
-  ]);
-
-  return {
-    brandIds: brands.map((item) => item._id),
-    modelIds: models.map((item) => item._id),
-  };
 };
 
 const mapListingTypeFilters = (queryValues, conditionValues) => {
@@ -383,74 +352,127 @@ export const searchPublicListingsService = async (query) => {
     addRangeFilter(filter, "specs.horsepower", query.minEngine, query.maxEngine);
   }
 
+  const sort = getSortForSearch(query.sort);
   const sellerValues = parseCsv(query.sellerType).map(normalizeToken);
+  const postLookupMatches = [];
 
   if (sellerValues.length) {
     const sellerOr = [];
 
     if (sellerValues.includes("dealer")) {
-      const dealerUsers = await User.find({
-        accountType: "DEALER",
-        isActive: true,
-      }).select("_id");
-
-      sellerOr.push({ owner: { $in: dealerUsers.map((user) => user._id) } });
+      sellerOr.push({ "owner.accountType": "DEALER" });
       sellerOr.push({ createdByAdmin: true });
     }
 
     if (sellerValues.includes("owner")) {
-      const ownerUsers = await User.find({
-        accountType: { $ne: "DEALER" },
-        isActive: true,
-      }).select("_id");
-
-      sellerOr.push({ owner: { $in: ownerUsers.map((user) => user._id) } });
+      sellerOr.push({
+        createdByAdmin: { $ne: true },
+        "owner._id": { $exists: true, $ne: null },
+        "owner.accountType": { $ne: "DEALER" },
+      });
     }
 
     if (sellerOr.length) {
-      filter.$and = [...(filter.$and || []), { $or: sellerOr }];
+      postLookupMatches.push({ $or: sellerOr });
     }
   }
 
   if (searchText) {
     const searchRegex = createLooseRegex(searchText);
-    const { brandIds: searchBrandIds, modelIds: searchModelIds } =
-      await getReferencedIdsForText(searchText, categoryIds);
 
-    filter.$and = [
-      ...(filter.$and || []),
-      {
-        $or: [
-          { "vehicleInfo.title": searchRegex },
-          { "vehicleInfo.variantTrim": searchRegex },
-          { "vehicleInfo.vinNumber": searchRegex },
-          { listingId: searchRegex },
-          { "location.country": searchRegex },
-          { "location.governorate": searchRegex },
-          { "location.city": searchRegex },
-          ...(searchBrandIds.length ? [{ "vehicleInfo.brand": { $in: searchBrandIds } }] : []),
-          ...(searchModelIds.length
-            ? [{ "vehicleInfo.catalogModel": { $in: searchModelIds } }]
-            : []),
-        ],
-      },
-    ];
+    postLookupMatches.push({
+      $or: [
+        { "vehicleInfo.title": searchRegex },
+        { "vehicleInfo.variantTrim": searchRegex },
+        { "vehicleInfo.vinNumber": searchRegex },
+        { listingId: searchRegex },
+        { "location.country": searchRegex },
+        { "location.governorate": searchRegex },
+        { "location.city": searchRegex },
+        { "vehicleInfo.brand.name": searchRegex },
+        { "vehicleInfo.catalogModel.name": searchRegex },
+        { "owner.fullName": searchRegex },
+        { "owner.dealerProfile.businessName": searchRegex },
+      ],
+    });
   }
 
-  const sort = getSortForSearch(query.sort);
+  const pipeline = [
+    { $match: filter },
+    {
+      $lookup: {
+        from: "categories",
+        let: { categoryId: "$category" },
+        as: "categoryDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
+          { $project: { name: 1, parentCategory: 1, categoryImage: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "brands",
+        let: { brandId: "$vehicleInfo.brand" },
+        as: "brandDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$brandId"] } } },
+          { $project: { name: 1, brandLogo: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "catalogmodels",
+        let: { modelId: "$vehicleInfo.catalogModel" },
+        as: "modelDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$modelId"] } } },
+          { $project: { name: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "users",
+        let: { ownerId: "$owner" },
+        as: "ownerDetails",
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$_id", "$$ownerId"] },
+              isActive: true,
+            },
+          },
+          { $project: { fullName: 1, accountType: 1, dealerProfile: 1 } },
+        ],
+      },
+    },
+    { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
+    {
+      $set: {
+        category: "$categoryDetails",
+        "vehicleInfo.brand": "$brandDetails",
+        "vehicleInfo.catalogModel": "$modelDetails",
+        owner: "$ownerDetails",
+      },
+    },
+    ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
+    { $sort: sort },
+    {
+      $facet: {
+        metadata: [{ $count: "total" }],
+        items: [{ $skip: skip }, { $limit: limit }],
+      },
+    },
+  ];
 
-  const [items, totalItems] = await Promise.all([
-    VehicleListing.find(filter)
-      .populate("category", "name parentCategory categoryImage")
-      .populate("vehicleInfo.brand", "name brandLogo")
-      .populate("vehicleInfo.catalogModel", "name")
-      .populate("owner", "fullName accountType dealerProfile.businessName")
-      .sort(sort)
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    VehicleListing.countDocuments(filter),
-  ]);
+  const [aggregateResult = {}] = await VehicleListing.aggregate(pipeline);
+  const items = aggregateResult.items || [];
+  const totalItems = aggregateResult.metadata?.[0]?.total || 0;
 
   return {
     items: items.map(mapPublicListing),
@@ -466,6 +488,27 @@ export const searchPublicListingsService = async (query) => {
       hasPreviousPage: page > 1,
     },
   };
+};
+
+export const getPublicListingByIdService = async (listingId) => {
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    isDeleted: false,
+    status: "PUBLISHED",
+    isActive: true,
+    isBlocked: false,
+  })
+    .populate("category", "name parentCategory vehicleFormType categoryImage")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name")
+    .populate("owner", "fullName email phone accountType dealerProfile.businessName")
+    .lean();
+
+  if (!listing) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  return listing;
 };
 
 const generateListingId = () => {

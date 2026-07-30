@@ -239,6 +239,20 @@ const vehicleListingSchema = new Schema(
 );
 
 vehicleListingSchema.index({ owner: 1, status: 1 });
+vehicleListingSchema.index({
+  status: 1,
+  isActive: 1,
+  isBlocked: 1,
+  isDeleted: 1,
+  category: 1,
+  publishedAt: -1,
+});
+vehicleListingSchema.index({ "vehicleInfo.brand": 1, category: 1, status: 1 });
+vehicleListingSchema.index({ "vehicleInfo.fuelType": 1, status: 1 });
+vehicleListingSchema.index({ "vehicleInfo.transmission": 1, status: 1 });
+vehicleListingSchema.index({ "pricing.price": 1, status: 1 });
+vehicleListingSchema.index({ "vehicleInfo.manufacturingYear": 1, status: 1 });
+vehicleListingSchema.index({ "vehicleInfo.mileage": 1, status: 1 });
 vehicleListingSchema.index(
   { "vehicleInfo.vinNumber": 1 },
   {

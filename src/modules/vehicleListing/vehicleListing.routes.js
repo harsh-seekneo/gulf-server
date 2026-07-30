@@ -18,6 +18,7 @@ import {
 
 import {
   searchPublicListings,
+  getPublicListingById,
   createDraftListing,
   getListingById,
   getMyListings,
@@ -35,6 +36,12 @@ router.get(
   "/search",
   validateRequest(publicListingSearchQuerySchema, "query"),
   searchPublicListings
+);
+
+router.get(
+  "/public/:listingId",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  getPublicListingById
 );
 
 router.use(authenticateUser);

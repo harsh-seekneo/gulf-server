@@ -8,13 +8,17 @@ import {
   cleanupMultipleUploadsOnError,
 } from "../../middlewares/fileStorage.middleware.js";
 
+
 import {
   vehicleListingIdParamSchema,
   listingIdWithStepParamSchema,
   stepSchemaMap,
   listQuerySchema,
   publicListingSearchQuerySchema,
+  createBulkDraftSchema,
+  toggleBumpToTopSchema,
 } from "./vehicleListing.validation.js";
+
 
 import {
   searchPublicListings,
@@ -28,7 +32,13 @@ import {
   submitListing,
   deleteDraftListing,
   toggleListingActive,
+  createBulkDraftListing,
+  getBulkSessionListings,
+  submitBulkSession,
+  toggleBumpToTop,
 } from "./vehicleListing.controller.js";
+
+
 
 const router = Router();
 
@@ -59,6 +69,23 @@ router.get(
 );
 
 router.post("/", createDraftListing);
+
+router.post(
+  "/bulk",
+  validateRequest(createBulkDraftSchema, "body"),
+  createBulkDraftListing
+);
+
+router.get("/bulk/:subscriptionId", getBulkSessionListings);
+
+router.post("/bulk/:subscriptionId/submit", submitBulkSession);
+
+router.patch(
+  "/:listingId/bump-to-top",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(toggleBumpToTopSchema, "body"),
+  toggleBumpToTop
+);
 
 router.get(
   "/:listingId",

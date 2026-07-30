@@ -53,33 +53,32 @@ export const step3Schema = Joi.object({
 });
 
 // Step 4 — Vehicle Info
+// Kept intentionally permissive: each category (Car, Commercial,
+// Heavy Equipment, Motorbike) sends a different field set, defined
+// in that category's own config on the frontend. Requiredness is
+// already enforced there; this schema just guards against garbage
+// input types while allowing any category-specific field through.
 export const step4Schema = Joi.object({
-  title: Joi.string().trim().min(3).max(150).required().messages({
-    "any.required": "Vehicle title is required",
+  title: Joi.string().trim().min(3).max(150).messages({
     "string.min": "Title must be at least 3 characters",
   }),
-  brand: objectId.required().messages({ "any.required": "Brand is required" }),
-  catalogModel: objectId.required().messages({ "any.required": "Model is required" }),
+  brand: objectId,
+  catalogModel: objectId,
   variantTrim: Joi.string().trim().allow("", null),
-  manufacturingYear: Joi.number()
-    .integer()
-    .min(1980)
-    .max(new Date().getFullYear() + 1)
-    .required()
-    .messages({ "any.required": "Manufacturing year is required" }),
-  bodyType: Joi.string().trim().required().messages({ "any.required": "Body type is required" }),
-  fuelType: Joi.string().trim().required().messages({ "any.required": "Fuel type is required" }),
-  transmission: Joi.string().trim().required().messages({
-    "any.required": "Transmission is required",
-  }),
+  manufacturingYear: Joi.number().integer().min(1980).max(new Date().getFullYear() + 1),
+  bodyType: Joi.string().trim().allow("", null),
+  fuelType: Joi.string().trim().allow("", null),
+  transmission: Joi.string().trim().allow("", null),
   engineCapacity: Joi.string().trim().allow("", null),
-  mileage: Joi.number().min(0).required().messages({ "any.required": "Mileage is required" }),
+  mileage: Joi.number().min(0),
   exteriorColor: Joi.string().trim().allow("", null),
   interiorColor: Joi.string().trim().allow("", null),
   vinNumber: Joi.string().trim().uppercase().length(17).allow("", null).messages({
     "string.length": "VIN number must be exactly 17 characters",
   }),
-});
+})
+  .unknown(true)
+  .min(1);
 
 // Step 5 — Specs
 export const step5Schema = Joi.object({
@@ -100,7 +99,7 @@ export const step5Schema = Joi.object({
   isGccSpecs: Joi.boolean().default(false),
   isImported: Joi.boolean().default(false),
   hasOriginalPaint: Joi.boolean().default(true),
-});
+}).unknown(true);
 
 // Step 6 — Features
 export const step6Schema = Joi.object({
@@ -205,5 +204,17 @@ export const listingIdWithStepParamSchema = Joi.object({
     "any.required": "Step number is required",
     "number.min": "Invalid step number",
     "number.max": "Invalid step number",
+  }),
+});
+
+export const createBulkDraftSchema = Joi.object({
+  subscriptionId: objectId.required().messages({
+    "any.required": "Please select a bulk listing plan first",
+  }),
+});
+
+export const toggleBumpToTopSchema = Joi.object({
+  addOnSubscriptionId: objectId.required().messages({
+    "any.required": "Add-on subscription is required",
   }),
 });

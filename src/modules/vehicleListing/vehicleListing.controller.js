@@ -14,6 +14,10 @@ import {
   submitListingService,
   deleteDraftListingService,
   toggleListingActiveService,
+  createBulkDraftListingService,
+  getBulkSessionListingsService,
+  submitBulkSessionService,
+  toggleBumpToTopService,
 } from "./vehicleListing.service.js";
 
 export const searchPublicListings = asyncHandler(async (req, res) => {
@@ -142,5 +146,47 @@ export const toggleListingActive = asyncHandler(async (req, res) => {
     200,
     listing,
     `Listing ${listing.isActive ? "activated" : "deactivated"} successfully`
+  );
+});
+
+export const createBulkDraftListing = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { subscriptionId } = req.validated.body;
+
+  const listing = await createBulkDraftListingService(userId, subscriptionId);
+
+  return ApiResponse(res, 201, listing, "Draft listing created successfully");
+});
+
+export const getBulkSessionListings = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { subscriptionId } = req.params;
+
+  const result = await getBulkSessionListingsService(userId, subscriptionId);
+
+  return ApiResponse(res, 200, result, "Bulk session listings fetched successfully");
+});
+
+export const submitBulkSession = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { subscriptionId } = req.params;
+
+  const result = await submitBulkSessionService(userId, subscriptionId);
+
+  return ApiResponse(res, 201, result, "Listings submitted for review successfully");
+});
+
+export const toggleBumpToTop = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+  const { addOnSubscriptionId } = req.validated.body;
+
+  const listing = await toggleBumpToTopService(listingId, userId, addOnSubscriptionId);
+
+  return ApiResponse(
+    res,
+    200,
+    listing,
+    listing.bumpToTop?.isActive ? "Bump to Top activated" : "Bump to Top removed"
   );
 });

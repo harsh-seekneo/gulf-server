@@ -570,7 +570,7 @@ export const getListingByIdService = async (listingId, userId) => {
     owner: userId,
     isDeleted: false,
   })
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
 
@@ -996,24 +996,14 @@ const stepFieldMap = {
     listing.condition = data.condition;
   },
   4: (listing, data) => {
-    listing.vehicleInfo = {
-      title: data.title,
-      brand: data.brand,
-      catalogModel: data.catalogModel,
-      variantTrim: data.variantTrim || null,
-      manufacturingYear: data.manufacturingYear,
-      bodyType: data.bodyType,
-      fuelType: data.fuelType,
-      transmission: data.transmission,
-      engineCapacity: data.engineCapacity || null,
-      mileage: data.mileage,
-      exteriorColor: data.exteriorColor || null,
-      interiorColor: data.interiorColor || null,
-      vinNumber: data.vinNumber || null,
-    };
+    const existing = listing.vehicleInfo ? listing.vehicleInfo.toObject() : {};
+    listing.vehicleInfo = { ...existing, ...data };
+    listing.markModified("vehicleInfo");
   },
   5: (listing, data) => {
-    listing.specs = { ...data };
+    const existing = listing.specs ? listing.specs.toObject() : {};
+    listing.specs = { ...existing, ...data };
+    listing.markModified("specs");
   },
   6: (listing, data) => {
     listing.features = { ...data };
@@ -1072,7 +1062,7 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
   await listing.save();
 
   return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
 };
@@ -1156,7 +1146,7 @@ export const saveListingPlanStepService = async (
   await listing.save();
 
   return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
 };
@@ -1225,7 +1215,7 @@ export const saveListingMediaStepService = async (
   await listing.save();
 
   return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage")
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
 };
@@ -1376,6 +1366,235 @@ export const toggleListingActiveService = async (listingId, userId) => {
   }
 
   listing.isActive = !listing.isActive;
+
+  await listing.save();
+
+  return listing;
+};
+
+/*
+|--------------------------------------------------------------------------
+| Bulk Listing Session
+|--------------------------------------------------------------------------
+*/
+
+const getBulkQuotaInfo = async (userId, subscriptionId) => {
+  const subscription = await UserSubscription.findOne({
+    _id: subscriptionId,
+    user: userId,
+    status: "ACTIVE",
+  });
+
+  if (!subscription) {
+    throw ApiError(404, "Selected bulk plan is not active or not found");
+  }
+
+  const draftCount = await VehicleListing.countDocuments({
+    owner: userId,
+    subscriptionUsed: subscriptionId,
+    isBulkListing: true,
+    status: "DRAFT",
+    isDeleted: false,
+  });
+
+  const maxListings = subscription.activeListingCountSnapshot;
+  const alreadyUsed = subscription.listingsUsed;
+
+  const remaining =
+    maxListings === null || maxListings === undefined
+      ? null
+      : Math.max(maxListings - alreadyUsed - draftCount, 0);
+
+  return { subscription, maxListings, alreadyUsed, draftCount, remaining };
+};
+
+export const createBulkDraftListingService = async (userId, subscriptionId) => {
+  const { subscription, remaining } = await getBulkQuotaInfo(userId, subscriptionId);
+
+  if (remaining !== null && remaining <= 0) {
+    throw ApiError(
+      403,
+      "No remaining listing slots on this plan. Delete a draft or upgrade your plan to add more."
+    );
+  }
+
+  let listingId = generateListingId();
+  let attempts = 0;
+  while ((await VehicleListing.exists({ listingId })) && attempts < 5) {
+    listingId = generateListingId();
+    attempts += 1;
+  }
+
+  const listing = await VehicleListing.create({
+    owner: userId,
+    listingId,
+    status: "DRAFT",
+    currentStep: 4,
+    isBulkListing: true,
+    subscriptionUsed: subscription._id,
+    planLimitsSnapshot: {
+      planNameSnapshot: subscription.planNameSnapshot,
+      listingDurationSnapshot: subscription.listingDurationSnapshot,
+      maxPhotosSnapshot: subscription.maxPhotosSnapshot,
+      maxVideosSnapshot: subscription.maxVideosSnapshot,
+      priceSnapshot: subscription.pricePaid,
+    },
+  });
+
+  return listing;
+};
+
+export const getBulkSessionListingsService = async (userId, subscriptionId) => {
+  const quotaInfo = await getBulkQuotaInfo(userId, subscriptionId);
+
+  const listings = await VehicleListing.find({
+    owner: userId,
+    subscriptionUsed: subscriptionId,
+    isBulkListing: true,
+    isDeleted: false,
+  })
+    .sort({ createdAt: -1 })
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name");
+
+  return {
+    listings,
+    maxListings: quotaInfo.maxListings,
+    alreadyUsed: quotaInfo.alreadyUsed,
+    draftCount: quotaInfo.draftCount,
+    remaining: quotaInfo.remaining,
+  };
+};
+
+export const submitBulkSessionService = async (userId, subscriptionId) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const subscription = await UserSubscription.findOne({
+      _id: subscriptionId,
+      user: userId,
+    }).session(session);
+
+    if (!subscription || subscription.status !== "ACTIVE") {
+      throw ApiError(400, "Selected plan is no longer active");
+    }
+
+    const drafts = await VehicleListing.find({
+      owner: userId,
+      subscriptionUsed: subscriptionId,
+      isBulkListing: true,
+      status: "DRAFT",
+      isDeleted: false,
+    }).session(session);
+
+    if (drafts.length === 0) {
+      throw ApiError(400, "No draft listings to submit");
+    }
+
+    const maxListings = subscription.activeListingCountSnapshot;
+    const projectedUsage = subscription.listingsUsed + drafts.length;
+
+    if (maxListings !== null && maxListings !== undefined && projectedUsage > maxListings) {
+      throw ApiError(
+        403,
+        `Your plan allows ${maxListings} listings. You currently have ${subscription.listingsUsed} used and ${drafts.length} drafts, which exceeds the limit.`
+      );
+    }
+
+    for (const draft of drafts) {
+      if (!draft.vehicleInfo?.title) {
+        throw ApiError(400, `A draft listing is missing a vehicle title`);
+      }
+      if (!draft.pricing?.price) {
+        throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a price`);
+      }
+      if (!draft.media?.featuredImage) {
+        throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a featured image`);
+      }
+      if (!draft.location?.country) {
+        throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a location`);
+      }
+
+      draft.status = "PENDING_REVIEW";
+      draft.submittedAt = new Date();
+      draft.currentStep = 11;
+
+      await draft.save({ session });
+    }
+
+    subscription.listingsUsed = projectedUsage;
+
+    if (
+      maxListings !== null &&
+      maxListings !== undefined &&
+      subscription.listingsUsed >= maxListings
+    ) {
+      subscription.status = "EXHAUSTED";
+    }
+
+    await subscription.save({ session });
+
+    await session.commitTransaction();
+
+    return { submittedCount: drafts.length };
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
+export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptionId) => {
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    owner: userId,
+    isDeleted: false,
+  });
+
+  if (!listing) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  if (listing.bumpToTop?.isActive) {
+    listing.bumpToTop = { isActive: false, subscriptionId: null, activatedAt: null };
+    await listing.save();
+    return listing;
+  }
+
+  const addOnSubscription = await UserSubscription.findOne({
+    _id: addOnSubscriptionId,
+    user: userId,
+    status: "ACTIVE",
+    isAddOn: true,
+  });
+
+  if (!addOnSubscription) {
+    throw ApiError(404, "Bump to Top add-on not found or not active");
+  }
+
+  const maxUses = addOnSubscription.activeListingCountSnapshot;
+  const hasQuota =
+    maxUses === null || maxUses === undefined || addOnSubscription.listingsUsed < maxUses;
+
+  if (!hasQuota) {
+    throw ApiError(403, "This Bump to Top add-on has already been used on its allowed number of listings");
+  }
+
+  addOnSubscription.listingsUsed += 1;
+  if (maxUses !== null && maxUses !== undefined && addOnSubscription.listingsUsed >= maxUses) {
+    addOnSubscription.status = "EXHAUSTED";
+  }
+  await addOnSubscription.save();
+
+  listing.bumpToTop = {
+    isActive: true,
+    subscriptionId: addOnSubscription._id,
+    activatedAt: new Date(),
+  };
 
   await listing.save();
 

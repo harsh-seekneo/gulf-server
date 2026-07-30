@@ -6,6 +6,7 @@ import {
   createDraftListingService,
   getListingByIdService,
   getMyListingsService,
+  getPublicListingByIdService,
   saveListingStepService,
   saveListingPlanStepService,
   saveListingMediaStepService,
@@ -37,6 +38,20 @@ export const getListingById = asyncHandler(async (req, res) => {
 
   return ApiResponse(res, 200, listing, "Listing fetched successfully");
 });
+
+export const getPublicListingById = asyncHandler(async (req, res) => {
+  const { listingId } = req.validated.params;
+
+  const listing = await getPublicListingByIdService(listingId);
+
+  return ApiResponse(
+    res,
+    200,
+    listing,
+    "Listing fetched successfully"
+  );
+});
+
 export const getMyListings = asyncHandler(async (req, res) => {
   const userId = req.user._id;
 

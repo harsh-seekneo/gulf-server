@@ -20,6 +20,7 @@ import {
   searchPublicListings,
   createDraftListing,
   getListingById,
+  getPublicListingById,
   getMyListings,
   saveListingStep,
   saveListingMediaStep,
@@ -31,15 +32,31 @@ import {
 
 const router = Router();
 
+/**
+ * Public Routes
+ */
 router.get(
   "/search",
   validateRequest(publicListingSearchQuerySchema, "query"),
   searchPublicListings
 );
 
+router.get(
+  "/public/:listingId",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  getPublicListingById
+);
+
+/**
+ * Protected Routes
+ */
 router.use(authenticateUser);
 
-router.get("/", validateRequest(listQuerySchema, "query"), getMyListings);
+router.get(
+  "/",
+  validateRequest(listQuerySchema, "query"),
+  getMyListings
+);
 
 router.post("/", createDraftListing);
 
@@ -73,9 +90,6 @@ router.post(
   submitListing
 );
 
-// Dynamic step-validation middleware — picks the right Joi
-// schema at request time based on the :step param, instead of
-// needing 8 separate hardcoded route handlers.
 const validateStepBody = (req, res, next) => {
   const step = Number(req.params.step);
   const schema = stepSchemaMap[step];
@@ -94,7 +108,6 @@ router.patch(
   saveListingStep
 );
 
-// Step 7 — Media, handled separately due to multi-file upload.
 router.patch(
   "/:listingId/media",
   validateRequest(vehicleListingIdParamSchema, "params"),

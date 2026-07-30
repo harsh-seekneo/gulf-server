@@ -17,7 +17,6 @@ import {
   sendAdvertisementApprovalEmail,
   sendAdvertisementRejectionEmail,
 } from "../../utils/reviewNotification.email.js";
-import { sendAdvertisementRejectionEmail } from "../../utils/email.service.js";
 
 const escapeRegex = (value = "") => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

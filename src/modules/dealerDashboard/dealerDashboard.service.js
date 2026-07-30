@@ -1,4 +1,5 @@
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import { ViewLog } from "../vehicleListing/vehicleListing.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
 
@@ -44,44 +45,100 @@ const getSubscriptionStatus = async (dealer) => {
   };
 };
 
+// Real per-day view counts from ViewLog, scoped to this dealer, last 7 days.
+// Falls back to zeroed days if there's no dealer profile yet.
+const getWeeklyViews = async (dealer) => {
+  if (!dealer) return buildEmptyWeeklyViews();
+
+  const sevenDaysAgo = new Date();
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+  sevenDaysAgo.setHours(0, 0, 0, 0);
+
+  const results = await ViewLog.aggregate([
+    {
+      $match: {
+        dealerId: dealer._id,
+        viewedAt: { $gte: sevenDaysAgo },
+      },
+    },
+    {
+      $group: {
+        _id: { $dateToString: { format: "%Y-%m-%d", date: "$viewedAt" } },
+        views: { $sum: 1 },
+      },
+    },
+  ]);
+
+  const countsByDate = new Map(results.map((r) => [r._id, r.views]));
+
+  const weeklyViews = [];
+  for (let i = 6; i >= 0; i--) {
+    const date = new Date();
+    date.setDate(date.getDate() - i);
+    const key = date.toISOString().slice(0, 10);
+    weeklyViews.push({
+      day: date.toLocaleDateString("en-US", WEEKDAY_FORMAT),
+      views: countsByDate.get(key) || 0,
+    });
+  }
+
+  return weeklyViews;
+};
+
 export const getDealerDashboardSummary = async (userId) => {
+  // Active listings, total views, and the weekly chart are all scoped to
+  // this dealer's profile — if the user has no Dealer record yet, every
+  // dealer-specific number returns 0 / empty instead of guessing.
   const dealer = await Dealer.findOne({ user: userId });
 
-  const [activeListings, viewResult, topVehicles, subscription] = await Promise.all([
-    VehicleListing.countDocuments({
-      owner: userId,
-      status: "PUBLISHED",
-      isActive: true,
-      isDeleted: false,
-    }),
+  if (!dealer) {
+    return {
+      stats: {
+        activeListings: 0,
+        totalViews: 0,
+        leadsReceived: 0,
+      },
+      subscription: { daysRemaining: null, daysLabel: "N/A" },
+      weeklyViews: buildEmptyWeeklyViews(),
+      topVehicles: [],
+    };
+  }
 
-    VehicleListing.aggregate([
-      { $match: { owner: userId, isDeleted: false } },
-      { $group: { _id: null, totalViews: { $sum: "$viewCount" } } },
-    ]),
+  const [activeListings, viewResult, topVehicles, subscription, weeklyViews] =
+    await Promise.all([
+      VehicleListing.countDocuments({
+        owner: userId,
+        status: "PUBLISHED",
+        isActive: true,
+        isDeleted: false,
+      }),
 
-    VehicleListing.find({
-      owner: userId,
-      status: "PUBLISHED",
-      isDeleted: false,
-    })
-      .sort({ viewCount: -1 })
-      .limit(5)
-      .select("vehicleInfo.title pricing.price viewCount media.featuredImage")
-      .lean(),
+      VehicleListing.aggregate([
+        { $match: { owner: userId, isDeleted: false } },
+        { $group: { _id: null, totalViews: { $sum: "$viewCount" } } },
+      ]),
 
-    getSubscriptionStatus(dealer),
-  ]);
+      VehicleListing.find({
+        owner: userId,
+        status: "PUBLISHED",
+        isDeleted: false,
+      })
+        .sort({ viewCount: -1 })
+        .limit(5)
+        .select("vehicleInfo.title pricing.price viewCount media.featuredImage")
+        .lean()
+        // DashboardPage.jsx reads `vehicle.views`, not `vehicle.viewCount` —
+        // alias it here so real numbers show up once listings are published.
+        .then((docs) => docs.map((doc) => ({ ...doc, views: doc.viewCount || 0 }))),
+
+      getSubscriptionStatus(dealer),
+      getWeeklyViews(dealer),
+    ]);
 
   const totalViews = viewResult.length ? viewResult[0].totalViews : 0;
 
-  // Leads — connect later with the leads module
+  // Leads intentionally left at 0 — not wired yet.
   const leadsReceived = 0;
-
-  // Per-day breakdown isn't tracked yet (viewCount is a lifetime total, not a
-  // time series) — this gives you the last 7 day labels with 0s as a placeholder
-  // until a ViewLog-style collection exists to aggregate real daily counts from.
-  const weeklyViews = buildEmptyWeeklyViews();
 
   return {
     stats: {

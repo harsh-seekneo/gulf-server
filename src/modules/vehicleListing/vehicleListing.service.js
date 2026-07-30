@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 
-import VehicleListing from "./vehicleListing.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import Category from "../catalog/models/category.model.js";
 import Brand from "../catalog/models/brand.model.js";
@@ -9,6 +8,7 @@ import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
+import VehicleListing, { ViewLog } from "./vehicleListing.model.js";
 
 const SEARCH_CATEGORY_CONFIG = {
   cars: {
@@ -191,6 +191,7 @@ const getSortForSearch = (sort) => {
 };
 
 const mapPublicListing = (listing) => {
+
   const vehicleInfo = listing.vehicleInfo || {};
   const specs = listing.specs || {};
   const location = listing.location || {};
@@ -531,6 +532,55 @@ export const getListingByIdService = async (listingId, userId) => {
   if (!listing) {
     throw ApiError(404, "Listing not found");
   }
+
+  return listing;
+};
+
+/*
+|--------------------------------------------------------------------------
+| Public single-listing fetch (buyer-facing, no auth) — increments viewCount
+| and logs a ViewLog row so the dealer dashboard chart has real data.
+|--------------------------------------------------------------------------
+*/
+const recordListingView = async (listing) => {
+  await VehicleListing.updateOne(
+    { _id: listing._id },
+    { $inc: { viewCount: 1 } }
+  );
+
+  const ownerId = listing.owner?._id || listing.owner;
+  if (!ownerId) return;
+
+  const dealer = await Dealer.findOne({ user: ownerId });
+  if (dealer) {
+    await ViewLog.create({
+      listingId: listing._id,
+      dealerId: dealer._id,
+    });
+  }
+};
+
+export const getPublicListingByIdService = async (listingId) => {
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    status: "PUBLISHED",
+    isActive: true,
+    isBlocked: false,
+    isDeleted: false,
+  })
+    .populate("category", "name parentCategory categoryImage")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name")
+    .populate("owner", "fullName accountType dealerProfile.businessName");
+
+  if (!listing) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  // Don't block the response on view tracking.
+  recordListingView(listing).catch((err) =>
+    console.error("Failed to record listing view:", err)
+  );
 
   return listing;
 };

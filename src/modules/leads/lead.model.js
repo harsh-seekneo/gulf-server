@@ -1,8 +1,8 @@
 // [SERVER] src/modules/leads/lead.model.js
 // NEW FILE
 
-const mongoose = require('mongoose');
-const { Schema } = mongoose;
+import mongoose from "mongoose";
+const { Schema, model } = mongoose;
 
 const leadSchema = new Schema(
   {
@@ -23,4 +23,4 @@ const leadSchema = new Schema(
 
 leadSchema.index({ dealerId: 1, createdAt: -1 });
 
-module.exports = mongoose.model('Lead', leadSchema);
+export default model("Lead", leadSchema);

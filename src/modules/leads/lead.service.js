@@ -300,8 +300,23 @@ export const createLeadService = async (buyer, listingId, payload) => {
   );
 };
 
-export const getSentLeadsService = (buyerId, query) =>
-  getLeadList({ buyerId }, query);
+export const getSentLeadsService = (buyer, query) => {
+  const buyerId = buyer?._id || buyer;
+  const phoneValues = [
+    buyer?.phone,
+    [buyer?.countryCode, buyer?.phone].filter(Boolean).join(" ").trim(),
+  ].filter(Boolean);
+  const emailValues = [buyer?.email].filter(Boolean);
+  const sentFilter = {
+    $or: [
+      { buyerId },
+      ...emailValues.map((email) => ({ email })),
+      ...phoneValues.map((phone) => ({ phone })),
+    ],
+  };
+
+  return getLeadList(sentFilter, query);
+};
 
 export const getReceivedLeadsService = (sellerId, query) =>
   getLeadList({ sellerId }, query);

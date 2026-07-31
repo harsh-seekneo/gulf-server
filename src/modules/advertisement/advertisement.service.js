@@ -497,14 +497,21 @@ export const getPublicAdvertisementsService = async (query = {}) => {
     filter.category = query.category;
   }
 
-  const [items, totalItems] = await Promise.all([
-    Advertisement.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    Advertisement.countDocuments(filter),
+  const itemStages = query.random
+    ? [{ $sample: { size: limit } }]
+    : [{ $sort: { createdAt: -1 } }, { $skip: skip }, { $limit: limit }];
+
+  const [result = {}] = await Advertisement.aggregate([
+    { $match: filter },
+    {
+      $facet: {
+        metadata: [{ $count: "total" }],
+        items: itemStages,
+      },
+    },
   ]);
+  const items = result.items || [];
+  const totalItems = result.metadata?.[0]?.total || 0;
 
   return createPaginationResponse({
     items: items.map(attachCategoryLabel),

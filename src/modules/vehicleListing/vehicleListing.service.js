@@ -161,7 +161,10 @@ const getSortForSearch = (sort) => {
   return { publishedAt: -1, createdAt: -1 };
 };
 
-const mapPublicListing = (listing) => {
+const featuredAddOnRegex = /(featured|homepage)/i;
+const bumpAddOnRegex = /bump/i;
+
+export const mapPublicListing = (listing) => {
 
   const vehicleInfo = listing.vehicleInfo || {};
   const specs = listing.specs || {};
@@ -197,16 +200,111 @@ const mapPublicListing = (listing) => {
     dealer: owner.fullName || (listing.createdByAdmin ? "GulfInCart" : "Private seller"),
     image: featuredImage,
     views: listing.viewCount || 0,
+    isSaved: Boolean(listing.isSaved),
+    isFeatured: Boolean(listing.isFeatured),
+    isBumpedToTop: Boolean(listing.isBumpedToTop || listing.bumpToTop?.isActive),
     publishedAt: listing.publishedAt || listing.createdAt,
   };
 };
+
+const getSavedLookupStages = (userId) => {
+  if (!userId) {
+    return [{ $addFields: { isSaved: false } }];
+  }
+
+  const savedUserId = new mongoose.Types.ObjectId(userId);
+
+  return [
+    {
+      $lookup: {
+        from: "savedvehicles",
+        let: { listingObjectId: "$_id" },
+        as: "savedVehicleMatches",
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ["$listing", "$$listingObjectId"] },
+                  { $eq: ["$user", savedUserId] },
+                ],
+              },
+            },
+          },
+          { $project: { _id: 1 } },
+        ],
+      },
+    },
+    {
+      $addFields: {
+        isSaved: { $gt: [{ $size: "$savedVehicleMatches" }, 0] },
+      },
+    },
+    { $project: { savedVehicleMatches: 0 } },
+  ];
+};
+
+const getFeaturedListingsSortStages = () => [
+  {
+    $addFields: {
+      featuredAddOns: {
+        $filter: {
+          input: { $ifNull: ["$addOns", []] },
+          as: "addOn",
+          cond: {
+            $regexMatch: {
+              input: { $ifNull: ["$$addOn.planNameSnapshot", ""] },
+              regex: featuredAddOnRegex,
+            },
+          },
+        },
+      },
+      bumpAddOns: {
+        $filter: {
+          input: { $ifNull: ["$addOns", []] },
+          as: "addOn",
+          cond: {
+            $regexMatch: {
+              input: { $ifNull: ["$$addOn.planNameSnapshot", ""] },
+              regex: bumpAddOnRegex,
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    $addFields: {
+      isFeatured: { $gt: [{ $size: "$featuredAddOns" }, 0] },
+      isBumpedToTop: {
+        $or: [
+          { $eq: ["$bumpToTop.isActive", true] },
+          { $gt: [{ $size: "$bumpAddOns" }, 0] },
+        ],
+      },
+    },
+  },
+  {
+    $match: {
+      $or: [{ isFeatured: true }, { isBumpedToTop: true }],
+    },
+  },
+  {
+    $sort: {
+      isBumpedToTop: -1,
+      isFeatured: -1,
+      publishedAt: -1,
+      createdAt: -1,
+    },
+  },
+];
 
 /*
 |--------------------------------------------------------------------------
 | Public marketplace search
 |--------------------------------------------------------------------------
 */
-export const searchPublicListingsService = async (query) => {
+export const searchPublicListingsService = async (query, userId = null) => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 12;
   const skip = (page - 1) * limit;
@@ -356,6 +454,8 @@ export const searchPublicListingsService = async (query) => {
   }
 
   const sort = getSortForSearch(query.sort);
+  const shouldUseFeaturedAggregation = query.featured || query.sort === "featured";
+  const featuredStages = shouldUseFeaturedAggregation ? getFeaturedListingsSortStages() : [];
   const sellerValues = parseCsv(query.sellerType).map(normalizeToken);
   const postLookupMatches = [];
 
@@ -402,6 +502,7 @@ export const searchPublicListingsService = async (query) => {
 
   const pipeline = [
     { $match: filter },
+    ...featuredStages,
     {
       $lookup: {
         from: "categories",
@@ -463,8 +564,9 @@ export const searchPublicListingsService = async (query) => {
         owner: "$ownerDetails",
       },
     },
+    ...getSavedLookupStages(userId),
     ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
-    { $sort: sort },
+    ...(shouldUseFeaturedAggregation ? [] : [{ $sort: sort }]),
     {
       $facet: {
         metadata: [{ $count: "total" }],
@@ -493,19 +595,75 @@ export const searchPublicListingsService = async (query) => {
   };
 };
 
-export const getPublicListingByIdService = async (listingId) => {
-  const listing = await VehicleListing.findOne({
-    _id: listingId,
-    isDeleted: false,
-    status: "PUBLISHED",
-    isActive: true,
-    isBlocked: false,
-  })
-    .populate("category", "name parentCategory vehicleFormType categoryImage")
-    .populate("vehicleInfo.brand", "name brandLogo")
-    .populate("vehicleInfo.catalogModel", "name")
-    .populate("owner", "fullName email phone accountType dealerProfile.businessName")
-    .lean();
+export const getPublicListingByIdService = async (listingId, userId = null) => {
+  const [listing] = await VehicleListing.aggregate([
+    {
+      $match: {
+        _id: new mongoose.Types.ObjectId(listingId),
+        isDeleted: false,
+        status: "PUBLISHED",
+        isActive: true,
+        isBlocked: false,
+      },
+    },
+    {
+      $lookup: {
+        from: "categories",
+        let: { categoryId: "$category" },
+        as: "categoryDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
+          { $project: { name: 1, parentCategory: 1, vehicleFormType: 1, categoryImage: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "brands",
+        let: { brandId: "$vehicleInfo.brand" },
+        as: "brandDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$brandId"] } } },
+          { $project: { name: 1, brandLogo: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "catalogmodels",
+        let: { modelId: "$vehicleInfo.catalogModel" },
+        as: "modelDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$modelId"] } } },
+          { $project: { name: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "users",
+        let: { ownerId: "$owner" },
+        as: "ownerDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$ownerId"] }, isActive: true } },
+          { $project: { fullName: 1, email: 1, phone: 1, accountType: 1, dealerProfile: 1 } },
+        ],
+      },
+    },
+    { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
+    {
+      $set: {
+        category: "$categoryDetails",
+        "vehicleInfo.brand": "$brandDetails",
+        "vehicleInfo.catalogModel": "$modelDetails",
+        owner: "$ownerDetails",
+      },
+    },
+    ...getSavedLookupStages(userId),
+  ]);
 
   if (!listing) {
     throw ApiError(404, "Listing not found");

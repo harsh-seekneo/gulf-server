@@ -190,6 +190,7 @@ export const publicListingSearchQuerySchema = Joi.object({
   maxHours: Joi.number().min(0),
   minGvw: Joi.number().min(0),
   maxGvw: Joi.number().min(0),
+  featured: Joi.boolean().truthy("true").falsy("false").default(false),
 
   sort: Joi.string()
     .valid("relevance", "featured", "newest", "price-low", "price-high", "mileage-low")

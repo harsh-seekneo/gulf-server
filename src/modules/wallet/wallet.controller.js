@@ -4,6 +4,7 @@ import {
   approveWithdrawalRequestService,
   createWithdrawalRequestService,
   getAdminUserWalletService,
+  getAdminWalletTransactionsService,
   getAdminWalletsService,
   getAdminWithdrawalRequestsService,
   getMyWalletService,
@@ -81,6 +82,17 @@ export const getAdminWithdrawalRequests = asyncHandler(async (req, res) => {
     200,
     result,
     "Withdrawal requests fetched successfully",
+  );
+});
+
+export const getAdminWalletTransactions = asyncHandler(async (req, res) => {
+  const result = await getAdminWalletTransactionsService(req.validated.query);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Wallet transactions fetched successfully",
   );
 });
 

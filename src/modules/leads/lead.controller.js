@@ -37,7 +37,7 @@ export const createLead = asyncHandler(async (req, res) => {
 });
 
 export const getSentLeads = asyncHandler(async (req, res) => {
-  const result = await getSentLeadsService(req.user._id, req.validated.query);
+  const result = await getSentLeadsService(req.user, req.validated.query);
 
   return ApiResponse(res, 200, result, "Enquiries fetched successfully");
 });

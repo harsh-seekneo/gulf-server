@@ -1,6 +1,9 @@
 import { Router } from "express";
 
-import { authenticateUser } from "../../middlewares/authUser.middleware.js";
+import {
+  authenticateUser,
+  optionalAuthenticateUser,
+} from "../../middlewares/authUser.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import {
   createLead,
@@ -17,6 +20,7 @@ const router = Router();
 
 router.post(
   "/listings/:listingId",
+  optionalAuthenticateUser,
   validateRequest(listingLeadParamSchema, "params"),
   validateRequest(createLeadSchema),
   createLead,

@@ -1,6 +1,9 @@
 import { Router } from "express";
 
-import { authenticateUser } from "../../middlewares/authUser.middleware.js";
+import {
+  authenticateUser,
+  optionalAuthenticateUser,
+} from "../../middlewares/authUser.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import uploadVehicleMedia from "../../middlewares/uploadVehicleMedia.middleware.js";
 import {
@@ -47,12 +50,14 @@ const router = Router();
  */
 router.get(
   "/search",
+  optionalAuthenticateUser,
   validateRequest(publicListingSearchQuerySchema, "query"),
   searchPublicListings
 );
 
 router.get(
   "/public/:listingId",
+  optionalAuthenticateUser,
   validateRequest(vehicleListingIdParamSchema, "params"),
   getPublicListingById
 );

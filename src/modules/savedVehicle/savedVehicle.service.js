@@ -1,0 +1,264 @@
+import mongoose from "mongoose";
+
+import ApiError from "../../utils/ApiError.js";
+import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import { mapPublicListing } from "../vehicleListing/vehicleListing.service.js";
+import SavedVehicle from "./savedVehicle.model.js";
+
+const MAX_SAVED_VEHICLES = 50;
+
+const escapeRegex = (value = "") => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const asObjectId = (value) => new mongoose.Types.ObjectId(value);
+
+const addRangeMatch = (match, field, min, max) => {
+  const range = {};
+
+  if (min !== undefined) range.$gte = Number(min);
+  if (max !== undefined) range.$lte = Number(max);
+
+  if (Object.keys(range).length) {
+    match[field] = range;
+  }
+};
+
+const publicListingMatch = {
+  "listing.isDeleted": false,
+  "listing.status": "PUBLISHED",
+  "listing.isActive": true,
+  "listing.isBlocked": false,
+};
+
+const listingLookupStages = [
+  {
+    $lookup: {
+      from: "vehiclelistings",
+      localField: "listing",
+      foreignField: "_id",
+      as: "listing",
+    },
+  },
+  { $unwind: "$listing" },
+  { $match: publicListingMatch },
+  {
+    $lookup: {
+      from: "categories",
+      let: { categoryId: "$listing.category" },
+      as: "categoryDetails",
+      pipeline: [
+        { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
+        { $project: { name: 1, parentCategory: 1, categoryImage: 1 } },
+      ],
+    },
+  },
+  {
+    $lookup: {
+      from: "brands",
+      let: { brandId: "$listing.vehicleInfo.brand" },
+      as: "brandDetails",
+      pipeline: [
+        { $match: { $expr: { $eq: ["$_id", "$$brandId"] } } },
+        { $project: { name: 1, brandLogo: 1 } },
+      ],
+    },
+  },
+  {
+    $lookup: {
+      from: "catalogmodels",
+      let: { modelId: "$listing.vehicleInfo.catalogModel" },
+      as: "modelDetails",
+      pipeline: [
+        { $match: { $expr: { $eq: ["$_id", "$$modelId"] } } },
+        { $project: { name: 1 } },
+      ],
+    },
+  },
+  {
+    $lookup: {
+      from: "users",
+      let: { ownerId: "$listing.owner" },
+      as: "ownerDetails",
+      pipeline: [
+        {
+          $match: {
+            $expr: { $eq: ["$_id", "$$ownerId"] },
+            isActive: true,
+          },
+        },
+        { $project: { fullName: 1, accountType: 1, dealerProfile: 1 } },
+      ],
+    },
+  },
+  { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
+  { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
+  { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
+  { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
+  {
+    $set: {
+      "listing.category": "$categoryDetails",
+      "listing.vehicleInfo.brand": "$brandDetails",
+      "listing.vehicleInfo.catalogModel": "$modelDetails",
+      "listing.owner": "$ownerDetails",
+      "listing.isSaved": true,
+      "listing.savedAt": "$createdAt",
+    },
+  },
+];
+
+export const saveVehicleService = async (userId, listingId) => {
+  const listingObjectId = asObjectId(listingId);
+
+  const listingExists = await VehicleListing.exists({
+    _id: listingObjectId,
+    isDeleted: false,
+    status: "PUBLISHED",
+    isActive: true,
+    isBlocked: false,
+  });
+
+  if (!listingExists) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  const existing = await SavedVehicle.findOne({
+    user: userId,
+    listing: listingObjectId,
+  }).lean();
+
+  if (existing) {
+    return { listingId, isSaved: true, alreadySaved: true };
+  }
+
+  const savedCount = await SavedVehicle.countDocuments({ user: userId });
+
+  if (savedCount >= MAX_SAVED_VEHICLES) {
+    throw ApiError(400, "You can save up to 50 vehicles only");
+  }
+
+  await SavedVehicle.create({
+    user: userId,
+    listing: listingObjectId,
+  });
+
+  return { listingId, isSaved: true, alreadySaved: false };
+};
+
+export const removeSavedVehicleService = async (userId, listingId) => {
+  await SavedVehicle.deleteOne({
+    user: userId,
+    listing: asObjectId(listingId),
+  });
+
+  return { listingId, isSaved: false };
+};
+
+export const getSavedVehiclesService = async (userId, query) => {
+  const page = Number(query.page) || 1;
+  const limit = Number(query.limit) || 12;
+  const skip = (page - 1) * limit;
+  const postLookupMatches = [];
+
+  const listingMatch = {};
+  addRangeMatch(listingMatch, "listing.pricing.price", query.minPrice, query.maxPrice);
+  addRangeMatch(
+    listingMatch,
+    "listing.vehicleInfo.manufacturingYear",
+    query.minYear,
+    query.maxYear,
+  );
+  addRangeMatch(listingMatch, "listing.vehicleInfo.mileage", query.minMileage, query.maxMileage);
+
+  if (query.listingType) {
+    listingMatch["listing.listingType"] = query.listingType.toUpperCase();
+  }
+
+  if (query.condition) {
+    listingMatch["listing.condition"] = query.condition.toUpperCase();
+  }
+
+  if (query.fuelType) {
+    listingMatch["listing.vehicleInfo.fuelType"] = new RegExp(escapeRegex(query.fuelType), "i");
+  }
+
+  if (query.transmission) {
+    listingMatch["listing.vehicleInfo.transmission"] = new RegExp(
+      escapeRegex(query.transmission),
+      "i",
+    );
+  }
+
+  if (Object.keys(listingMatch).length) {
+    postLookupMatches.push(listingMatch);
+  }
+
+  if (query.category) {
+    const categoryRegex = new RegExp(escapeRegex(query.category), "i");
+    postLookupMatches.push({
+      $or: [
+        { "listing.category.name": categoryRegex },
+        { "listing.category.parentCategory": categoryRegex },
+      ],
+    });
+  }
+
+  if (query.brand) {
+    if (mongoose.Types.ObjectId.isValid(query.brand)) {
+      postLookupMatches.push({
+        "listing.vehicleInfo.brand._id": asObjectId(query.brand),
+      });
+    } else {
+      postLookupMatches.push({
+        "listing.vehicleInfo.brand.name": new RegExp(escapeRegex(query.brand), "i"),
+      });
+    }
+  }
+
+  if (query.search) {
+    const searchRegex = new RegExp(escapeRegex(query.search), "i");
+    postLookupMatches.push({
+      $or: [
+        { "listing.vehicleInfo.title": searchRegex },
+        { "listing.listingId": searchRegex },
+        { "listing.location.city": searchRegex },
+        { "listing.location.country": searchRegex },
+        { "listing.vehicleInfo.brand.name": searchRegex },
+        { "listing.vehicleInfo.catalogModel.name": searchRegex },
+        { "listing.owner.fullName": searchRegex },
+        { "listing.owner.dealerProfile.businessName": searchRegex },
+      ],
+    });
+  }
+
+  const pipeline = [
+    { $match: { user: asObjectId(userId) } },
+    ...listingLookupStages,
+    ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
+    { $sort: { createdAt: -1 } },
+    {
+      $facet: {
+        metadata: [{ $count: "total" }],
+        items: [{ $skip: skip }, { $limit: limit }],
+      },
+    },
+  ];
+
+  const [aggregateResult = {}] = await SavedVehicle.aggregate(pipeline);
+  const items = aggregateResult.items || [];
+  const totalItems = aggregateResult.metadata?.[0]?.total || 0;
+
+  return {
+    items: items.map((item) => ({
+      ...mapPublicListing(item.listing),
+      isSaved: true,
+      savedAt: item.createdAt,
+    })),
+    pagination: {
+      page,
+      limit,
+      totalItems,
+      totalPages: Math.ceil(totalItems / limit),
+      hasNextPage: page * limit < totalItems,
+      hasPreviousPage: page > 1,
+    },
+  };
+};

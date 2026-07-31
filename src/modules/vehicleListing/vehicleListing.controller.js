@@ -21,14 +21,17 @@ import {
 } from "./vehicleListing.service.js";
 
 export const searchPublicListings = asyncHandler(async (req, res) => {
-  const result = await searchPublicListingsService(req.validated.query);
+  const result = await searchPublicListingsService(
+    req.validated.query,
+    req.auth?.userId,
+  );
 
   return ApiResponse(res, 200, result, "Marketplace listings fetched successfully");
 });
 
 export const getPublicListingById = asyncHandler(async (req, res) => {
   const { listingId } = req.validated.params;
-  const listing = await getPublicListingByIdService(listingId);
+  const listing = await getPublicListingByIdService(listingId, req.auth?.userId);
 
   return ApiResponse(res, 200, listing, "Listing fetched successfully");
 });

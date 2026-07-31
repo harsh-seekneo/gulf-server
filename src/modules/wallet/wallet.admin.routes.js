@@ -7,6 +7,7 @@ import {
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import {
   approveWithdrawalRequest,
+  getAdminWalletTransactions,
   getAdminUserWallet,
   getAdminWallets,
   getAdminWithdrawalRequests,
@@ -17,6 +18,7 @@ import {
   markWithdrawalPaidSchema,
   userIdParamSchema,
   walletListQuerySchema,
+  walletTransactionQuerySchema,
   withdrawalIdParamSchema,
   withdrawalListQuerySchema,
   withdrawalReviewSchema,
@@ -29,6 +31,12 @@ router.use(authenticateAdmin);
 const allowWalletWrite = authorizeAdminRoles("SUPER_ADMIN", "ADMIN");
 
 router.get("/", validateRequest(walletListQuerySchema, "query"), getAdminWallets);
+
+router.get(
+  "/transactions",
+  validateRequest(walletTransactionQuerySchema, "query"),
+  getAdminWalletTransactions,
+);
 
 router.get(
   "/withdrawals",

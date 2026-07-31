@@ -2,7 +2,11 @@ import mongoose from "mongoose";
 
 import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
-import { getNextSequence } from "../../shared/counter/counter.service.js";
+import {
+  getCurrentSequence,
+  getNextSequence,
+  setCounterSequence,
+} from "../../shared/counter/counter.service.js";
 import {
   Wallet,
   WalletTransaction,
@@ -10,6 +14,9 @@ import {
 } from "./wallet.model.js";
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
+const WALLET_TRANSACTION_COUNTER_KEY = "WALLET_TRANSACTION";
+const WALLET_TRANSACTION_ID_PREFIX = "WTX";
+const WALLET_TRANSACTION_ID_PATTERN = /^WTX-(\d{8})$/;
 
 const createPaginationResponse = ({ items, page, limit, totalItems }) => ({
   items,
@@ -37,9 +44,40 @@ const getWithdrawalFeeRate = () => {
   return configuredRate;
 };
 
+const formatWalletTransactionId = (sequence) =>
+  `${WALLET_TRANSACTION_ID_PREFIX}-${String(sequence).padStart(8, "0")}`;
+
+const getMaxExistingWalletTransactionSequence = async () => {
+  const latestTransaction = await WalletTransaction.findOne({
+    transactionId: WALLET_TRANSACTION_ID_PATTERN,
+  })
+    .select("transactionId")
+    .sort({ transactionId: -1 })
+    .lean();
+
+  const sequence = Number(
+    latestTransaction?.transactionId?.match(WALLET_TRANSACTION_ID_PATTERN)?.[1],
+  );
+
+  return Number.isInteger(sequence) ? sequence : 0;
+};
+
+const syncWalletTransactionCounter = async () => {
+  const [currentSequence, maxExistingSequence] = await Promise.all([
+    getCurrentSequence(WALLET_TRANSACTION_COUNTER_KEY),
+    getMaxExistingWalletTransactionSequence(),
+  ]);
+
+  if (currentSequence < maxExistingSequence) {
+    await setCounterSequence(WALLET_TRANSACTION_COUNTER_KEY, maxExistingSequence);
+  }
+};
+
 const generateTransactionId = async () => {
-  const sequence = await getNextSequence("WALLET_TRANSACTION");
-  return `WTX-${String(sequence).padStart(8, "0")}`;
+  await syncWalletTransactionCounter();
+
+  const sequence = await getNextSequence(WALLET_TRANSACTION_COUNTER_KEY);
+  return formatWalletTransactionId(sequence);
 };
 
 const generateWithdrawalId = async () => {
@@ -112,6 +150,109 @@ export const getWalletTransactionsService = async ({ userId, query = {} }) => {
     limit,
     totalItems,
   });
+};
+
+export const getAdminWalletTransactionsService = async (query = {}) => {
+  const page = Number(query.page || 1);
+  const limit = Number(query.limit || 50);
+  const skip = (page - 1) * limit;
+  const search = query.search?.trim();
+  const filter = {};
+
+  if (query.type) {
+    filter.type = query.type;
+  }
+
+  if (query.direction) {
+    filter.direction = query.direction;
+  }
+
+  if (query.status) {
+    filter.status = query.status;
+  }
+
+  if (search) {
+    const users = await User.find({
+      $or: [
+        { fullName: { $regex: search, $options: "i" } },
+        { name: { $regex: search, $options: "i" } },
+        { email: { $regex: search, $options: "i" } },
+      ],
+    }).select("_id");
+
+    filter.$or = [
+      { transactionId: { $regex: search, $options: "i" } },
+      { description: { $regex: search, $options: "i" } },
+      ...(users.length ? [{ user: { $in: users.map((item) => item._id) } }] : []),
+    ];
+  }
+
+  const [items, totalItems] = await Promise.all([
+    WalletTransaction.find(filter)
+      .populate("user", "fullName name email phone")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    WalletTransaction.countDocuments(filter),
+  ]);
+
+  return createPaginationResponse({
+    items,
+    page,
+    limit,
+    totalItems,
+  });
+};
+
+export const repairWalletTransactionIdsService = async () => {
+  await syncWalletTransactionCounter();
+
+  const transactionsToRepair = await WalletTransaction.find({
+    $or: [
+      { transactionId: { $exists: false } },
+      { transactionId: null },
+      { transactionId: "" },
+      { transactionId: { $not: WALLET_TRANSACTION_ID_PATTERN } },
+    ],
+  })
+    .select("_id transactionId createdAt")
+    .sort({ createdAt: 1, _id: 1 });
+
+  const repaired = [];
+
+  for (const transaction of transactionsToRepair) {
+    let nextId = await generateTransactionId();
+    let attempts = 0;
+
+    while (await WalletTransaction.exists({ transactionId: nextId })) {
+      attempts += 1;
+
+      if (attempts > 10) {
+        throw ApiError(500, "Unable to allocate a unique wallet transaction id");
+      }
+
+      nextId = await generateTransactionId();
+    }
+
+    const previousId = transaction.transactionId || "";
+    transaction.transactionId = nextId;
+    await transaction.save();
+
+    repaired.push({
+      id: transaction._id,
+      previousId,
+      transactionId: nextId,
+    });
+  }
+
+  await syncWalletTransactionCounter();
+
+  return {
+    repairedCount: repaired.length,
+    repaired,
+    currentMaxSequence: await getMaxExistingWalletTransactionSequence(),
+  };
 };
 
 export const creditWalletService = async ({

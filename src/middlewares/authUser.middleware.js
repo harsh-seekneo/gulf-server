@@ -66,5 +66,41 @@ export const authenticateUser = asyncHandler(async (req, res, next) => {
   next();
 });
 
+export const optionalAuthenticateUser = asyncHandler(async (req, res, next) => {
+  const accessToken = getAccessToken(req);
+
+  if (!accessToken) {
+    return next();
+  }
+
+  let decodedToken;
+
+  try {
+    decodedToken = jwt.verify(accessToken, process.env.JWT_ACCESS_SECRET);
+  } catch {
+    return next();
+  }
+
+  if (decodedToken.accountType !== "USER") {
+    return next();
+  }
+
+  const user = await User.findById(decodedToken.userId);
+
+  if (!user || !user.isActive) {
+    return next();
+  }
+
+  req.user = user;
+  req.auth = {
+    userId: user._id,
+    accountType: "USER",
+    userAccountType: user.accountType,
+  };
+  req.currentUser = serializeUser(user);
+
+  return next();
+});
+
 // Default export for compatibility
 export default authenticateUser;

@@ -44,6 +44,7 @@ export const publicAdvertisementListQuerySchema = Joi.object({
   category: Joi.string()
     .valid(...ADVERTISEMENT_CATEGORIES)
     .allow("", null),
+  random: Joi.boolean().truthy("true").falsy("false").default(false),
   status: Joi.any().forbidden().messages({
     "any.unknown": "Public advertisements always use ACTIVE status",
   }),

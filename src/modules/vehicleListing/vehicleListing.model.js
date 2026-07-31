@@ -88,6 +88,8 @@ const specsSchema = new Schema(
     numberOfOwners: { type: Number, default: null },
     torque: { type: String, trim: true, default: null },
     seatHeight: { type: String, trim: true, default: null },
+    maxLiftingHeight: { type: String, trim: true, default: null },
+    hasWarrantyAvailable: { type: Boolean, default: null },
   },
   {
     _id: false,

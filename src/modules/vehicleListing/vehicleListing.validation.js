@@ -123,6 +123,7 @@ export const step4Schema = Joi.object({
   registrationExpiry: Joi.date().greater("now").allow(null, "").messages({
     "date.greater": "Registration expiry must be a future date",
   }),
+  operatingHours: Joi.number().min(0).allow(null),
   registrationCountry: Joi.string().trim().allow("", null),
   description: Joi.string().trim().max(2000).allow("", null),
   companyName: Joi.string().trim().max(150).allow("", null),
@@ -145,6 +146,15 @@ export const step5Schema = Joi.object({
   vehicleClass: Joi.string().trim().valid(...CAR_VEHICLE_CLASSES).allow("", null).messages({
     "any.only": "Invalid vehicle class",
   }),
+  operatingWeight: Joi.number().min(0).allow(null),
+  payloadCapacity: Joi.number().min(0).allow(null),
+  bucketCapacity: Joi.number().min(0).allow(null),
+  liftCapacity: Joi.number().min(0).allow(null),
+  boomLength: Joi.number().min(0).allow(null),
+  maxDiggingDepth: Joi.number().min(0).allow(null),
+  maxReach: Joi.number().min(0).allow(null),
+  maxLiftingHeight: Joi.number().min(0).allow(null),
+  hasWarrantyAvailable: Joi.boolean().allow(null),
   registrationNumber: Joi.string().trim().max(30).allow("", null),
   previousOwners: Joi.string().valid(...CAR_OWNERS).allow("", null),
   serviceHistory: Joi.string().valid(...CAR_SERVICE_HISTORY).allow("", null),

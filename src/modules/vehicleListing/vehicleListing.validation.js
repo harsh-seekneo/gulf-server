@@ -11,6 +11,23 @@ const objectId = Joi.string()
   })
   .messages({ "objectId.invalid": "{{#label}} is invalid" });
 
+const CAR_FUEL_TYPES = ["Petrol", "Diesel", "Hybrid", "Plug-in Hybrid", "Electric"];
+const CAR_TRANSMISSIONS = ["Automatic", "Manual", "CVT", "DCT"];
+const CAR_VEHICLE_CLASSES = [
+  "Economy", "Compact", "Mid-Size", "Full-Size", "Luxury",
+  "Sports", "Supercar", "Muscle", "Classic",
+];
+const CAR_DOORS = ["2", "4"];
+const CAR_SEATS = ["2", "3", "4", "5", "6", "7", "8"];
+const CAR_CYLINDERS = ["2", "3", "4", "5", "6", "8", "10", "12", "16"];
+const CAR_KEYS = ["1", "2", "3+"];
+const CAR_OWNERS = ["single", "multiple"];
+const CAR_ACCIDENT_HISTORY = ["No Accident", "Minor", "Major"];
+const CAR_SERVICE_HISTORY = ["Full", "Partial", "None"];
+const CAR_WARRANTY = ["Manufacturer", "Dealer", "Extended", "None"];
+const CAR_PAINT_CONDITION = ["Yes", "Partial", "No"];
+const CAR_AVAILABILITY = ["Available", "Reserved"];
+
 export const vehicleListingIdParamSchema = Joi.object({
   listingId: objectId.required().messages({
     "any.required": "Listing id is required",
@@ -18,6 +35,17 @@ export const vehicleListingIdParamSchema = Joi.object({
 });
 
 export const stepParamSchema = Joi.object({
+  step: Joi.number().integer().min(1).max(11).required().messages({
+    "any.required": "Step number is required",
+    "number.min": "Invalid step number",
+    "number.max": "Invalid step number",
+  }),
+});
+
+export const listingIdWithStepParamSchema = Joi.object({
+  listingId: objectId.required().messages({
+    "any.required": "Listing id is required",
+  }),
   step: Joi.number().integer().min(1).max(11).required().messages({
     "any.required": "Step number is required",
     "number.min": "Invalid step number",
@@ -53,29 +81,53 @@ export const step3Schema = Joi.object({
 });
 
 // Step 4 — Vehicle Info
-// Kept intentionally permissive: each category (Car, Commercial,
-// Heavy Equipment, Motorbike) sends a different field set, defined
-// in that category's own config on the frontend. Requiredness is
-// already enforced there; this schema just guards against garbage
-// input types while allowing any category-specific field through.
+// Category-aware: fields common to every category are validated
+// strictly (correct type, no negative numbers, valid enum values).
+// .unknown(true) still allows other categories' own fields through
+// without rejecting the request — only fields explicitly listed
+// below get real validation.
 export const step4Schema = Joi.object({
   title: Joi.string().trim().min(3).max(150).messages({
     "string.min": "Title must be at least 3 characters",
   }),
   brand: objectId,
   catalogModel: objectId,
-  variantTrim: Joi.string().trim().allow("", null),
-  manufacturingYear: Joi.number().integer().min(1980).max(new Date().getFullYear() + 1),
+  variantTrim: Joi.string().trim().max(100).allow("", null),
+  manufacturingYear: Joi.number()
+    .integer()
+    .min(1980)
+    .max(new Date().getFullYear() + 1)
+    .messages({
+      "number.max": "Manufacturing year cannot be in the future",
+      "number.min": "Manufacturing year must be 1980 or later",
+    }),
   bodyType: Joi.string().trim().allow("", null),
-  fuelType: Joi.string().trim().allow("", null),
-  transmission: Joi.string().trim().allow("", null),
-  engineCapacity: Joi.string().trim().allow("", null),
-  mileage: Joi.number().min(0),
+  fuelType: Joi.string().trim().valid(...CAR_FUEL_TYPES).allow("", null).messages({
+    "any.only": "Invalid fuel type",
+  }),
+  transmission: Joi.string().trim().valid(...CAR_TRANSMISSIONS).allow("", null).messages({
+    "any.only": "Invalid transmission type",
+  }),
+  engineCapacity: Joi.string().trim().max(20).allow("", null),
+  mileage: Joi.number().integer().min(0).max(2000000).messages({
+    "number.min": "Mileage cannot be negative",
+    "number.max": "Mileage value seems too high",
+  }),
   exteriorColor: Joi.string().trim().allow("", null),
   interiorColor: Joi.string().trim().allow("", null),
   vinNumber: Joi.string().trim().uppercase().length(17).allow("", null).messages({
     "string.length": "VIN number must be exactly 17 characters",
   }),
+  availability: Joi.string().valid(...CAR_AVAILABILITY).allow("", null),
+  seatUpholstery: Joi.string().trim().max(50).allow("", null),
+  registrationExpiry: Joi.date().greater("now").allow(null, "").messages({
+    "date.greater": "Registration expiry must be a future date",
+  }),
+  operatingHours: Joi.number().min(0).allow(null),
+  registrationCountry: Joi.string().trim().allow("", null),
+  description: Joi.string().trim().max(2000).allow("", null),
+  companyName: Joi.string().trim().max(150).allow("", null),
+  hasLoanOption: Joi.boolean(),
 })
   .unknown(true)
   .min(1);
@@ -84,21 +136,34 @@ export const step4Schema = Joi.object({
 export const step5Schema = Joi.object({
   driveType: Joi.string().trim().allow("", null),
   engineType: Joi.string().trim().allow("", null),
-  horsepower: Joi.number().min(0).allow(null),
-  numberOfCylinders: Joi.number().integer().min(0).allow(null),
-  doors: Joi.number().integer().min(0).max(10).allow(null),
-  seats: Joi.number().integer().min(0).max(80).allow(null),
+  horsepower: Joi.number().integer().min(0).max(5000).allow(null).messages({
+    "number.min": "Horsepower cannot be negative",
+  }),
+  numberOfCylinders: Joi.string().valid(...CAR_CYLINDERS).allow("", null),
+  doors: Joi.string().valid(...CAR_DOORS).allow("", null),
+  seats: Joi.string().valid(...CAR_SEATS).allow("", null),
   steeringSide: Joi.string().valid("LEFT", "RIGHT").allow(null),
-  vehicleClass: Joi.string().trim().allow("", null),
-  registrationNumber: Joi.string().trim().allow("", null),
-  previousOwners: Joi.number().integer().min(0).allow(null),
-  hasServiceHistory: Joi.boolean().allow(null),
-  hasAccidentHistory: Joi.boolean().allow(null),
-  hasWarranty: Joi.boolean().allow(null),
-  numberOfKeys: Joi.number().integer().min(0).max(10).allow(null),
+  vehicleClass: Joi.string().trim().valid(...CAR_VEHICLE_CLASSES).allow("", null).messages({
+    "any.only": "Invalid vehicle class",
+  }),
+  operatingWeight: Joi.number().min(0).allow(null),
+  payloadCapacity: Joi.number().min(0).allow(null),
+  bucketCapacity: Joi.number().min(0).allow(null),
+  liftCapacity: Joi.number().min(0).allow(null),
+  boomLength: Joi.number().min(0).allow(null),
+  maxDiggingDepth: Joi.number().min(0).allow(null),
+  maxReach: Joi.number().min(0).allow(null),
+  maxLiftingHeight: Joi.number().min(0).allow(null),
+  hasWarrantyAvailable: Joi.boolean().allow(null),
+  registrationNumber: Joi.string().trim().max(30).allow("", null),
+  previousOwners: Joi.string().valid(...CAR_OWNERS).allow("", null),
+  serviceHistory: Joi.string().valid(...CAR_SERVICE_HISTORY).allow("", null),
+  accidentHistory: Joi.string().valid(...CAR_ACCIDENT_HISTORY).allow("", null),
+  warranty: Joi.string().valid(...CAR_WARRANTY).allow("", null),
+  numberOfKeys: Joi.string().valid(...CAR_KEYS).allow("", null),
   isGccSpecs: Joi.boolean().default(false),
   isImported: Joi.boolean().default(false),
-  hasOriginalPaint: Joi.boolean().default(true),
+  originalPaintCondition: Joi.string().valid(...CAR_PAINT_CONDITION).allow("", null),
 }).unknown(true);
 
 // Step 6 — Features
@@ -107,7 +172,7 @@ export const step6Schema = Joi.object({
   safety: Joi.array().items(Joi.string().trim()).default([]),
   exterior: Joi.array().items(Joi.string().trim()).default([]),
   performance: Joi.array().items(Joi.string().trim()).default([]),
-});
+}).unknown(true);
 
 // Step 8 — Location
 export const step8Schema = Joi.object({
@@ -122,7 +187,10 @@ export const step8Schema = Joi.object({
 
 // Step 9 — Pricing
 export const step9Schema = Joi.object({
-  price: Joi.number().min(0).required().messages({ "any.required": "Price is required" }),
+  price: Joi.number().min(0).required().messages({
+    "any.required": "Price is required",
+    "number.min": "Price cannot be negative",
+  }),
   isNegotiable: Joi.boolean().default(false),
 });
 
@@ -197,16 +265,7 @@ export const publicListingSearchQuerySchema = Joi.object({
     .default("relevance"),
 });
 
-export const listingIdWithStepParamSchema = Joi.object({
-  listingId: objectId.required().messages({
-    "any.required": "Listing id is required",
-  }),
-  step: Joi.number().integer().min(1).max(11).required().messages({
-    "any.required": "Step number is required",
-    "number.min": "Invalid step number",
-    "number.max": "Invalid step number",
-  }),
-});
+
 
 export const createBulkDraftSchema = Joi.object({
   subscriptionId: objectId.required().messages({

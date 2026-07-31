@@ -86,6 +86,8 @@ const specsSchema = new Schema(
     weight: { type: Number, default: null },
     registrationCountry: { type: String, trim: true, default: null },
     numberOfOwners: { type: Number, default: null },
+    torque: { type: String, trim: true, default: null },
+    seatHeight: { type: String, trim: true, default: null },
   },
   {
     _id: false,

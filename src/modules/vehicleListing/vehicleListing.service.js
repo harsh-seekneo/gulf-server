@@ -1317,7 +1317,7 @@ export const saveListingPlanStepService = async (
 export const saveListingMediaStepService = async (
   listingId,
   userId,
-  { featuredImage, images = [], video, removedImageKeys = [] }
+  { featuredImage, images = [], video, brochure, removedImageKeys = [] }
 ) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
 
@@ -1364,6 +1364,10 @@ export const saveListingMediaStepService = async (
 
   if (video !== undefined) {
     listing.media.video = video;
+  }
+
+  if (brochure !== undefined) {
+    listing.media.brochure = brochure;
   }
 
   if (listing.currentStep <= 7) {

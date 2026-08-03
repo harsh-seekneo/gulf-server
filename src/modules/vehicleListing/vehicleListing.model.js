@@ -114,6 +114,7 @@ const mediaSchema = new Schema(
     featuredImage: { type: imageSchema, default: null },
     images: { type: [imageSchema], default: [] },
     video: { type: imageSchema, default: null },
+    brochure: { type: imageSchema, default: null },
   },
   { _id: false }
 );

@@ -105,6 +105,7 @@ export const saveListingMediaStep = asyncHandler(async (req, res) => {
     featuredImage: req.uploadedFeaturedImage || undefined,
     images: req.uploadedImages || [],
     video: req.uploadedVideo || undefined,
+    brochure: req.uploadedBrochure || undefined,
     removedImageKeys,
   });
 

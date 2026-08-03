@@ -147,6 +147,7 @@ router.patch(
     { name: "featuredImage", maxCount: 1 },
     { name: "images", maxCount: 20 },
     { name: "video", maxCount: 1 },
+    { name: "brochure", maxCount: 1 },
   ]),
   uploadMultipleFiles({
     folder: "vehicle-listings/media",

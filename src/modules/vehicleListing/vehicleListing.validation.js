@@ -215,6 +215,7 @@ export const listQuerySchema = Joi.object({
     "REJECTED",
     "EXPIRED"
   ),
+  search: Joi.string().trim().allow(""),
 });
 
 const csvText = Joi.string().trim().max(500).allow("");

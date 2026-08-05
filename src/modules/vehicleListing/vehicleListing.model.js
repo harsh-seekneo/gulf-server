@@ -206,6 +206,16 @@ const vehicleListingSchema = new Schema(
       default: true,
     },
 
+    isSold: {
+      type: Boolean,
+      default: false,
+    },
+
+    soldAt: {
+      type: Date,
+      default: null,
+    },
+
     isBlocked: {
       type: Boolean,
       default: false,

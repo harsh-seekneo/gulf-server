@@ -39,6 +39,7 @@ import {
   getBulkSessionListings,
   submitBulkSession,
   toggleBumpToTop,
+  toggleListingSold,
 } from "./vehicleListing.controller.js";
 
 
@@ -108,6 +109,12 @@ router.patch(
   "/:listingId/toggle-active",
   validateRequest(vehicleListingIdParamSchema, "params"),
   toggleListingActive
+);
+
+router.patch(
+  "/:listingId/toggle-sold",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  toggleListingSold
 );
 
 router.patch(

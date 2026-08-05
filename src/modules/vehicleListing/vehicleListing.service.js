@@ -771,28 +771,23 @@ const recordListingView = async (listing) => {
 |--------------------------------------------------------------------------
 */
 export const getMyListingsService = async (userId, query) => {
-
-  console.log("Incoming User:", userId);
-
-
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 10;
   const skip = (page - 1) * limit;
 
-
-
   const search = query.search?.trim();
-
-
-
   const matchStage = {
     owner: new mongoose.Types.ObjectId(userId),
     isDeleted: false,
   };
 
-
-
-  if (query.status) {
+  if (query.status === "SOLD") {
+    matchStage.status = "PUBLISHED";
+    matchStage.isSold = true;
+  } else if (query.status === "PUBLISHED") {
+    matchStage.status = "PUBLISHED";
+    matchStage.isSold = { $ne: true };
+  } else if (query.status) {
     matchStage.status = query.status;
   }
 
@@ -1528,6 +1523,29 @@ export const toggleListingActiveService = async (listingId, userId) => {
   }
 
   listing.isActive = !listing.isActive;
+
+  await listing.save();
+
+  return listing;
+};
+
+export const toggleListingSoldService = async (listingId, userId) => {
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    owner: userId,
+    isDeleted: false,
+  });
+
+  if (!listing) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  if (listing.status !== "PUBLISHED") {
+    throw ApiError(400, "Only published listings can be marked as sold");
+  }
+
+  listing.isSold = !listing.isSold;
+  listing.soldAt = listing.isSold ? new Date() : null;
 
   await listing.save();
 

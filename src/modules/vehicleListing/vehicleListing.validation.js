@@ -213,7 +213,8 @@ export const listQuerySchema = Joi.object({
     "PENDING_REVIEW",
     "PUBLISHED",
     "REJECTED",
-    "EXPIRED"
+    "EXPIRED",
+    "SOLD"
   ),
   search: Joi.string().trim().allow(""),
 });

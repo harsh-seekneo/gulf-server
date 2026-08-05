@@ -9,10 +9,12 @@ import {
 } from "./userSubscription.service.js";
 
 export const purchasePlan = asyncHandler(async (req, res) => {
-  const { planId } = req.body;
+  const { planId, useWalletBalance } = req.validated.body;
   const userId = req.user._id;
 
-  const subscription = await purchasePlanService(userId, planId);
+  const subscription = await purchasePlanService(userId, planId, {
+    useWalletBalance,
+  });
 
   return ApiResponse(
     res,

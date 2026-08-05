@@ -9,6 +9,10 @@ const mongoId = Joi.string().hex().length(24);
 const paymentMethodSchema = Joi.string()
   .valid("card", "wallet", "bank")
   .default("card");
+const useWalletBalanceSchema = Joi.boolean()
+  .truthy("true")
+  .falsy("false")
+  .default(false);
 
 export const advertisementIdParamSchema = Joi.object({
   advertisementId: mongoId.required(),
@@ -18,6 +22,7 @@ export const advertisementListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
   search: Joi.string().trim().allow("", null).default(""),
+  createdByUser: mongoId.allow("", null),
   category: Joi.string()
     .valid(...ADVERTISEMENT_CATEGORIES)
     .allow("", null),
@@ -69,6 +74,7 @@ export const createAdvertisementSchema = Joi.object({
     .default("PENDING"),
 
   paymentMethod: paymentMethodSchema,
+  useWalletBalance: useWalletBalanceSchema,
 });
 
 export const saveAdvertisementDraftSchema = Joi.object({

@@ -7,6 +7,7 @@ import {
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import {
   createLead,
+  createSellerLead,
   getReceivedLeads,
   getSentLeads,
 } from "./lead.controller.js";
@@ -14,6 +15,7 @@ import {
   createLeadSchema,
   leadListQuerySchema,
   listingLeadParamSchema,
+  sellerLeadParamSchema,
 } from "./lead.validation.js";
 
 const router = Router();
@@ -24,6 +26,14 @@ router.post(
   validateRequest(listingLeadParamSchema, "params"),
   validateRequest(createLeadSchema),
   createLead,
+);
+
+router.post(
+  "/sellers/:sellerId",
+  optionalAuthenticateUser,
+  validateRequest(sellerLeadParamSchema, "params"),
+  validateRequest(createLeadSchema),
+  createSellerLead,
 );
 
 router.use(authenticateUser);

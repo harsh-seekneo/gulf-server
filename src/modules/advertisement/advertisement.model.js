@@ -113,14 +113,33 @@ const advertisementSchema = new mongoose.Schema(
 
     paymentMethod: {
       type: String,
-      enum: ["CARD", "WALLET", "BANK_TRANSFER", "ADMIN"],
+      enum: ["CARD", "WALLET", "MIXED", "BANK_TRANSFER", "ADMIN"],
       default: "CARD",
+    },
+
+    walletAmountUsed: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    onlineAmountPaid: {
+      type: Number,
+      min: 0,
+      default: 0,
     },
 
     paymentReference: {
       type: String,
       trim: true,
       default: "",
+    },
+
+    paymentIntent: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PaymentIntent",
+      default: null,
+      index: true,
     },
 
     walletTransaction: {

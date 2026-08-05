@@ -14,10 +14,13 @@ import {
 
 import {
   vehicleListingIdParamSchema,
+  sellerIdParamSchema,
   listingIdWithStepParamSchema,
   stepSchemaMap,
   listQuerySchema,
   publicListingSearchQuerySchema,
+  publicListingCompareSchema,
+  publicSellerListingsQuerySchema,
   createBulkDraftSchema,
   toggleBumpToTopSchema,
 } from "./vehicleListing.validation.js";
@@ -25,6 +28,8 @@ import {
 
 import {
   searchPublicListings,
+  comparePublicListings,
+  getPublicSellerProfile,
   createDraftListing,
   getListingById,
   getPublicListingById,
@@ -53,6 +58,21 @@ router.get(
   optionalAuthenticateUser,
   validateRequest(publicListingSearchQuerySchema, "query"),
   searchPublicListings
+);
+
+router.post(
+  "/compare",
+  optionalAuthenticateUser,
+  validateRequest(publicListingCompareSchema, "body"),
+  comparePublicListings
+);
+
+router.get(
+  "/sellers/:sellerId",
+  optionalAuthenticateUser,
+  validateRequest(sellerIdParamSchema, "params"),
+  validateRequest(publicSellerListingsQuerySchema, "query"),
+  getPublicSellerProfile
 );
 
 router.get(

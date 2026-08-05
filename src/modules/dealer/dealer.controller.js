@@ -2,7 +2,7 @@ import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import * as dealerService from "./dealer.service.js";
 import Dealer from "./dealer.model.js";
-import { uploadFile } from "../../utils/fileStorage.js";
+import { deleteFile, uploadFile } from "../../utils/fileStorage.js";
 import ApiError from "../../utils/ApiError.js";
 
 /*
@@ -88,7 +88,10 @@ export const getSubscription = asyncHandler(async (req, res) => {
 */
 
 export const updateProfile = asyncHandler(async (req, res) => {
-  const profile = await dealerService.updateProfile(req.user._id, req.body);
+  const profile = await dealerService.updateProfile(
+    req.user._id,
+    req.validated?.body || req.body
+  );
 
   return ApiResponse(
     res,
@@ -411,6 +414,20 @@ if(!req.file){
 
 
 
+if (dealer.status === "APPROVED") {
+ throw new ApiError(
+  403,
+  "Trade License Certificate cannot be changed after approval"
+ );
+}
+
+const oldTradeLicense = dealer.documents.find(
+ (document) =>
+  document.type === "TRADE_LICENSE_CERTIFICATE" ||
+  document.name === "Trade Licence Certificate" ||
+  document.name === "Trade License Certificate"
+);
+
 const uploaded =
 await uploadFile({
 
@@ -422,15 +439,35 @@ await uploadFile({
 
 
 
+if (oldTradeLicense?.key) {
+ await deleteFile(oldTradeLicense.key);
+}
+
+dealer.documents = dealer.documents.filter(
+ (document) =>
+  document.type !== "TRADE_LICENSE_CERTIFICATE" &&
+  document.name !== "Trade Licence Certificate" &&
+  document.name !== "Trade License Certificate"
+);
+
 dealer.documents.push({
 
- name:req.body.name || req.file.originalname,
+ name:"Trade License Certificate",
 
  url:uploaded.url,
 
  key:uploaded.key,
 
+ type:"TRADE_LICENSE_CERTIFICATE",
+
+ status:"PENDING",
+
 });
+
+dealer.business = {
+ ...(dealer.business || {}),
+ tradeLicenseUrl: uploaded.url,
+};
 
 
 

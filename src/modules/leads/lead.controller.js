@@ -2,6 +2,9 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import {
   createLeadService,
+  createSellerLeadService,
+  getAdminLeadAnalyticsService,
+  getAdminListingLeadsService,
   getDealerLeadsService,
   getReceivedLeadsService,
   getSentLeadsService,
@@ -36,6 +39,16 @@ export const createLead = asyncHandler(async (req, res) => {
   return ApiResponse(res, 201, lead, "Enquiry sent successfully");
 });
 
+export const createSellerLead = asyncHandler(async (req, res) => {
+  const lead = await createSellerLeadService(
+    req.user || null,
+    req.validated.params.sellerId,
+    req.validated.body,
+  );
+
+  return ApiResponse(res, 201, lead, "Seller enquiry sent successfully");
+});
+
 export const getSentLeads = asyncHandler(async (req, res) => {
   const result = await getSentLeadsService(req.user, req.validated.query);
 
@@ -61,4 +74,16 @@ export const exportDealerLeads = asyncHandler(async (req, res) => {
   res.setHeader("Content-Disposition", "attachment; filename=leads-export.csv");
 
   return res.status(200).send(toCsv(result.leads));
+});
+
+export const getAdminListingLeads = asyncHandler(async (req, res) => {
+  const result = await getAdminListingLeadsService(req.validated.query);
+
+  return ApiResponse(res, 200, result, "Admin listing leads fetched successfully");
+});
+
+export const getAdminLeadAnalytics = asyncHandler(async (req, res) => {
+  const result = await getAdminLeadAnalyticsService();
+
+  return ApiResponse(res, 200, result, "Lead analytics fetched successfully");
 });

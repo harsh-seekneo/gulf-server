@@ -140,7 +140,17 @@ const dealerSchema = new mongoose.Schema(
         default: "",
       },
 
+      logoKey: {
+        type: String,
+        default: "",
+      },
+
       coverBannerUrl: {
+        type: String,
+        default: "",
+      },
+
+      coverBannerKey: {
         type: String,
         default: "",
       },
@@ -167,6 +177,18 @@ const dealerSchema = new mongoose.Schema(
         key: {
           type: String,
           default: "",
+        },
+
+        type: {
+          type: String,
+          enum: ["TRADE_LICENSE_CERTIFICATE"],
+          default: "TRADE_LICENSE_CERTIFICATE",
+        },
+
+        status: {
+          type: String,
+          enum: ["PENDING", "VERIFIED", "REJECTED"],
+          default: "PENDING",
         },
 
         uploadedAt: {

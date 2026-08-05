@@ -9,10 +9,7 @@ import {
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/storage.service.js";
 import { getNextSequence } from "../../shared/counter/counter.service.js";
-import {
-  creditAdvertisementRefundService,
-  debitWalletForPaymentService,
-} from "../wallet/wallet.service.js";
+import { creditAdvertisementRefundService } from "../wallet/wallet.service.js";
 import {
   sendAdvertisementApprovalEmail,
   sendAdvertisementRejectionEmail,
@@ -131,50 +128,7 @@ const normalizePaymentMethod = (method) => {
   return "CARD";
 };
 
-const applyPaidPayment = async ({
-  advertisement,
-  userId,
-  paymentMethod,
-  session,
-}) => {
-  const normalizedMethod = normalizePaymentMethod(paymentMethod);
-
-  advertisement.paymentMethod = normalizedMethod;
-
-  if (normalizedMethod !== "WALLET") {
-    advertisement.paymentStatus = "PAID";
-    advertisement.paidAt = new Date();
-    advertisement.paymentReference =
-      advertisement.paymentReference ||
-      `${normalizedMethod}_BYPASS_${advertisement.advertisementId}`;
-    return null;
-  }
-
-  const walletPayment = await debitWalletForPaymentService({
-    userId,
-    amount: advertisement.totalAmount,
-    type: "PAYMENT",
-    referenceModel: "Advertisement",
-    referenceId: advertisement._id,
-    description: `Advertisement payment for ${advertisement.advertisementId}`,
-    metadata: {
-      advertisementId: advertisement.advertisementId,
-      category: advertisement.category,
-      price: advertisement.price,
-      vatAmount: advertisement.vatAmount,
-      totalAmount: advertisement.totalAmount,
-      paymentMethod: "WALLET",
-    },
-    session,
-  });
-
-  advertisement.paymentStatus = "PAID";
-  advertisement.paidAt = new Date();
-  advertisement.walletTransaction = walletPayment.transaction._id;
-  advertisement.paymentReference = walletPayment.transaction.transactionId;
-
-  return walletPayment;
-};
+const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
 const applyAdvertisementPayload = (advertisement, payload) => {
   if (payload.name !== undefined) {
@@ -265,7 +219,7 @@ export const createAdvertisementService = async (payload) => {
           price,
           ...totals,
           creatives: payload.creatives,
-          status: isAdminCreated ? "ACTIVE" : payload.status || "PENDING",
+          status: isAdminCreated ? "ACTIVE" : "DRAFT",
           paymentStatus: isAdminCreated ? "PAID" : "PENDING",
           paymentMethod: isAdminCreated
             ? "ADMIN"
@@ -290,13 +244,6 @@ export const createAdvertisementService = async (payload) => {
     if (isAdminCreated) {
       advertisement.paymentReference = "ADMIN_CREATED";
       advertisement.paidAt = null;
-    } else {
-      await applyPaidPayment({
-        advertisement,
-        userId: payload.createdByUser,
-        paymentMethod: payload.paymentMethod,
-        session,
-      });
     }
 
     await advertisement.save({ session });
@@ -392,16 +339,14 @@ export const submitAdvertisementDraftService = async ({
       durationDays: advertisement.durationDays,
     });
     Object.assign(advertisement, calculateAdvertisementTotals(advertisement.price));
-    advertisement.status = "PENDING";
+    advertisement.status = "DRAFT";
     advertisement.paymentStatus = "PENDING";
     advertisement.currentStep = 7;
-
-    await applyPaidPayment({
-      advertisement,
-      userId,
-      paymentMethod: payload.paymentMethod,
-      session,
-    });
+    advertisement.paymentMethod = normalizePaymentMethod(payload.paymentMethod);
+    advertisement.walletAmountUsed = 0;
+    advertisement.onlineAmountPaid = advertisement.totalAmount;
+    advertisement.paymentReference = "";
+    advertisement.paidAt = null;
 
     await advertisement.save({ session });
     await session.commitTransaction();
@@ -439,6 +384,10 @@ export const getAdvertisementsService = async (query) => {
       { name: searchRegex },
       { advertisementId: searchRegex },
     ];
+  }
+
+  if (query.createdByUser) {
+    filter.createdByUser = query.createdByUser;
   }
 
   if (query.category) {
@@ -583,6 +532,28 @@ export const getUserAdvertisementByIdService = async ({
   }
 
   return attachCategoryLabel(advertisement);
+};
+
+export const getDealerAdvertisementSummaryService = async ({ userId }) => {
+  const result = await getUserAdvertisementsService({
+    userId,
+    query: { page: 1, limit: 100 },
+  });
+  const ads = result.items || [];
+
+  return {
+    stats: {
+      activeCampaigns: ads.filter((ad) => ad.status === "ACTIVE").length,
+      pendingCampaigns: ads.filter((ad) => ad.status === "PENDING").length,
+      draftCampaigns: ads.filter((ad) => ad.status === "DRAFT").length,
+      totalViews: ads.reduce((sum, ad) => sum + Number(ad.viewCount || 0), 0),
+      totalSpent: ads
+        .filter((ad) => ad.status !== "DRAFT")
+        .reduce((sum, ad) => sum + Number(ad.totalAmount || ad.price || 0), 0),
+    },
+    ads,
+    pagination: result.pagination,
+  };
 };
 
 export const endUserAdvertisementService = async ({

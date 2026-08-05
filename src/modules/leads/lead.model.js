@@ -3,10 +3,16 @@ const { Schema, model } = mongoose;
 
 const leadSchema = new Schema(
   {
-    sellerId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    sellerId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
     dealerId: { type: Schema.Types.ObjectId, ref: "Dealer", default: null, index: true },
     buyerId: { type: Schema.Types.ObjectId, ref: "User", index: true },
-    listingId: { type: Schema.Types.ObjectId, ref: "VehicleListing", required: true, index: true },
+    listingId: { type: Schema.Types.ObjectId, ref: "VehicleListing", default: null, index: true },
+    inquiryType: {
+      type: String,
+      enum: ["listing", "seller_profile"],
+      default: "listing",
+      index: true,
+    },
     name: { type: String, required: true, trim: true },
     phone: { type: String, required: true, trim: true },
     email: { type: String, trim: true },
@@ -32,7 +38,7 @@ leadSchema.index(
     unique: true,
     partialFilterExpression: {
       buyerId: { $type: "objectId" },
-      listingId: { $exists: true },
+      listingId: { $type: "objectId" },
     },
   }
 );

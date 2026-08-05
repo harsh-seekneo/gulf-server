@@ -15,6 +15,39 @@ export const businessStepSchema = Joi.object({
   tradeLicenseUrl: Joi.string().allow(""),
 });
 
+const optionalUrlSchema = Joi.string().uri().allow("");
+
+export const dealerProfileUpdateSchema = Joi.object({
+  businessName: Joi.string().min(2).max(120),
+  ownerName: Joi.string().min(2).max(100),
+  category: Joi.string().max(80).allow(""),
+  description: Joi.string().max(500).allow(""),
+  email: Joi.string().email(),
+  phone: Joi.string().min(5).max(30),
+  whatsapp: Joi.string().max(30).allow(""),
+  website: optionalUrlSchema,
+  instagram: Joi.string().max(120).allow(""),
+  twitter: Joi.string().max(120).allow(""),
+  facebook: Joi.string().max(120).allow(""),
+  location: Joi.string().max(500).allow(""),
+  address: Joi.string().max(240).allow(""),
+  country: Joi.string().max(80).allow(""),
+  state: Joi.string().max(80).allow(""),
+  city: Joi.string().max(80).allow(""),
+  mapsLink: optionalUrlSchema,
+  lat: Joi.number().allow(null),
+  lng: Joi.number().allow(null),
+  hours: Joi.object({
+    mon: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    tue: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    wed: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    thu: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    fri: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    sat: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    sun: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+  }),
+}).min(1);
+
 export const brandingStepSchema = Joi.object({
   logoUrl: Joi.string().required(),
   coverBannerUrl: Joi.string().required(),
@@ -47,6 +80,7 @@ export const hoursStepSchema = Joi.object({
 });
 
 export const planStepSchema = Joi.object({
+  dealerId: Joi.string().required(),
   planId: Joi.string().required(), // SubscriptionPlan _id
   durationDays: Joi.number().required(),
 });

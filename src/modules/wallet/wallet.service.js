@@ -415,6 +415,128 @@ export const debitWalletForPaymentService = async ({
   };
 };
 
+export const holdWalletForPaymentService = async ({
+  userId,
+  amount,
+  session = null,
+}) => {
+  const holdAmount = roundMoney(amount);
+
+  if (holdAmount <= 0) {
+    return null;
+  }
+
+  const wallet = await getOrCreateWalletService(userId, { session });
+
+  if (wallet.balance < holdAmount) {
+    throw ApiError(400, "Insufficient wallet balance");
+  }
+
+  wallet.balance = roundMoney(wallet.balance - holdAmount);
+  wallet.holdBalance = roundMoney(wallet.holdBalance + holdAmount);
+
+  await wallet.save({ session });
+
+  return wallet;
+};
+
+export const releaseWalletPaymentHoldService = async ({
+  userId,
+  amount,
+  session = null,
+}) => {
+  const releaseAmount = roundMoney(amount);
+
+  if (releaseAmount <= 0) {
+    return null;
+  }
+
+  const wallet = await getOrCreateWalletService(userId, { session });
+
+  wallet.holdBalance = roundMoney(Math.max(0, wallet.holdBalance - releaseAmount));
+  wallet.balance = roundMoney(wallet.balance + releaseAmount);
+
+  await wallet.save({ session });
+
+  return wallet;
+};
+
+export const captureWalletPaymentHoldService = async ({
+  userId,
+  amount,
+  type = "PAYMENT",
+  referenceModel = "",
+  referenceId = null,
+  description = "",
+  metadata = {},
+  session = null,
+}) => {
+  const captureAmount = roundMoney(amount);
+
+  if (captureAmount <= 0) {
+    return null;
+  }
+
+  const wallet = await getOrCreateWalletService(userId, { session });
+
+  if (wallet.holdBalance < captureAmount) {
+    throw ApiError(400, "Wallet hold balance is not enough for this payment");
+  }
+
+  if (referenceId) {
+    const existingTransaction = await WalletTransaction.findOne({
+      user: userId,
+      type,
+      direction: "DEBIT",
+      referenceModel,
+      referenceId,
+      status: { $in: ["PENDING", "COMPLETED"] },
+    }).session(session);
+
+    if (existingTransaction) {
+      return {
+        wallet,
+        transaction: existingTransaction,
+        alreadyProcessed: true,
+      };
+    }
+  }
+
+  wallet.holdBalance = roundMoney(wallet.holdBalance - captureAmount);
+  wallet.totalDebited = roundMoney(wallet.totalDebited + captureAmount);
+
+  await wallet.save({ session });
+
+  const [transaction] = await WalletTransaction.create(
+    [
+      {
+        transactionId: await generateTransactionId(),
+        wallet: wallet._id,
+        user: userId,
+        type,
+        direction: "DEBIT",
+        amount: captureAmount,
+        netAmount: captureAmount,
+        balanceAfter: wallet.balance,
+        status: "COMPLETED",
+        referenceModel,
+        referenceId,
+        description,
+        metadata,
+      },
+    ],
+    {
+      session,
+    },
+  );
+
+  return {
+    wallet,
+    transaction,
+    alreadyProcessed: false,
+  };
+};
+
 export const createWithdrawalRequestService = async ({ userId, payload }) => {
   const session = await mongoose.startSession();
 

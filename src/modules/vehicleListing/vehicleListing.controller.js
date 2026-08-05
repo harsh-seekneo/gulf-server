@@ -3,6 +3,8 @@ import asyncHandler from "../../utils/asyncHandler.js";
 
 import {
   searchPublicListingsService,
+  comparePublicListingsService,
+  getPublicSellerProfileService,
   createDraftListingService,
   getListingByIdService,
   getMyListingsService,
@@ -34,6 +36,25 @@ export const getPublicListingById = asyncHandler(async (req, res) => {
   const listing = await getPublicListingByIdService(listingId, req.auth?.userId);
 
   return ApiResponse(res, 200, listing, "Listing fetched successfully");
+});
+
+export const comparePublicListings = asyncHandler(async (req, res) => {
+  const result = await comparePublicListingsService(
+    req.validated.body.vehicleIds,
+    req.auth?.userId,
+  );
+
+  return ApiResponse(res, 200, result, "Listings comparison fetched successfully");
+});
+
+export const getPublicSellerProfile = asyncHandler(async (req, res) => {
+  const result = await getPublicSellerProfileService({
+    sellerId: req.validated.params.sellerId,
+    query: req.validated.query,
+    userId: req.auth?.userId,
+  });
+
+  return ApiResponse(res, 200, result, "Seller profile fetched successfully");
 });
 
 export const createDraftListing = asyncHandler(async (req, res) => {

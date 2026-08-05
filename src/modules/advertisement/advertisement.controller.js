@@ -9,6 +9,7 @@ import {
   getAdvertisementByIdService,
   getAdvertisementsService,
   getPublicAdvertisementsService,
+  getDealerAdvertisementSummaryService,
   getUserAdvertisementByIdService,
   getUserAdvertisementsService,
   incrementAdvertisementViewService,
@@ -18,6 +19,7 @@ import {
   submitAdvertisementDraftService,
   updateAdvertisementService,
 } from "./advertisement.service.js";
+import { initiateAdvertisementPaymentService } from "../payment/payment.service.js";
 
 const creativeDevices = ["desktop", "tablet", "mobile"];
 
@@ -82,10 +84,19 @@ export const createAdvertisement = asyncHandler(async (req, res) => {
     throw error;
   }
 
+  const payment = req.auth?.userId
+    ? await initiateAdvertisementPaymentService({
+        advertisementId: advertisement._id,
+        userId: req.auth.userId,
+        paymentMethod: req.validated.body.paymentMethod,
+        useWalletBalance: req.validated.body.useWalletBalance,
+      })
+    : null;
+
   return ApiResponse(
     res,
     201,
-    advertisement,
+    payment ? { advertisement, payment } : advertisement,
     "Advertisement created successfully",
   );
 });
@@ -147,10 +158,17 @@ export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
     throw error;
   }
 
+  const payment = await initiateAdvertisementPaymentService({
+    advertisementId: advertisement._id,
+    userId: req.auth.userId,
+    paymentMethod: req.validated.body.paymentMethod,
+    useWalletBalance: req.validated.body.useWalletBalance,
+  });
+
   return ApiResponse(
     res,
     200,
-    advertisement,
+    { advertisement, payment },
     "Advertisement submitted successfully",
   );
 });
@@ -177,6 +195,33 @@ export const getUserAdvertisements = asyncHandler(async (req, res) => {
     200,
     result,
     "Your advertisements fetched successfully",
+  );
+});
+
+export const getDealerAdvertisementSummary = asyncHandler(async (req, res) => {
+  const result = await getDealerAdvertisementSummaryService({
+    userId: req.user._id,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Dealer advertisements fetched successfully",
+  );
+});
+
+export const getDealerAdvertisementById = asyncHandler(async (req, res) => {
+  const advertisement = await getUserAdvertisementByIdService({
+    advertisementId: req.validated.params.advertisementId,
+    userId: req.user._id,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    { ad: advertisement },
+    "Dealer advertisement fetched successfully",
   );
 });
 

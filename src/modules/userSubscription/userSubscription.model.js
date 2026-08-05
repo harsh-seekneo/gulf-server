@@ -85,6 +85,30 @@ const userSubscriptionSchema = new mongoose.Schema(
       required: true,
     },
 
+    paymentMethod: {
+      type: String,
+      enum: ["CARD", "WALLET", "MIXED"],
+      default: "CARD",
+    },
+
+    walletAmountUsed: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    onlineAmountPaid: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    walletTransaction: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "WalletTransaction",
+      default: null,
+    },
+
     // How many listings/slots have been consumed from this
     // specific purchased plan so far.
     listingsUsed: {

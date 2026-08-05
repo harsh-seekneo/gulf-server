@@ -21,6 +21,12 @@ export const listingLeadParamSchema = Joi.object({
   }),
 });
 
+export const sellerLeadParamSchema = Joi.object({
+  sellerId: objectId.required().messages({
+    "any.required": "Seller id is required",
+  }),
+});
+
 export const createLeadSchema = Joi.object({
   name: Joi.string().trim().min(2).max(100).required().messages({
     "any.required": "Full name is required",

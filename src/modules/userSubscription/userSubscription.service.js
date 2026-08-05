@@ -4,10 +4,24 @@ import UserSubscription from "./userSubscription.model.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import ApiError from "../../utils/ApiError.js";
 import User from "../user/user.model.js";
+import {
+  debitWalletForPaymentService,
+  getOrCreateWalletService,
+} from "../wallet/wallet.service.js";
 
-export const purchasePlanService = async (userId, planId) => {
+const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
+
+export const purchasePlanService = async (
+  userId,
+  planId,
+  { useWalletBalance = false } = {},
+) => {
+  const session = await mongoose.startSession();
+
   try {
-    const plan = await SubscriptionPlan.findById(planId);
+    session.startTransaction();
+
+    const plan = await SubscriptionPlan.findById(planId).session(session);
 
     if (!plan) {
       throw ApiError(404, "Subscription plan not found");
@@ -20,7 +34,9 @@ export const purchasePlanService = async (userId, planId) => {
     const isFreePlan = (plan.pricingTiers?.[0]?.price ?? 0) === 0;
 
     if (isFreePlan) {
-      const user = await User.findById(userId).select("isEmailVerified");
+      const user = await User.findById(userId)
+        .select("isEmailVerified")
+        .session(session);
 
       if (!user?.isEmailVerified) {
         throw ApiError(
@@ -32,7 +48,7 @@ export const purchasePlanService = async (userId, planId) => {
       const hasUsedFreePlanBefore = await UserSubscription.findOne({
         user: userId,
         plan: plan._id,
-      });
+      }).session(session);
 
       if (hasUsedFreePlanBefore) {
         throw ApiError(
@@ -46,7 +62,7 @@ export const purchasePlanService = async (userId, planId) => {
       user: userId,
       plan: plan._id,
       status: "ACTIVE",
-    });
+    }).session(session);
 
     if (existingActiveSubscription) {
       throw ApiError(
@@ -57,37 +73,93 @@ export const purchasePlanService = async (userId, planId) => {
 
     // MOCK PAYMENT — always succeeds instantly for now.
     // Replace this block with a real Gulf payment gateway call later.
-    const mockPaymentReference = `MOCK-${Date.now()}-${Math.floor(
-      Math.random() * 100000
-    )}`;
+    const price = roundMoney(plan.pricingTiers?.[0]?.price ?? 0);
+    let walletAmountUsed = 0;
+    let walletTransaction = null;
 
-    const price = plan.pricingTiers?.[0]?.price ?? 0;
+    if (price > 0 && useWalletBalance) {
+      const wallet = await getOrCreateWalletService(userId, { session });
+      walletAmountUsed = roundMoney(Math.min(Number(wallet.balance || 0), price));
 
-    const subscription = await UserSubscription.create({
-      user: userId,
-      plan: plan._id,
-      category: plan.category,
-      isAddOn: plan.isAddOn,
-      planNameSnapshot: plan.planName,
-      listingDurationSnapshot: plan.listingDuration,
-      maxPhotosSnapshot: plan.maxPhotos,
-      maxVideosSnapshot: plan.maxVideos,
-      activeListingCountSnapshot: plan.activeListingCount,
-      homepageBannerSnapshot: plan.homepageBanner,
-      largeAdsSpaceSnapshot: plan.largeAdsSpace,
-      smallAdsSpaceSnapshot: plan.smallAdsSpace,
-      featuresSnapshot: plan.features,
-      pricePaid: price,
-      paymentReference: mockPaymentReference,
-      status: "ACTIVE",
-    });
+      if (walletAmountUsed > 0) {
+        const walletPayment = await debitWalletForPaymentService({
+          userId,
+          amount: walletAmountUsed,
+          type: "PAYMENT",
+          referenceModel: "UserSubscription",
+          referenceId: null,
+          description: `Plan purchase wallet payment for ${plan.planName}`,
+          metadata: {
+            planId: String(plan._id),
+            planName: plan.planName,
+            category: plan.category,
+            totalAmount: price,
+            walletAmountUsed,
+            onlineAmountPaid: roundMoney(price - walletAmountUsed),
+            paymentMethod: walletAmountUsed >= price ? "WALLET" : "MIXED",
+          },
+          session,
+        });
+
+        walletTransaction = walletPayment.transaction;
+      }
+    }
+
+    const onlineAmountPaid = roundMoney(price - walletAmountUsed);
+    const paymentMethod =
+      walletAmountUsed <= 0 ? "CARD" : onlineAmountPaid > 0 ? "MIXED" : "WALLET";
+    const onlinePaymentReference =
+      onlineAmountPaid > 0
+        ? `MOCK-${Date.now()}-${Math.floor(Math.random() * 100000)}`
+        : "";
+    const paymentReference = [walletTransaction?.transactionId, onlinePaymentReference]
+      .filter(Boolean)
+      .join("+");
+
+    const [subscription] = await UserSubscription.create(
+      [
+        {
+          user: userId,
+          plan: plan._id,
+          category: plan.category,
+          isAddOn: plan.isAddOn,
+          planNameSnapshot: plan.planName,
+          listingDurationSnapshot: plan.listingDuration,
+          maxPhotosSnapshot: plan.maxPhotos,
+          maxVideosSnapshot: plan.maxVideos,
+          activeListingCountSnapshot: plan.activeListingCount,
+          homepageBannerSnapshot: plan.homepageBanner,
+          largeAdsSpaceSnapshot: plan.largeAdsSpace,
+          smallAdsSpaceSnapshot: plan.smallAdsSpace,
+          featuresSnapshot: plan.features,
+          pricePaid: price,
+          paymentMethod,
+          walletAmountUsed,
+          onlineAmountPaid,
+          walletTransaction: walletTransaction?._id || null,
+          paymentReference: paymentReference || "FREE_PLAN",
+          status: "ACTIVE",
+        },
+      ],
+      { session },
+    );
+
+    if (walletTransaction) {
+      walletTransaction.referenceId = subscription._id;
+      await walletTransaction.save({ session });
+    }
+
+    await session.commitTransaction();
 
     return subscription;
   } catch (error) {
+    await session.abortTransaction();
     console.error(
       error.stack || "[userSubscription.service.js: purchasePlanService] Unknown error"
     );
     throw error;
+  } finally {
+    session.endSession();
   }
 };
 

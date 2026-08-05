@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Dealer from "../dealer/dealer.model.js";
+import User from "../user/user.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import Lead from "./lead.model.js";
 import ApiError from "../../utils/ApiError.js";
@@ -116,9 +117,11 @@ const getVehicleTitle = (listing = {}) => {
 
 const mapLead = (lead) => {
   const listing = lead.listingId || {};
+  const isSellerProfileLead = lead.inquiryType === "seller_profile" || !listing?._id;
 
   return {
     _id: lead._id,
+    inquiryType: lead.inquiryType || "listing",
     customerName: lead.name,
     customerPhone: lead.phone,
     mobileNumber: lead.phone,
@@ -127,9 +130,13 @@ const mapLead = (lead) => {
     message: lead.message || "Is it available?",
     status: lead.status,
     createdAt: lead.createdAt,
-    listingId: listing._id,
-    vehicleTitle: getVehicleTitle(listing),
-    vehicle: listing,
+    listingId: listing._id || null,
+    listingCode: listing.listingId,
+    listingCreatedByAdmin: Boolean(listing.createdByAdmin),
+    seller: lead.sellerId || null,
+    dealer: lead.dealerId || null,
+    vehicleTitle: isSellerProfileLead ? "Seller profile enquiry" : getVehicleTitle(listing),
+    vehicle: listing?._id ? listing : null,
   };
 };
 
@@ -142,6 +149,12 @@ const populateLeadQuery = (query) =>
         { path: "vehicleInfo.brand", select: "name brandLogo" },
         { path: "vehicleInfo.catalogModel", select: "name" },
       ],
+    })
+    .populate("sellerId", "fullName name email phone accountType")
+    .populate({
+      path: "dealerId",
+      select: "business user location status",
+      populate: { path: "user", select: "fullName name email phone" },
     })
     .populate("buyerId", "fullName email phone countryCode profileImage");
 
@@ -199,15 +212,17 @@ export const createLeadService = async (buyer, listingId, payload) => {
     throw ApiError(404, "Listing not found");
   }
 
-  if (!listing.owner || listing.createdByAdmin) {
+  if (!listing.owner && !listing.createdByAdmin) {
     throw ApiError(400, "This listing does not accept enquiries yet");
   }
 
-  if (buyer?._id && String(listing.owner) === String(buyer._id)) {
+  if (buyer?._id && listing.owner && String(listing.owner) === String(buyer._id)) {
     throw ApiError(400, "You cannot enquire on your own listing");
   }
 
-  const dealer = await Dealer.findOne({ user: listing.owner }).select("_id");
+  const dealer = listing.owner
+    ? await Dealer.findOne({ user: listing.owner }).select("_id")
+    : null;
   const selectedCity = payload.city.trim();
 
   if (!isSupportedLeadCity(payload.countryIso, selectedCity)) {
@@ -219,7 +234,7 @@ export const createLeadService = async (buyer, listingId, payload) => {
   }
 
   const leadPayload = {
-    sellerId: listing.owner,
+    sellerId: listing.owner || null,
     dealerId: dealer?._id || null,
     listingId: listing._id,
     name: payload.name,
@@ -338,4 +353,191 @@ export const countDealerLeadsService = async (userId) => {
     : { sellerId: userId };
 
   return Lead.countDocuments(filter);
+};
+
+export const createSellerLeadService = async (buyer, sellerId, payload) => {
+  const seller = await User.findOne({
+    _id: sellerId,
+    isActive: true,
+  }).select("_id accountType");
+
+  if (!seller) {
+    throw ApiError(404, "Seller not found");
+  }
+
+  if (buyer?._id && String(seller._id) === String(buyer._id)) {
+    throw ApiError(400, "You cannot enquire on your own seller profile");
+  }
+
+  const dealer = await Dealer.findOne({ user: seller._id }).select("_id");
+  const selectedCity = payload.city.trim();
+
+  if (!isSupportedLeadCity(payload.countryIso, selectedCity)) {
+    throw ApiError(400, "Please select a supported city");
+  }
+
+  if (payload.countryCode !== getLeadCountryCode(payload.countryIso)) {
+    throw ApiError(400, "Country code does not match selected city");
+  }
+
+  const leadPayload = {
+    sellerId: seller._id,
+    dealerId: dealer?._id || null,
+    listingId: null,
+    inquiryType: "seller_profile",
+    name: payload.name,
+    phone: `${payload.countryCode} ${payload.phone}`.trim(),
+    email: payload.email || buyer?.email || "",
+    countryIso: payload.countryIso,
+    countryCode: payload.countryCode,
+    city: selectedCity,
+    message: payload.message || "I want to know more about your listings.",
+    status: "new",
+  };
+
+  if (buyer?._id) {
+    leadPayload.buyerId = buyer._id;
+  }
+
+  const lead = await Lead.create(leadPayload);
+
+  return mapLead(
+    await populateLeadQuery(Lead.findById(lead._id)).lean(),
+  );
+};
+
+export const getAdminListingLeadsService = async (query = {}) => {
+  const adminListings = await VehicleListing.find({
+    createdByAdmin: true,
+    isDeleted: false,
+  }).select("_id");
+
+  return getLeadList(
+    {
+      $or: [
+        { listingId: { $in: adminListings.map((listing) => listing._id) } },
+        { inquiryType: "seller_profile" },
+      ],
+    },
+    query,
+  );
+};
+
+export const getAdminLeadAnalyticsService = async () => {
+  const [summary = {}] = await Lead.aggregate([
+    {
+      $lookup: {
+        from: "vehiclelistings",
+        localField: "listingId",
+        foreignField: "_id",
+        as: "listing",
+      },
+    },
+    { $unwind: { path: "$listing", preserveNullAndEmptyArrays: true } },
+    {
+      $group: {
+        _id: {
+          listingId: "$listingId",
+          inquiryType: "$inquiryType",
+          dealerId: "$dealerId",
+          sellerId: "$sellerId",
+          createdByAdmin: "$listing.createdByAdmin",
+        },
+        leadCount: { $sum: 1 },
+        newLeadCount: {
+          $sum: { $cond: [{ $eq: ["$status", "new"] }, 1, 0] },
+        },
+        lastLeadAt: { $max: "$createdAt" },
+        vehicleTitle: { $first: "$listing.vehicleInfo.title" },
+        listingCode: { $first: "$listing.listingId" },
+        listingCreatedAt: { $first: "$listing.createdAt" },
+      },
+    },
+    { $sort: { leadCount: -1, lastLeadAt: -1 } },
+    {
+      $facet: {
+        listings: [{ $limit: 100 }],
+        totals: [
+          {
+            $group: {
+              _id: null,
+              totalLeads: { $sum: "$leadCount" },
+              adminListingLeads: {
+                $sum: {
+                  $cond: [{ $eq: ["$_id.createdByAdmin", true] }, "$leadCount", 0],
+                },
+              },
+              dealerListingLeads: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $ne: ["$_id.inquiryType", "seller_profile"] },
+                        { $ne: ["$_id.createdByAdmin", true] },
+                      ],
+                    },
+                    "$leadCount",
+                    0,
+                  ],
+                },
+              },
+              totalListingsWithLeads: { $sum: 1 },
+            },
+          },
+        ],
+      },
+    },
+  ]);
+
+  const ownerIds = [
+    ...new Set(
+      (summary.listings || [])
+        .flatMap((item) => [item._id.sellerId, item._id.dealerId])
+        .filter(Boolean)
+        .map(String),
+    ),
+  ];
+
+  const [users, dealers] = await Promise.all([
+    User.find({ _id: { $in: ownerIds } }).select("fullName name email phone accountType").lean(),
+    Dealer.find({ _id: { $in: ownerIds } }).select("business user location status").populate("user", "fullName name email phone").lean(),
+  ]);
+  const usersById = new Map(users.map((user) => [String(user._id), user]));
+  const dealersById = new Map(dealers.map((dealer) => [String(dealer._id), dealer]));
+
+  const listings = (summary.listings || []).map((item) => {
+    const dealer = item._id.dealerId
+      ? dealersById.get(String(item._id.dealerId))
+      : null;
+    const seller = item._id.sellerId
+      ? usersById.get(String(item._id.sellerId))
+      : null;
+
+    return {
+      listingId: item._id.listingId,
+      listingCode: item.listingCode,
+      inquiryType: item._id.inquiryType || "listing",
+      vehicleTitle:
+        item._id.inquiryType === "seller_profile"
+          ? "Seller profile enquiry"
+          : item.vehicleTitle || "Vehicle listing",
+      createdByAdmin: Boolean(item._id.createdByAdmin),
+      leadCount: item.leadCount,
+      newLeadCount: item.newLeadCount,
+      lastLeadAt: item.lastLeadAt,
+      listingCreatedAt: item.listingCreatedAt,
+      dealer,
+      seller,
+    };
+  });
+
+  return {
+    totals: summary.totals?.[0] || {
+      totalLeads: 0,
+      adminListingLeads: 0,
+      dealerListingLeads: 0,
+      totalListingsWithLeads: 0,
+    },
+    listings,
+  };
 };

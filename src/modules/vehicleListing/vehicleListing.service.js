@@ -197,7 +197,11 @@ export const mapPublicListing = (listing) => {
     location: [location.city, location.governorate, location.country].filter(Boolean).join(", "),
     country: location.country || "",
     sellerType: listing.createdByAdmin ? "admin" : owner.accountType === "DEALER" ? "dealer" : "owner",
-    dealer: owner.fullName || (listing.createdByAdmin ? "GulfInCart" : "Private seller"),
+    sellerId: listing.createdByAdmin ? "gulfincart" : owner._id ? String(owner._id) : null,
+    dealer:
+      owner.dealerProfile?.businessName ||
+      owner.fullName ||
+      (listing.createdByAdmin ? "GulfInCart" : "Private seller"),
     image: featuredImage,
     views: listing.viewCount || 0,
     isSaved: Boolean(listing.isSaved),
@@ -242,6 +246,337 @@ const getSavedLookupStages = (userId) => {
     },
     { $project: { savedVehicleMatches: 0 } },
   ];
+};
+
+const getComparableValue = (listing, paths) => {
+  const pathList = Array.isArray(paths) ? paths : [paths];
+
+  for (const path of pathList) {
+    const value = String(path)
+      .split(".")
+      .reduce((current, key) => (current == null ? undefined : current[key]), listing);
+
+    if (value !== undefined && value !== null && value !== "") {
+      return value;
+    }
+  }
+
+  return null;
+};
+
+const normalizeComparableValue = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.length ? value.join(", ") : null;
+  if (typeof value === "object") return value.name || value.title || value.url || String(value._id || "");
+  return value;
+};
+
+const hasDifferentValues = (values) => {
+  const normalized = values.map((value) =>
+    value === null || value === undefined ? "" : String(value).trim().toLowerCase(),
+  );
+
+  return new Set(normalized).size > 1;
+};
+
+const field = (key, label, paths) => ({ key, label, paths });
+
+const COMMON_COMPARE_SECTIONS = [
+  {
+    key: "ownership",
+    title: "Ownership & Registration",
+    fields: [
+      field("warranty", "Warranty", ["specs.warranty", "specs.hasWarrantyAvailable"]),
+      field("serviceHistory", "Service History", "specs.serviceHistory"),
+      field("registrationCountry", "Registration", [
+        "vehicleInfo.registrationCountry",
+        "specs.registrationCountry",
+        "location.country",
+      ]),
+      field("registrationExpiry", "Reg. Expiry", "vehicleInfo.registrationExpiry"),
+      field("importStatus", "Import Status", "specs.isImported"),
+      field("accidentHistory", "Accident History", "specs.accidentHistory"),
+      field("previousOwners", "Previous Owners", ["specs.previousOwners", "specs.numberOfOwners"]),
+      field("gccSpec", "GCC Spec", "specs.isGccSpecs"),
+      field("numberOfKeys", "Number of Keys", "specs.numberOfKeys"),
+    ],
+  },
+];
+
+const COMPARE_SECTION_CONFIG = {
+  CAR: [
+    {
+      key: "general",
+      title: "General",
+      fields: [
+        field("year", "Year", "vehicleInfo.manufacturingYear"),
+        field("condition", "Condition", "condition"),
+        field("bodyType", "Body Type", ["vehicleInfo.bodyType", "specs.vehicleClass"]),
+        field("color", "Color", "vehicleInfo.exteriorColor"),
+        field("doors", "Doors", "specs.doors"),
+        field("seats", "Seats", "specs.seats"),
+      ],
+    },
+    {
+      key: "enginePerformance",
+      title: "Engine & Performance",
+      fields: [
+        field("engine", "Engine", ["specs.engineType", "vehicleInfo.engineCapacity", "specs.engineCapacity"]),
+        field("cylinders", "Cylinders", "specs.numberOfCylinders"),
+        field("horsepower", "Horsepower", "specs.horsepower"),
+        field("torque", "Torque", "specs.torque"),
+        field("driveType", "Drivetrain", "specs.driveType"),
+        field("topSpeed", "Top Speed", "specs.topSpeed"),
+      ],
+    },
+    {
+      key: "transmissionFuel",
+      title: "Transmission & Fuel",
+      fields: [
+        field("transmission", "Transmission", ["vehicleInfo.transmission", "specs.transmission"]),
+        field("fuelType", "Fuel Type", ["vehicleInfo.fuelType", "specs.fuelType"]),
+        field("fuelTank", "Fuel Tank", "specs.fuelTankCapacity"),
+        field("consumption", "Consumption", ["specs.fuelConsumption", "vehicleInfo.fuelConsumption"]),
+      ],
+    },
+    {
+      key: "dimensionsWeight",
+      title: "Dimensions & Weight",
+      fields: [
+        field("length", "Length", ["specs.length", "vehicleInfo.length"]),
+        field("width", "Width", ["specs.width", "vehicleInfo.width"]),
+        field("height", "Height", ["specs.height", "vehicleInfo.height"]),
+        field("wheelbase", "Wheelbase", ["specs.wheelbase", "vehicleInfo.wheelbase"]),
+        field("kerbWeight", "Kerb Weight", ["specs.kerbWeight", "specs.weight"]),
+      ],
+    },
+    ...COMMON_COMPARE_SECTIONS,
+  ],
+  COMMERCIAL: [
+    {
+      key: "general",
+      title: "General",
+      fields: [
+        field("year", "Year", "vehicleInfo.manufacturingYear"),
+        field("condition", "Condition", "condition"),
+        field("vehicleType", "Vehicle Type", ["vehicleInfo.bodyType", "specs.vehicleClass"]),
+        field("color", "Color", "vehicleInfo.exteriorColor"),
+        field("doors", "Doors", "specs.doors"),
+        field("seats", "Seats", ["specs.seatingCapacity", "specs.seats"]),
+      ],
+    },
+    {
+      key: "enginePerformance",
+      title: "Engine & Performance",
+      fields: [
+        field("engine", "Engine", ["specs.engineCapacity", "vehicleInfo.engineCapacity"]),
+        field("enginePower", "Engine Power", ["specs.enginePower", "specs.enginePowerHp", "specs.horsepower"]),
+        field("torque", "Torque", "specs.torque"),
+        field("driveConfiguration", "Drive Configuration", ["specs.driveConfiguration", "specs.driveType"]),
+        field("payloadCapacity", "Payload Capacity", "specs.payloadCapacity"),
+        field("grossVehicleWeight", "Gross Vehicle Weight", "specs.grossVehicleWeight"),
+      ],
+    },
+    {
+      key: "transmissionFuel",
+      title: "Transmission & Fuel",
+      fields: [
+        field("transmission", "Transmission", ["specs.transmission", "vehicleInfo.transmission"]),
+        field("fuelType", "Fuel Type", ["specs.fuelType", "vehicleInfo.fuelType"]),
+        field("fuelTank", "Fuel Tank", "specs.fuelTankCapacity"),
+        field("emissionStandard", "Emission Standard", "specs.emissionStandard"),
+      ],
+    },
+    ...COMMON_COMPARE_SECTIONS,
+  ],
+  HEAVY_EQUIPMENT: [
+    {
+      key: "general",
+      title: "General",
+      fields: [
+        field("year", "Year", "vehicleInfo.manufacturingYear"),
+        field("condition", "Condition", "condition"),
+        field("equipmentType", "Equipment Type", ["vehicleInfo.bodyType", "specs.sampleEquipment"]),
+        field("operatingHours", "Operating Hours", ["vehicleInfo.operatingHours", "specs.operatingHours"]),
+        field("weight", "Weight", ["specs.operatingWeight", "specs.weight"]),
+      ],
+    },
+    {
+      key: "enginePerformance",
+      title: "Engine & Performance",
+      fields: [
+        field("engineCapacity", "Engine Capacity", ["specs.engineCapacity", "vehicleInfo.engineCapacity"]),
+        field("enginePower", "Engine Power", ["specs.enginePowerHp", "specs.enginePower", "specs.horsepower"]),
+        field("fuelType", "Fuel Type", ["specs.fuelType", "vehicleInfo.fuelType"]),
+        field("driveType", "Drive Type", ["specs.driveType", "specs.driveConfiguration"]),
+        field("bucketCapacity", "Bucket Capacity", "specs.bucketCapacity"),
+        field("liftCapacity", "Lift Capacity", "specs.liftCapacity"),
+      ],
+    },
+    {
+      key: "dimensionsReach",
+      title: "Dimensions & Reach",
+      fields: [
+        field("boomLength", "Boom Length", "specs.boomLength"),
+        field("maxDiggingDepth", "Max Digging Depth", "specs.maxDiggingDepth"),
+        field("maxReach", "Max Reach", "specs.maxReach"),
+        field("maxLiftingHeight", "Max Lifting Height", "specs.maxLiftingHeight"),
+      ],
+    },
+    ...COMMON_COMPARE_SECTIONS,
+  ],
+  MOTORBIKE: [
+    {
+      key: "general",
+      title: "General",
+      fields: [
+        field("year", "Year", "vehicleInfo.manufacturingYear"),
+        field("condition", "Condition", "condition"),
+        field("bikeCategory", "Bike Category", ["vehicleInfo.bodyType", "specs.vehicleClass"]),
+        field("color", "Color", "vehicleInfo.exteriorColor"),
+        field("mileage", "Mileage", "vehicleInfo.mileage"),
+      ],
+    },
+    {
+      key: "enginePerformance",
+      title: "Engine & Performance",
+      fields: [
+        field("engineCapacity", "Engine Capacity", ["vehicleInfo.engineCapacity", "specs.engineCapacity"]),
+        field("engineType", "Engine Type", "specs.engineType"),
+        field("horsepower", "Horsepower", ["specs.horsepower", "specs.enginePowerHp"]),
+        field("torque", "Torque", "specs.torque"),
+        field("topSpeed", "Top Speed", "specs.topSpeed"),
+      ],
+    },
+    {
+      key: "transmissionFuel",
+      title: "Transmission & Fuel",
+      fields: [
+        field("transmission", "Transmission", ["vehicleInfo.transmission", "specs.transmission"]),
+        field("fuelType", "Fuel Type", ["vehicleInfo.fuelType", "specs.fuelType"]),
+        field("fuelTank", "Fuel Tank", "specs.fuelTankCapacity"),
+        field("coolingSystem", "Cooling System", "specs.coolingSystem"),
+      ],
+    },
+    {
+      key: "dimensionsWeight",
+      title: "Dimensions & Weight",
+      fields: [
+        field("seatHeight", "Seat Height", "specs.seatHeight"),
+        field("weight", "Weight", "specs.weight"),
+      ],
+    },
+    ...COMMON_COMPARE_SECTIONS,
+  ],
+};
+
+const FEATURE_COMPARE_SECTIONS = [
+  { key: "comfortFeatures", title: "Interior & Comfort", group: "comfort" },
+  { key: "safetyFeatures", title: "Safety", group: "safety" },
+  { key: "exteriorFeatures", title: "Exterior Features", group: "exterior" },
+  { key: "performanceFeatures", title: "Performance Features", group: "performance" },
+];
+
+const getCategoryFormType = (category = {}) => {
+  if (category.vehicleFormType) return category.vehicleFormType;
+
+  const key = normalizeToken(category.name);
+  if (key.includes("commercial")) return "COMMERCIAL";
+  if (key.includes("equipment")) return "HEAVY_EQUIPMENT";
+  if (key.includes("bike") || key.includes("motorcycle")) return "MOTORBIKE";
+  return "CAR";
+};
+
+const buildCompareSections = (listings, formType) => {
+  const baseSections = COMPARE_SECTION_CONFIG[formType] || COMPARE_SECTION_CONFIG.CAR;
+  const fieldSections = baseSections.map((section) => ({
+    key: section.key,
+    title: section.title,
+    rows: section.fields.map((item) => {
+      const values = listings.map((listing) =>
+        normalizeComparableValue(getComparableValue(listing, item.paths)),
+      );
+
+      return {
+        key: item.key,
+        label: item.label,
+        values,
+        isDifferent: hasDifferentValues(values),
+      };
+    }),
+  }));
+
+  const featureSections = FEATURE_COMPARE_SECTIONS.map((section) => {
+    const featureLabels = [
+      ...new Set(
+        listings.flatMap((listing) => listing.features?.[section.group] || []),
+      ),
+    ].sort((a, b) => String(a).localeCompare(String(b)));
+
+    return {
+      key: section.key,
+      title: section.title,
+      rows: featureLabels.map((label) => {
+        const values = listings.map((listing) =>
+          (listing.features?.[section.group] || []).includes(label) ? "Yes" : "No",
+        );
+
+        return {
+          key: normalizeToken(label) || label,
+          label,
+          values,
+          isDifferent: hasDifferentValues(values),
+        };
+      }),
+    };
+  }).filter((section) => section.rows.length);
+
+  return [...fieldSections, ...featureSections];
+};
+
+const mapCompareVehicle = (listing) => {
+  const summary = mapPublicListing(listing);
+  const vehicleInfo = listing.vehicleInfo || {};
+  const specs = listing.specs || {};
+  const owner = listing.owner || {};
+  const dealerProfile = owner.dealerProfile || {};
+
+  return {
+    ...summary,
+    variant: vehicleInfo.variantTrim || "",
+    priceLabel:
+      summary.price == null
+        ? null
+        : `${summary.price}${listing.listingType === "RENT" ? "/day" : ""}`,
+    locationParts: {
+      country: listing.location?.country || "",
+      governorate: listing.location?.governorate || "",
+      city: listing.location?.city || "",
+    },
+    seller: {
+      id: owner._id ? String(owner._id) : null,
+      name:
+        dealerProfile.businessName ||
+        owner.fullName ||
+        (listing.createdByAdmin ? "GulfInCart" : "Private seller"),
+      type: summary.sellerType,
+      isVerified: dealerProfile.verificationStatus === "APPROVED",
+    },
+    quickSpecs: {
+      year: vehicleInfo.manufacturingYear,
+      mileage: vehicleInfo.mileage,
+      fuelType: vehicleInfo.fuelType || specs.fuelType || "",
+      transmission: vehicleInfo.transmission || specs.transmission || "",
+      bodyType: vehicleInfo.bodyType || specs.vehicleClass || "",
+    },
+    media: {
+      featuredImage: listing.media?.featuredImage || null,
+      images: listing.media?.images || [],
+      video: listing.media?.video || null,
+    },
+  };
 };
 
 const getFeaturedListingsSortStages = () => [
@@ -670,6 +1005,429 @@ export const getPublicListingByIdService = async (listingId, userId = null) => {
   }
 
   return listing;
+};
+
+export const comparePublicListingsService = async (vehicleIds, userId = null) => {
+  const objectIds = vehicleIds.map((id) => new mongoose.Types.ObjectId(id));
+  const requestedOrder = vehicleIds.map(String);
+
+  const listings = await VehicleListing.aggregate([
+    {
+      $match: {
+        _id: { $in: objectIds },
+        isDeleted: false,
+        status: "PUBLISHED",
+        isActive: true,
+        isBlocked: false,
+      },
+    },
+    {
+      $lookup: {
+        from: "categories",
+        let: { categoryId: "$category" },
+        as: "categoryDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
+          { $project: { name: 1, parentCategory: 1, vehicleFormType: 1, categoryImage: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "brands",
+        let: { brandId: "$vehicleInfo.brand" },
+        as: "brandDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$brandId"] } } },
+          { $project: { name: 1, brandLogo: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "catalogmodels",
+        let: { modelId: "$vehicleInfo.catalogModel" },
+        as: "modelDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$modelId"] } } },
+          { $project: { name: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "users",
+        let: { ownerId: "$owner" },
+        as: "ownerDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$ownerId"] }, isActive: true } },
+          { $project: { fullName: 1, email: 1, phone: 1, accountType: 1, dealerProfile: 1 } },
+        ],
+      },
+    },
+    { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
+    {
+      $set: {
+        category: "$categoryDetails",
+        "vehicleInfo.brand": "$brandDetails",
+        "vehicleInfo.catalogModel": "$modelDetails",
+        owner: "$ownerDetails",
+      },
+    },
+    ...getSavedLookupStages(userId),
+  ]);
+
+  if (listings.length !== objectIds.length) {
+    throw ApiError(404, "One or more selected vehicles were not found");
+  }
+
+  const orderedListings = [...listings].sort(
+    (a, b) =>
+      requestedOrder.indexOf(String(a._id)) - requestedOrder.indexOf(String(b._id)),
+  );
+
+  const [firstListing] = orderedListings;
+  const categoryId = String(firstListing.category?._id || firstListing.category || "");
+  const hasDifferentCategory = orderedListings.some(
+    (listing) => String(listing.category?._id || listing.category || "") !== categoryId,
+  );
+
+  if (hasDifferentCategory) {
+    throw ApiError(400, "Only vehicles from the same category can be compared");
+  }
+
+  const formType = getCategoryFormType(firstListing.category);
+
+  return {
+    count: orderedListings.length,
+    category: {
+      id: categoryId,
+      name: firstListing.category?.name || "",
+      parentCategory: firstListing.category?.parentCategory || "",
+      vehicleFormType: formType,
+      image: firstListing.category?.categoryImage || null,
+    },
+    columns: orderedListings.map((listing) => String(listing._id)),
+    vehicles: orderedListings.map(mapCompareVehicle),
+    sections: buildCompareSections(orderedListings, formType),
+    comparedAt: new Date().toISOString(),
+  };
+};
+
+const getSellerSort = (sort) => {
+  if (sort === "price-low") return { "pricing.price": 1, publishedAt: -1 };
+  if (sort === "price-high") return { "pricing.price": -1, publishedAt: -1 };
+  if (sort === "views") return { viewCount: -1, publishedAt: -1 };
+  return { publishedAt: -1, createdAt: -1 };
+};
+
+const getDealerPlanTier = (planName = "") => {
+  const normalized = normalizeToken(planName);
+
+  if (normalized.includes("premium")) return "premium";
+  if (normalized.includes("prestige")) return "prestige";
+  if (normalized.includes("pro")) return "pro";
+
+  return "";
+};
+
+const mapDealerHours = (hours = {}) =>
+  Object.entries(hours || {}).map(([day, value]) => ({
+    day,
+    open: Boolean(value?.open),
+    opens: value?.opens || "",
+    closes: value?.closes || "",
+  }));
+
+export const getPublicSellerProfileService = async ({
+  sellerId,
+  query = {},
+  userId = null,
+}) => {
+  const isPlatformSeller = String(sellerId).toLowerCase() === "gulfincart";
+  const sellerObjectId = isPlatformSeller ? null : new mongoose.Types.ObjectId(sellerId);
+  const page = Number(query.page) || 1;
+  const limit = Number(query.limit) || 8;
+  const skip = (page - 1) * limit;
+
+  const seller = isPlatformSeller
+    ? {
+        _id: "gulfincart",
+        fullName: "GulfInCart",
+        email: "",
+        phone: "",
+        countryCode: "",
+        accountType: "ADMIN",
+        dealerProfile: {
+          businessName: "GulfInCart Premium",
+        },
+        profileImage: null,
+        locationCity: "GCC",
+        currentCity: "GCC",
+        currentCountryIso: "",
+        countryIso: "",
+        createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      }
+    : await User.findOne({
+        _id: sellerObjectId,
+        isActive: true,
+      })
+        .select(
+          "fullName email phone countryCode accountType dealerProfile profileImage locationCity currentCity currentCountryIso countryIso createdAt",
+        )
+        .lean();
+
+  if (!seller) {
+    throw ApiError(404, "Seller not found");
+  }
+
+  const publicDealer = !isPlatformSeller
+    ? await Dealer.findOne({
+        user: sellerObjectId,
+        status: { $nin: ["REJECTED", "BLOCKED"] },
+      })
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .lean()
+    : null;
+
+  const activeDealerSubscription = publicDealer
+    ? await DealerSubscription.findOne({
+        dealer: publicDealer._id,
+        status: "ACTIVE",
+      })
+        .sort({ endDate: -1, createdAt: -1 })
+        .lean()
+    : null;
+
+  const activePlanSnapshot = activeDealerSubscription?.planNameSnapshot || "";
+  const selectedPlanSnapshot = publicDealer?.selectedPlan?.planNameSnapshot || "";
+  const activePlanTier = getDealerPlanTier(activePlanSnapshot);
+  const selectedPlanTier = getDealerPlanTier(selectedPlanSnapshot);
+  const dealerPlanSnapshot = activePlanTier ? activePlanSnapshot : selectedPlanSnapshot || activePlanSnapshot;
+  const dealerPlanTier = activePlanTier || selectedPlanTier;
+
+  const baseMatch = {
+    ...(isPlatformSeller ? { createdByAdmin: true } : { owner: sellerObjectId }),
+    isDeleted: false,
+    status: "PUBLISHED",
+    isActive: true,
+    isBlocked: false,
+  };
+
+  const match = { ...baseMatch };
+
+  if (query.condition && query.condition !== "all") {
+    match.condition = query.condition;
+  }
+
+  const searchText = String(query.q || "").trim();
+  const postLookupMatches = [];
+
+  if (query.categoryGroup === "vehicles") {
+    postLookupMatches.push({ "category.parentCategory": "VEHICLE" });
+  }
+
+  if (query.categoryGroup === "equipment") {
+    postLookupMatches.push({ "category.parentCategory": "EQUIPMENT" });
+  }
+
+  if (searchText) {
+    const searchRegex = createLooseRegex(searchText);
+
+    postLookupMatches.push({
+      $or: [
+        { "vehicleInfo.title": searchRegex },
+        { listingId: searchRegex },
+        { "vehicleInfo.variantTrim": searchRegex },
+        { "vehicleInfo.brand.name": searchRegex },
+        { "vehicleInfo.catalogModel.name": searchRegex },
+        { "location.country": searchRegex },
+        { "location.governorate": searchRegex },
+        { "location.city": searchRegex },
+      ],
+    });
+  }
+
+  const lookupStages = [
+    {
+      $lookup: {
+        from: "categories",
+        let: { categoryId: "$category" },
+        as: "categoryDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
+          { $project: { name: 1, parentCategory: 1, vehicleFormType: 1, categoryImage: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "brands",
+        let: { brandId: "$vehicleInfo.brand" },
+        as: "brandDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$brandId"] } } },
+          { $project: { name: 1, brandLogo: 1 } },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "catalogmodels",
+        let: { modelId: "$vehicleInfo.catalogModel" },
+        as: "modelDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$modelId"] } } },
+          { $project: { name: 1 } },
+        ],
+      },
+    },
+    { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
+    {
+      $set: {
+        category: "$categoryDetails",
+        "vehicleInfo.brand": "$brandDetails",
+        "vehicleInfo.catalogModel": "$modelDetails",
+        owner: { $literal: seller },
+      },
+    },
+  ];
+
+  const pipeline = [
+    { $match: match },
+    ...lookupStages,
+    ...getSavedLookupStages(userId),
+    ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
+    {
+      $facet: {
+        metadata: [{ $count: "total" }],
+        items: [
+          { $sort: getSellerSort(query.sort) },
+          { $skip: skip },
+          { $limit: limit },
+        ],
+      },
+    },
+  ];
+
+  const statsPipeline = [
+    { $match: baseMatch },
+    ...lookupStages,
+    {
+      $group: {
+        _id: null,
+        totalListings: { $sum: 1 },
+        totalViews: { $sum: "$viewCount" },
+        vehicleListings: {
+          $sum: { $cond: [{ $eq: ["$category.parentCategory", "VEHICLE"] }, 1, 0] },
+        },
+        equipmentListings: {
+          $sum: { $cond: [{ $eq: ["$category.parentCategory", "EQUIPMENT"] }, 1, 0] },
+        },
+      },
+    },
+  ];
+
+  const [aggregateResult = {}, statsResult = {}] = await Promise.all([
+    VehicleListing.aggregate(pipeline).then((result) => result[0] || {}),
+    VehicleListing.aggregate(statsPipeline).then((result) => result[0] || {}),
+  ]);
+
+  const items = aggregateResult.items || [];
+  const totalItems = aggregateResult.metadata?.[0]?.total || 0;
+  const dealerBusiness = publicDealer?.business || {};
+  const dealerLocation = publicDealer?.location || {};
+  const sellerName =
+    dealerBusiness.name ||
+    seller.dealerProfile?.businessName ||
+    seller.fullName ||
+    "Verified seller";
+  const sellerCity = dealerLocation.city || seller.currentCity || seller.locationCity || "";
+  const sellerCountry = dealerLocation.country || seller.currentCountryIso || seller.countryIso || "";
+  const sellerLocation = [
+    dealerLocation.address,
+    sellerCity,
+    dealerLocation.state,
+    sellerCountry,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return {
+    seller: {
+      id: String(seller._id),
+      isPlatform: isPlatformSeller,
+      name: sellerName,
+      fullName: seller.fullName,
+      companyName: dealerBusiness.name || seller.dealerProfile?.businessName || "",
+      accountType: seller.accountType,
+      profileImage: publicDealer?.branding?.logoUrl
+        ? { url: publicDealer.branding.logoUrl }
+        : seller.profileImage || null,
+      coverImage: publicDealer?.branding?.coverBannerUrl || "",
+      phone: dealerBusiness.phone || seller.phone || "",
+      whatsapp: dealerBusiness.whatsapp || "",
+      email: dealerBusiness.email || seller.email || "",
+      countryCode: seller.countryCode || "",
+      location: sellerLocation || [sellerCity, sellerCountry].filter(Boolean).join(", "),
+      address: dealerLocation.address || "",
+      city: sellerCity,
+      countryIso: sellerCountry,
+      memberSince: seller.createdAt,
+      about:
+        isPlatformSeller
+          ? "GulfInCart Premium is the official marketplace profile for vehicles and equipment posted directly by GulfInCart."
+          : publicDealer
+          ? dealerBusiness.description || `${sellerName} offers verified vehicle listings on GulfInCart.`
+          : `${sellerName} is a private seller on GulfInCart with active marketplace listings.`,
+      website: dealerBusiness.website || "",
+      instagram: dealerBusiness.instagram || "",
+      twitter: dealerBusiness.twitter || "",
+      facebook: dealerBusiness.facebook || "",
+      mapsLink: dealerLocation.mapsLink || "",
+      coordinates: {
+        lat: dealerLocation.lat,
+        lng: dealerLocation.lng,
+      },
+      hours: mapDealerHours(publicDealer?.hours),
+      isDealer: Boolean(publicDealer && dealerPlanTier),
+      dealerStatus: publicDealer?.status || "",
+      dealerPlan: dealerPlanTier
+        ? {
+            name: dealerPlanSnapshot,
+            tier: dealerPlanTier,
+            startDate: activeDealerSubscription?.startDate || publicDealer?.submittedAt || publicDealer?.createdAt,
+            endDate: activeDealerSubscription?.endDate || null,
+          }
+        : null,
+    },
+    stats: {
+      totalListings: statsResult.totalListings || 0,
+      totalViews: statsResult.totalViews || 0,
+      vehicleListings: statsResult.vehicleListings || 0,
+      equipmentListings: statsResult.equipmentListings || 0,
+    },
+    items: items.map(mapPublicListing),
+    pagination: {
+      page,
+      limit,
+      totalItems,
+      totalPages: Math.ceil(totalItems / limit),
+      hasNextPage: page * limit < totalItems,
+      hasPreviousPage: page > 1,
+    },
+    filters: {
+      categoryGroup: query.categoryGroup,
+      condition: query.condition,
+      sort: query.sort,
+      q: query.q || "",
+    },
+  };
 };
 
 const generateListingId = () => {

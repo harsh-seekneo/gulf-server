@@ -34,6 +34,16 @@ export const vehicleListingIdParamSchema = Joi.object({
   }),
 });
 
+export const sellerIdParamSchema = Joi.object({
+  sellerId: Joi.alternatives()
+    .try(objectId, Joi.string().trim().lowercase().valid("gulfincart"))
+    .required()
+    .messages({
+      "any.required": "Seller id is required",
+      "alternatives.match": "Seller id is invalid",
+    }),
+});
+
 export const stepParamSchema = Joi.object({
   step: Joi.number().integer().min(1).max(11).required().messages({
     "any.required": "Step number is required",
@@ -263,6 +273,36 @@ export const publicListingSearchQuerySchema = Joi.object({
   sort: Joi.string()
     .valid("relevance", "featured", "newest", "price-low", "price-high", "mileage-low")
     .default("relevance"),
+});
+
+export const publicListingCompareSchema = Joi.object({
+  vehicleIds: Joi.array()
+    .items(objectId.required())
+    .min(2)
+    .max(3)
+    .unique()
+    .required()
+    .messages({
+      "array.min": "Please select at least 2 vehicles to compare",
+      "array.max": "You can compare maximum 3 vehicles at a time",
+      "array.unique": "Vehicle ids must be unique",
+      "any.required": "Vehicle ids are required",
+    }),
+});
+
+export const publicSellerListingsQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(24).default(8),
+  q: Joi.string().trim().max(120).allow("").default(""),
+  categoryGroup: Joi.string()
+    .valid("all", "vehicles", "equipment")
+    .default("all"),
+  condition: Joi.string()
+    .valid("all", "NEW", "USED", "CERTIFIED")
+    .default("all"),
+  sort: Joi.string()
+    .valid("newest", "price-low", "price-high", "views")
+    .default("newest"),
 });
 
 

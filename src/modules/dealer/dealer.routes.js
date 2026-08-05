@@ -7,6 +7,7 @@ import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import * as dealerController from "./dealer.controller.js";
 
 import {
+  dealerProfileUpdateSchema,
   planStepSchema,
   paymentStepSchema,
 } from "./dealer.validation.js";
@@ -98,6 +99,7 @@ router.get(
 
 router.patch(
   "/profile",
+  validateRequest(dealerProfileUpdateSchema),
   dealerController.updateProfile
 );
 // Current Subscription

@@ -5,6 +5,34 @@ import DealerSubscription from "../dealerSubscription/dealerSubscription.model.j
 import ApiError from "../../utils/ApiError.js";
 import User from "../user/user.model.js"; // add this import at the top
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import Lead from "../leads/lead.model.js";
+import { replaceFile } from "../../utils/fileStorage.js";
+
+const TRADE_LICENSE_DOCUMENT_NAME = "Trade License Certificate";
+const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
+
+const hasTradeLicenseCertificate = (dealer) =>
+  Boolean(
+    dealer?.business?.tradeLicenseUrl ||
+      dealer?.documents?.some(
+        (document) =>
+          document?.type === TRADE_LICENSE_DOCUMENT_TYPE ||
+          document?.name === TRADE_LICENSE_DOCUMENT_NAME ||
+          document?.name === "Trade Licence Certificate"
+      )
+  );
+
+const assertTradeLicenseCertificate = (dealer) => {
+  if (!hasTradeLicenseCertificate(dealer)) {
+    throw new ApiError(
+      400,
+      "Trade License Certificate is required before completing dealer onboarding"
+    );
+  }
+};
+
+const isApprovedDealer = (dealer) =>
+  String(dealer?.status || "").toUpperCase() === "APPROVED";
 
 export const getOrCreateDraft = async (userId) => {
 
@@ -221,6 +249,8 @@ console.log(
     throw new ApiError(404, "Dealer draft not found");
   }
 
+  assertTradeLicenseCertificate(dealer);
+
   dealer.selectedPlan = {
     plan: plan._id,
     planNameSnapshot: plan.planName,
@@ -293,6 +323,8 @@ export const processPayment = async (
     );
 
   }
+
+  assertTradeLicenseCertificate(dealer);
 
 
 
@@ -634,14 +666,33 @@ export const getProfile = async (userId) => {
         path: "plan",
       },
     });
-      console.log("DEALER FOUND:");
-  console.log(JSON.stringify(dealer, null, 2));
 
   if (!dealer) {
     throw new ApiError(404, "Dealer profile not found");
   }
 
+  const [listingsCount, leadsCount] = await Promise.all([
+    VehicleListing.countDocuments({
+      owner: userId,
+      isDeleted: false,
+      status: { $ne: "DRAFT" },
+    }),
+    Lead.countDocuments({
+      $or: [{ sellerId: userId }, { dealerId: dealer._id }],
+    }),
+  ]);
+
+  const tradeLicenseDocument =
+    dealer.documents?.find(
+      (document) =>
+        document?.type === TRADE_LICENSE_DOCUMENT_TYPE ||
+        document?.name === TRADE_LICENSE_DOCUMENT_NAME ||
+        document?.name === "Trade Licence Certificate"
+    ) || null;
+
   return {
+    _id: dealer._id,
+    status: dealer.status,
     businessName: dealer.business?.name || "",
 
     ownerName:
@@ -657,6 +708,24 @@ export const getProfile = async (userId) => {
       dealer.user?.email ||
       "",
 
+    category:
+      dealer.business?.category || "",
+
+    description:
+      dealer.business?.description || "",
+
+    whatsapp:
+      dealer.business?.whatsapp || "",
+
+    instagram:
+      dealer.business?.instagram || "",
+
+    twitter:
+      dealer.business?.twitter || "",
+
+    facebook:
+      dealer.business?.facebook || "",
+
     location: [
       dealer.location?.address,
       dealer.location?.city,
@@ -667,6 +736,27 @@ export const getProfile = async (userId) => {
 
     website:
       dealer.business?.website || "",
+
+    address:
+      dealer.location?.address || "",
+
+    country:
+      dealer.location?.country || "",
+
+    state:
+      dealer.location?.state || "",
+
+    city:
+      dealer.location?.city || "",
+
+    mapsLink:
+      dealer.location?.mapsLink || "",
+
+    lat:
+      dealer.location?.lat ?? null,
+
+    lng:
+      dealer.location?.lng ?? null,
 
     tier:
       dealer.subscription?.planNameSnapshot ||
@@ -680,9 +770,9 @@ export const getProfile = async (userId) => {
       year: "numeric",
     }),
 
-    listingsCount: 0,
+    listingsCount,
 
-    leadsCount: 0,
+    leadsCount,
 
     isVerified:
       dealer.status === "APPROVED",
@@ -694,10 +784,28 @@ export const getProfile = async (userId) => {
       dealer.branding?.coverBannerUrl || "",
 
     documents:
-      dealer.documents || [],
+      (dealer.documents || []).map((document) => ({
+        _id: document._id,
+        name: document.name,
+        url: document.url,
+        key: document.key,
+        type: document.type || TRADE_LICENSE_DOCUMENT_TYPE,
+        status:
+          document.status ||
+          (dealer.status === "APPROVED" ? "VERIFIED" : "PENDING"),
+        uploadedAt: document.uploadedAt,
+      })),
+
+    tradeLicenseDocument,
 
     workingHours:
       dealer.hours,
+
+    locks: {
+      businessName: isApprovedDealer(dealer),
+      phone: isApprovedDealer(dealer),
+      tradeLicenseCertificate: isApprovedDealer(dealer),
+    },
   };
 };
 
@@ -716,19 +824,63 @@ export const updateProfile = async (userId, payload) => {
     throw new ApiError(404, "Dealer profile not found");
   }
 
+  if (isApprovedDealer(dealer)) {
+    const changesBusinessName =
+      payload.businessName !== undefined &&
+      payload.businessName !== dealer.business?.name;
+    const changesPhone =
+      payload.phone !== undefined &&
+      payload.phone !== dealer.business?.phone;
+
+    if (changesBusinessName || changesPhone) {
+      throw new ApiError(
+        403,
+        "Business name and mobile number cannot be changed after approval"
+      );
+    }
+  }
+
   dealer.business = {
     ...(dealer.business || {}),
-    ...(payload.businessName !== undefined && { name: payload.businessName }),
-    ...(payload.phone !== undefined && { phone: payload.phone }),
+    ...(!isApprovedDealer(dealer) &&
+      payload.businessName !== undefined && { name: payload.businessName }),
+    ...(!isApprovedDealer(dealer) &&
+      payload.phone !== undefined && { phone: payload.phone }),
+    ...(payload.category !== undefined && { category: payload.category }),
+    ...(payload.description !== undefined && { description: payload.description }),
     ...(payload.email !== undefined && { email: payload.email }),
+    ...(payload.whatsapp !== undefined && { whatsapp: payload.whatsapp }),
     ...(payload.website !== undefined && { website: payload.website }),
+    ...(payload.instagram !== undefined && { instagram: payload.instagram }),
+    ...(payload.twitter !== undefined && { twitter: payload.twitter }),
+    ...(payload.facebook !== undefined && { facebook: payload.facebook }),
   };
 
-  if (payload.location !== undefined) {
+  if (
+    payload.location !== undefined ||
+    payload.address !== undefined ||
+    payload.country !== undefined ||
+    payload.state !== undefined ||
+    payload.city !== undefined ||
+    payload.mapsLink !== undefined ||
+    payload.lat !== undefined ||
+    payload.lng !== undefined
+  ) {
     dealer.location = {
       ...(dealer.location || {}),
-      address: payload.location,
+      ...(payload.address !== undefined && { address: payload.address }),
+      ...(payload.location !== undefined && { address: payload.location }),
+      ...(payload.country !== undefined && { country: payload.country }),
+      ...(payload.state !== undefined && { state: payload.state }),
+      ...(payload.city !== undefined && { city: payload.city }),
+      ...(payload.mapsLink !== undefined && { mapsLink: payload.mapsLink }),
+      ...(payload.lat !== undefined && { lat: payload.lat }),
+      ...(payload.lng !== undefined && { lng: payload.lng }),
     };
+  }
+
+  if (payload.hours !== undefined) {
+    dealer.hours = payload.hours;
   }
 
   await dealer.save();
@@ -848,12 +1000,14 @@ export const updateLogo = async (userId, file) => {
     throw new ApiError(404, "Dealer not found");
   }
 
-  const uploaded = await uploadFile({
+  const uploaded = await replaceFile({
     file,
     folder: "dealer-logo",
+    oldKey: dealer.branding?.logoKey,
   });
 
   dealer.branding.logoUrl = uploaded.url;
+  dealer.branding.logoKey = uploaded.key;
 
   await dealer.save();
 
@@ -867,12 +1021,14 @@ export const updateCoverBanner = async (userId, file) => {
     throw new ApiError(404, "Dealer not found");
   }
 
-  const uploaded = await uploadFile({
+  const uploaded = await replaceFile({
     file,
     folder: "dealer-cover",
+    oldKey: dealer.branding?.coverBannerKey,
   });
 
   dealer.branding.coverBannerUrl = uploaded.url;
+  dealer.branding.coverBannerKey = uploaded.key;
 
   await dealer.save();
 

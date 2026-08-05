@@ -6,6 +6,10 @@ export const purchasePlanSchema = Joi.object({
     "string.length": "Invalid plan id",
     "any.required": "Plan id is required",
   }),
+  useWalletBalance: Joi.boolean()
+    .truthy("true")
+    .falsy("false")
+    .default(false),
 });
 
 export const checkActiveSubscriptionQuerySchema = Joi.object({

@@ -7,6 +7,7 @@ import User from "../user/user.model.js"; // add this import at the top
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import Lead from "../leads/lead.model.js";
 import { replaceFile } from "../../utils/fileStorage.js";
+import UserSubscription from "../userSubscription/userSubscription.model.js";
 
 const TRADE_LICENSE_DOCUMENT_NAME = "Trade License Certificate";
 const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
@@ -33,6 +34,7 @@ const assertTradeLicenseCertificate = (dealer) => {
 
 const isApprovedDealer = (dealer) =>
   String(dealer?.status || "").toUpperCase() === "APPROVED";
+
 
 export const getOrCreateDraft = async (userId) => {
 
@@ -61,119 +63,119 @@ export const getOrCreateDraft = async (userId) => {
 */
 
 export const saveDraft = async (
- userId,
- payload
-)=>{
+  userId,
+  payload
+) => {
 
-let dealer = await Dealer.findOne({
-  user: userId,
-});
+  let dealer = await Dealer.findOne({
+    user: userId,
+  });
 
-if (!dealer) {
-  throw new ApiError(404, "Dealer profile not found");
-}
-
-
-
-if(payload.business){
-
- dealer.business = {
-  ...(dealer.business || {}),
-  ...payload.business
- };
-
-}
-
-
-if(payload.branding){
-
- dealer.branding = {
-  ...(dealer.branding || {}),
-  ...payload.branding
- };
-
-}
-if(payload.documents){
-
- dealer.documents = payload.documents;
-
-}
+  if (!dealer) {
+    throw new ApiError(404, "Dealer profile not found");
+  }
 
 
 
+  if (payload.business) {
 
-if(payload.location){
+    dealer.business = {
+      ...(dealer.business || {}),
+      ...payload.business
+    };
 
- dealer.location = {
-  ...(dealer.location || {}),
-  ...payload.location
- };
-
-}
-
+  }
 
 
-if(payload.hours){
+  if (payload.branding) {
 
- dealer.hours =
- payload.hours;
+    dealer.branding = {
+      ...(dealer.branding || {}),
+      ...payload.branding
+    };
 
-}
+  }
+  if (payload.documents) {
 
+    dealer.documents = payload.documents;
 
-
-if (payload.plan) {
-  dealer.plan = {
-    ...(dealer.plan || {}),
-    ...payload.plan,
-  };
-}
-
-if (payload.selectedPlan) {
-  dealer.selectedPlan = {
-    ...(dealer.selectedPlan || {}),
-    ...payload.selectedPlan,
-  };
-}
-
-if (payload.payment) {
-  dealer.payment = {
-    ...(dealer.payment || {}),
-    ...payload.payment,
-  };
-}
+  }
 
 
 
-if(payload.currentStep){
 
- dealer.currentStep =
- payload.currentStep;
+  if (payload.location) {
 
-}
+    dealer.location = {
+      ...(dealer.location || {}),
+      ...payload.location
+    };
 
-console.log("============== SAVE DRAFT ==============");
-console.log("Incoming selectedPlan:");
-console.log(payload.selectedPlan);
-
-console.log("Dealer selectedPlan before save:");
-console.log(dealer.selectedPlan);
+  }
 
 
 
-await dealer.save();
-console.log("Dealer selectedPlan after save:");
-console.log(dealer.selectedPlan);
+  if (payload.hours) {
+
+    dealer.hours =
+      payload.hours;
+
+  }
 
 
-console.log(
- "DRAFT SAVED:",
- dealer._id,
- dealer.currentStep
-);
+
+  if (payload.plan) {
+    dealer.plan = {
+      ...(dealer.plan || {}),
+      ...payload.plan,
+    };
+  }
+
+  if (payload.selectedPlan) {
+    dealer.selectedPlan = {
+      ...(dealer.selectedPlan || {}),
+      ...payload.selectedPlan,
+    };
+  }
+
+  if (payload.payment) {
+    dealer.payment = {
+      ...(dealer.payment || {}),
+      ...payload.payment,
+    };
+  }
 
 
-return dealer;
+
+  if (payload.currentStep) {
+
+    dealer.currentStep =
+      payload.currentStep;
+
+  }
+
+  console.log("============== SAVE DRAFT ==============");
+  console.log("Incoming selectedPlan:");
+  console.log(payload.selectedPlan);
+
+  console.log("Dealer selectedPlan before save:");
+  console.log(dealer.selectedPlan);
+
+
+
+  await dealer.save();
+  console.log("Dealer selectedPlan after save:");
+  console.log(dealer.selectedPlan);
+
+
+  console.log(
+    "DRAFT SAVED:",
+    dealer._id,
+    dealer.currentStep
+  );
+
+
+  return dealer;
 
 
 };
@@ -226,24 +228,24 @@ export const submitPlan = async (
   }
 
   const dealer = await Dealer.findOne({
-  _id: dealerId,
-  user: userId,
-});
+    _id: dealerId,
+    user: userId,
+  });
 
   console.log("========== FIND DEALER DEBUG ==========");
 
-console.log({
- dealerId,
- userId,
- planId,
- durationDays
-});
+  console.log({
+    dealerId,
+    userId,
+    planId,
+    durationDays
+  });
 
 
-console.log(
- "Dealer Found:",
- dealer
-);
+  console.log(
+    "Dealer Found:",
+    dealer
+  );
 
   if (!dealer) {
     throw new ApiError(404, "Dealer draft not found");
@@ -338,9 +340,6 @@ export const processPayment = async (
     endDate.getDate() +
     dealer.selectedPlan.durationDays
   );
-
-
-
   const subscription =
     await DealerSubscription.create({
 
@@ -364,8 +363,42 @@ export const processPayment = async (
 
     });
 
+  // Auto-provision a matching UserSubscription (category BULK_LISTING)
+  // so this same "Business" plan purchase also grants real vehicle
+  // listing rights through the existing, already-tested listing
+  // engine — without touching or duplicating anything there.
+  const planDoc = await SubscriptionPlan.findById(dealer.selectedPlan.plan);
 
+  const existingBulkSubscription = await UserSubscription.findOne({
+    user: userId,
+    plan: dealer.selectedPlan.plan,
+    category: "BULK_LISTING",
+    status: "ACTIVE",
+  });
 
+  if (!existingBulkSubscription && planDoc) {
+    const newBusinessSubscription = await UserSubscription.create({
+      user: userId,
+      plan: planDoc._id,
+      category: "BULK_LISTING",
+      isAddOn: false,
+      planNameSnapshot: planDoc.planName,
+      listingDurationSnapshot: planDoc.listingDuration,
+      maxPhotosSnapshot: planDoc.maxPhotos,
+      maxVideosSnapshot: planDoc.maxVideos,
+      activeListingCountSnapshot: planDoc.activeListingCount,
+      homepageBannerSnapshot: planDoc.homepageBanner,
+      largeAdsSpaceSnapshot: planDoc.largeAdsSpace,
+      smallAdsSpaceSnapshot: planDoc.smallAdsSpace,
+      featuresSnapshot: planDoc.features,
+      pricePaid: dealer.selectedPlan.amount,
+      paymentReference: `DEALER-${subscription.subId}`,
+      status: "ACTIVE",
+    });
+    dealer.business.businessSubscriptionRef = newBusinessSubscription._id;
+  } else if (existingBulkSubscription) {
+    dealer.business.businessSubscriptionRef = existingBulkSubscription._id;
+  }
 
   /*
   |--------------------------------------------------------------------------
@@ -383,9 +416,9 @@ export const processPayment = async (
           $ne: null,
         },
       })
-      .sort({
-        createdAt: -1,
-      });
+        .sort({
+          createdAt: -1,
+        });
 
 
 
@@ -484,8 +517,7 @@ export const processPayment = async (
       "dealerProfile.businessName":
         dealer.business?.name || "",
 
-      "dealerProfile.tradeLicenseNumber":
-        dealer.business?.tradeLicenseUrl || "",
+      "dealerProfile.tradeLicenseDocumentUrl": dealer.business?.tradeLicenseUrl || "",
 
     }
   );
@@ -502,6 +534,8 @@ export const processPayment = async (
   };
 
 };
+
+
 /*
 |--------------------------------------------------------------------------
 | Status
@@ -516,7 +550,8 @@ export const getStatus = async (userId) => {
       createdAt: -1,
     })
     .populate("subscription")
-    .populate("addOnSubscriptions");
+    .populate("addOnSubscriptions")
+    .populate("business.businessSubscriptionRef");
 
   return {
     status: dealer?.status || null,
@@ -579,7 +614,7 @@ export const updateReviewStatus = async (id, status, adminUserId, { reason, note
       accountType: "DEALER",
       "dealerProfile.dealer": dealer._id,
       "dealerProfile.businessName": dealer.business?.name || "",
-      "dealerProfile.tradeLicenseNumber": dealer.business?.tradeLicenseUrl || "",
+      "dealerProfile.tradeLicenseDocumentUrl": dealer.business?.tradeLicenseUrl || "",
     });
   }
 
@@ -666,6 +701,8 @@ export const getProfile = async (userId) => {
         path: "plan",
       },
     });
+  console.log("DEALER FOUND:");
+  console.log(JSON.stringify(dealer, null, 2));
 
   if (!dealer) {
     throw new ApiError(404, "Dealer profile not found");

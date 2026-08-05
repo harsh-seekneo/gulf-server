@@ -223,8 +223,10 @@ export const listQuerySchema = Joi.object({
     "PENDING_REVIEW",
     "PUBLISHED",
     "REJECTED",
-    "EXPIRED"
+    "EXPIRED",
+    "SOLD"
   ),
+  search: Joi.string().trim().allow(""),
 });
 
 const csvText = Joi.string().trim().max(500).allow("");

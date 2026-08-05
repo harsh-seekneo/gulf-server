@@ -20,6 +20,7 @@ import {
   getBulkSessionListingsService,
   submitBulkSessionService,
   toggleBumpToTopService,
+  toggleListingSoldService,
 } from "./vehicleListing.service.js";
 
 export const searchPublicListings = asyncHandler(async (req, res) => {
@@ -126,6 +127,7 @@ export const saveListingMediaStep = asyncHandler(async (req, res) => {
     featuredImage: req.uploadedFeaturedImage || undefined,
     images: req.uploadedImages || [],
     video: req.uploadedVideo || undefined,
+    brochure: req.uploadedBrochure || undefined,
     removedImageKeys,
   });
 
@@ -170,6 +172,20 @@ export const toggleListingActive = asyncHandler(async (req, res) => {
     200,
     listing,
     `Listing ${listing.isActive ? "activated" : "deactivated"} successfully`
+  );
+});
+
+export const toggleListingSold = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await toggleListingSoldService(listingId, userId);
+
+  return ApiResponse(
+    res,
+    200,
+    listing,
+    `Listing ${listing.isSold ? "marked as sold" : "unmarked as sold"} successfully`
   );
 });
 

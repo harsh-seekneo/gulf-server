@@ -114,6 +114,7 @@ const mediaSchema = new Schema(
     featuredImage: { type: imageSchema, default: null },
     images: { type: [imageSchema], default: [] },
     video: { type: imageSchema, default: null },
+    brochure: { type: imageSchema, default: null },
   },
   { _id: false }
 );
@@ -203,6 +204,16 @@ const vehicleListingSchema = new Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+
+    isSold: {
+      type: Boolean,
+      default: false,
+    },
+
+    soldAt: {
+      type: Date,
+      default: null,
     },
 
     isBlocked: {

@@ -133,6 +133,12 @@ dealerProfile: {
     maxlength: 80,
     default: "",
   },
+
+  tradeLicenseDocumentUrl: {
+    type: String,
+    trim: true,
+    default: "",
+  },
 },
 
     password: {

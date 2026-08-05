@@ -44,6 +44,7 @@ import {
   getBulkSessionListings,
   submitBulkSession,
   toggleBumpToTop,
+  toggleListingSold,
 } from "./vehicleListing.controller.js";
 
 
@@ -131,6 +132,12 @@ router.patch(
 );
 
 router.patch(
+  "/:listingId/toggle-sold",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  toggleListingSold
+);
+
+router.patch(
   "/:listingId/draft",
   validateRequest(vehicleListingIdParamSchema, "params"),
   saveAsDraft
@@ -167,6 +174,7 @@ router.patch(
     { name: "featuredImage", maxCount: 1 },
     { name: "images", maxCount: 20 },
     { name: "video", maxCount: 1 },
+    { name: "brochure", maxCount: 1 },
   ]),
   uploadMultipleFiles({
     folder: "vehicle-listings/media",

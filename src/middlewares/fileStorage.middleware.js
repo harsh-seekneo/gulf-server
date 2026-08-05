@@ -104,6 +104,13 @@ export const uploadMultipleFiles =
         });
       }
 
+      if (files.brochure?.[0]) {
+        req.uploadedBrochure = await uploadFile({
+          file: files.brochure[0],
+          folder: `${folder}/brochures`,
+        });
+      }
+
       return next();
     } catch (error) {
       return next(error);
@@ -128,6 +135,10 @@ export const cleanupMultipleUploadsOnError = async (error, req, res, next) => {
 
   if (req.uploadedVideo?.key) {
     keysToDelete.push(req.uploadedVideo.key);
+  }
+
+  if (req.uploadedBrochure?.key) {
+    keysToDelete.push(req.uploadedBrochure.key);
   }
 
   await Promise.all(

@@ -75,6 +75,11 @@ const dealerSchema = new mongoose.Schema(
         type: String,
         default: "",
       },
+      businessSubscriptionRef: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "UserSubscription",
+        default: null,
+      },
 
       category: {
         type: String,

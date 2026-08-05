@@ -1172,9 +1172,11 @@ const stepFieldMap = {
 export const saveListingStepService = async (listingId, userId, step, data) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
 
-  if (listing.status !== "DRAFT") {
+  if (!["DRAFT", "PENDING_REVIEW", "REJECTED"].includes(listing.status)) {
     throw ApiError(400, "This listing can no longer be edited");
   }
+
+  const wasRejected = listing.status === "REJECTED";
 
   if (step === 1) {
     const category = await Category.findOne({
@@ -1212,7 +1214,62 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
     listing.currentStep = Math.min(step + 1, 11);
   }
 
-  await listing.save();
+  if (wasRejected) {
+    const session = await mongoose.startSession();
+
+    try {
+      session.startTransaction();
+
+      if (listing.subscriptionUsed) {
+        const subscription = await UserSubscription.findById(
+          listing.subscriptionUsed
+        ).session(session);
+
+        if (subscription) {
+          const maxListings = subscription.activeListingCountSnapshot;
+          const hasQuota =
+            maxListings === null ||
+            maxListings === undefined ||
+            subscription.listingsUsed < maxListings;
+
+          if (!hasQuota) {
+            throw ApiError(
+              403,
+              "Your plan has no remaining listing quota to resubmit this vehicle. Please upgrade your plan or free up a slot."
+            );
+          }
+
+          subscription.listingsUsed += 1;
+
+          if (
+            maxListings !== null &&
+            maxListings !== undefined &&
+            subscription.listingsUsed >= maxListings
+          ) {
+            subscription.status = "EXHAUSTED";
+          }
+
+          await subscription.save({ session });
+        }
+      }
+
+      listing.status = "PENDING_REVIEW";
+      listing.rejectionReason = null;
+      listing.rejectionReasonCategory = null;
+      listing.submittedAt = new Date();
+
+      await listing.save({ session });
+
+      await session.commitTransaction();
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      session.endSession();
+    }
+  } else {
+    await listing.save();
+  }
 
   return VehicleListing.findById(listing._id)
     .populate("category", "name parentCategory categoryImage vehicleFormType")
@@ -1316,9 +1373,10 @@ export const saveListingMediaStepService = async (
 ) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
 
-  if (listing.status !== "DRAFT") {
+   if (!["DRAFT", "PENDING_REVIEW", "REJECTED"].includes(listing.status)) {
     throw ApiError(400, "This listing can no longer be edited");
   }
+  const wasRejected = listing.status === "REJECTED";
 
   if (!listing.planLimitsSnapshot) {
     throw ApiError(400, "Please select a plan before uploading media");
@@ -1365,11 +1423,21 @@ export const saveListingMediaStepService = async (
     listing.media.brochure = brochure;
   }
 
-  if (listing.currentStep <= 7) {
+    if (listing.currentStep <= 7) {
     listing.currentStep = 8;
   }
 
+  // --- INSERT HERE ---
+  if (wasRejected) {
+    listing.status = "PENDING_REVIEW";
+    listing.rejectionReason = null;
+    listing.rejectionReasonCategory = null;
+    listing.submittedAt = new Date();
+  }
+  // --------------------
+
   await listing.save();
+  
 
   return VehicleListing.findById(listing._id)
     .populate("category", "name parentCategory categoryImage vehicleFormType")

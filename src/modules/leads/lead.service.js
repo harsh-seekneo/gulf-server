@@ -152,6 +152,10 @@ const getLeadList = async (filter, query = {}) => {
   const search = query.search?.trim();
   const resolvedFilter = { ...filter };
 
+  if (query.listingId) {
+    resolvedFilter.listingId = query.listingId;
+  }
+
   if (search) {
     const searchRegex = { $regex: search, $options: "i" };
     resolvedFilter.$or = [

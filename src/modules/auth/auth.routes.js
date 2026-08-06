@@ -16,6 +16,7 @@ import {
   verifyEmail,
   verifyPasswordOtp,
   verifyPhoneOtp,
+  updatePassword,
 } from "./auth.controller.js";
 
 import {
@@ -29,6 +30,7 @@ import {
   verifyEmailSchema,
   verifyPasswordOtpSchema,
   verifyPhoneOtpSchema,
+  updatePasswordSchema,
 } from "./auth.validation.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 
@@ -52,6 +54,12 @@ router.post("/user/login", validateRequest(loginUserSchema), loginUser);
 router.post("/user/refresh-token", refreshUserToken);
 
 router.post("/user/logout", logoutUser);
+router.patch(
+  "/user/update-password",
+  authenticateUser,
+  validateRequest(updatePasswordSchema),
+  updatePassword
+);
 
 router.post(
   "/user/forgot-password",

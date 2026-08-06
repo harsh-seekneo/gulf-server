@@ -16,6 +16,7 @@ import {
   verifyEmailService,
   verifyPasswordOtpService,
   verifyPhoneOtpService,
+  updatePasswordService,
 } from "./auth.service.js";
 
 const getRefreshTokenCookieOptions = () => ({
@@ -226,4 +227,13 @@ export const verifyPhoneOtp = asyncHandler(async (req, res) => {
   const result = await verifyPhoneOtpService(payload);
 
   return ApiResponse(res, 200, result, "Phone number verified successfully");
+});
+
+export const updatePassword = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const userId = req.user._id;
+
+  const result = await updatePasswordService(userId, payload);
+
+  return ApiResponse(res, 200, result, "Password updated successfully");
 });

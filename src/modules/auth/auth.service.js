@@ -697,3 +697,28 @@ export const resetPasswordService = async ({
     user: serializeUser(user),
   };
 };
+
+export const updatePasswordService = async (userId, { currentPassword, newPassword }) => {
+  const user = await User.findById(userId).select("+password");
+
+  if (!user) {
+    throw ApiError(404, "User account not found");
+  }
+
+  const isCurrentPasswordCorrect = await user.comparePassword(currentPassword);
+
+  if (!isCurrentPasswordCorrect) {
+    throw ApiError(401, "Current password is incorrect");
+  }
+
+  const isSameAsOld = await user.comparePassword(newPassword);
+
+  if (isSameAsOld) {
+    throw ApiError(400, "New password must be different from your current password");
+  }
+
+  user.password = newPassword;
+  await user.save();
+
+  return { updated: true };
+};

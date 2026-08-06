@@ -188,6 +188,11 @@ jobs:
               chmod 600 .env
 
               docker compose config --quiet
+
+              docker container prune -f || true
+              docker image prune -a -f || true
+              docker builder prune -a -f || true
+
               docker compose up -d --build --remove-orphans
 
               echo "Waiting for backend..."

@@ -21,6 +21,7 @@ import {
   submitBulkSessionService,
   toggleBumpToTopService,
   toggleListingSoldService,
+  submitSingleBulkListingService
 } from "./vehicleListing.service.js";
 
 export const searchPublicListings = asyncHandler(async (req, res) => {
@@ -229,4 +230,13 @@ export const toggleBumpToTop = asyncHandler(async (req, res) => {
     listing,
     listing.bumpToTop?.isActive ? "Bump to Top activated" : "Bump to Top removed"
   );
+});
+
+export const submitSingleBulkListing = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await submitSingleBulkListingService(listingId, userId);
+
+  return ApiResponse(res, 200, listing, "Listing submitted for review successfully");
 });

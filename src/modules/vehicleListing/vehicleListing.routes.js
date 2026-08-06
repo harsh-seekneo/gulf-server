@@ -45,6 +45,7 @@ import {
   submitBulkSession,
   toggleBumpToTop,
   toggleListingSold,
+  submitSingleBulkListing,
 } from "./vehicleListing.controller.js";
 
 
@@ -147,6 +148,12 @@ router.post(
   "/:listingId/submit",
   validateRequest(vehicleListingIdParamSchema, "params"),
   submitListing
+);
+
+router.post(
+  "/:listingId/submit-single",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  submitSingleBulkListing
 );
 
 const validateStepBody = (req, res, next) => {

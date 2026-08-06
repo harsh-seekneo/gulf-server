@@ -1,0 +1,175 @@
+name: Deploy Node Server
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to EC2
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout private repository
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        shell: bash
+        run: |
+          mkdir -p ~/.ssh
+
+          printf '%s\n' "${{ secrets.SERVER_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          ssh-keyscan -H "${{ secrets.SERVER_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Create application directory
+        shell: bash
+        run: |
+          ssh \
+            -i ~/.ssh/deploy_key \
+            -o StrictHostKeyChecking=yes \
+            "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}" \
+            "sudo mkdir -p '${{ secrets.APP_DIRECTORY }}' &&
+             sudo chown -R '${{ secrets.SERVER_USER }}':'${{ secrets.SERVER_USER }}' '${{ secrets.APP_DIRECTORY }}'"
+
+      - name: Upload project files
+        shell: bash
+        run: |
+          rsync -az --delete \
+            --exclude=".git/" \
+            --exclude=".github/" \
+            --exclude=".env" \
+            --exclude="node_modules/" \
+            --exclude="*.log" \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes" \
+            ./ \
+            "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:${{ secrets.APP_DIRECTORY }}/"
+
+      - name: Create production env file
+        shell: bash
+        env:
+          NODE_ENV: ${{ secrets.NODE_ENV }}
+          PORT: ${{ secrets.PORT }}
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          ADMIN_CREATION_SECRET: ${{ secrets.ADMIN_CREATION_SECRET }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          JWT_EXPIRES_IN: ${{ secrets.JWT_EXPIRES_IN }}
+          REFRESH_TOKEN_SECRET: ${{ secrets.REFRESH_TOKEN_SECRET }}
+          REFRESH_TOKEN_EXPIRES_IN: ${{ secrets.REFRESH_TOKEN_EXPIRES_IN }}
+          REFRESH_TOKEN_COOKIE_MAX_AGE: ${{ secrets.REFRESH_TOKEN_COOKIE_MAX_AGE }}
+          ADMIN_FRONTEND_URL: ${{ secrets.ADMIN_FRONTEND_URL }}
+          PUBLIC_FILE_BASE_URL: ${{ secrets.PUBLIC_FILE_BASE_URL }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          TAP_SECRET_KEY: ${{ secrets.TAP_SECRET_KEY }}
+          TAP_BASE_URL: ${{ secrets.TAP_BASE_URL }}
+          TAP_WEBHOOK_URL: ${{ secrets.TAP_WEBHOOK_URL }}
+          TAP_REDIRECT_URL: ${{ secrets.TAP_REDIRECT_URL }}
+          TAP_SOURCE_ID: ${{ secrets.TAP_SOURCE_ID }}
+          Payment_DEFAULT_CURRENCY: ${{ secrets.Payment_DEFAULT_CURRENCY }}
+          FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+          CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
+        run: |
+          required_variables=(
+            NODE_ENV
+            PORT
+            MONGODB_URI
+            JWT_SECRET
+            REFRESH_TOKEN_SECRET
+            ADMIN_CREATION_SECRET
+            SMTP_HOST
+            SMTP_PORT
+            SMTP_USER
+            SMTP_PASSWORD
+            AWS_ACCESS_KEY_ID
+            AWS_SECRET_ACCESS_KEY
+            S3_BUCKET_NAME
+            AWS_REGION
+            TAP_SECRET_KEY
+            TAP_BASE_URL
+            TAP_WEBHOOK_URL
+            TAP_REDIRECT_URL
+            TAP_SOURCE_ID
+            Payment_DEFAULT_CURRENCY
+            FRONTEND_URL
+            CORS_ORIGINS
+          )
+
+          for variable_name in "${required_variables[@]}"; do
+            if [ -z "${!variable_name}" ]; then
+              echo "ERROR: $variable_name secret is missing."
+              exit 1
+            fi
+          done
+
+          {
+            printf 'ENV is completed\n'"
+          } > production.env
+
+          chmod 600 production.env
+
+          scp \
+            -i ~/.ssh/deploy_key \
+            -o StrictHostKeyChecking=yes \
+            production.env \
+            "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:${{ secrets.APP_DIRECTORY }}/.env"
+
+          rm -f production.env
+
+      - name: Build and deploy container
+        shell: bash
+        run: |
+          ssh \
+            -i ~/.ssh/deploy_key \
+            -o StrictHostKeyChecking=yes \
+            "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}" << EOF
+              set -e
+
+              cd "${{ secrets.APP_DIRECTORY }}"
+
+              test -f .env || {
+                echo "ERROR: .env file is missing."
+                exit 1
+              }
+
+              chmod 600 .env
+
+              docker compose config --quiet
+              docker compose up -d --build --remove-orphans
+
+              echo "Waiting for backend..."
+              sleep 10
+
+              curl --fail --silent http://127.0.0.1:5000/health > /dev/null
+
+              docker image prune -f
+
+              echo "Deployment completed successfully."
+          EOF
+
+      - name: Show deployment status
+        if: always()
+        shell: bash
+        run: |
+          ssh \
+            -i ~/.ssh/deploy_key \
+            -o StrictHostKeyChecking=yes \
+            "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}" \
+            "cd '${{ secrets.APP_DIRECTORY }}' && docker compose ps"

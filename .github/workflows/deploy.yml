@@ -122,9 +122,42 @@ jobs:
             fi
           done
 
-          {
-            printf 'ENV is completed\n'
-          } > production.env
+           {
+            printf 'NODE_ENV=%s\n' "$NODE_ENV"
+            printf 'PORT=%s\n' "$PORT"
+            printf 'MONGO_URI=%s\n' "$MONGO_URI"
+            printf 'ADMIN_CREATION_SECRET=%s\n' "$ADMIN_CREATION_SECRET"
+
+            printf 'JWT_ACCESS_SECRET=%s\n' "$JWT_ACCESS_SECRET"
+            printf 'JWT_ACCESS_EXPIRES_IN=%s\n' "$JWT_ACCESS_EXPIRES_IN"
+            printf 'JWT_REFRESH_SECRET=%s\n' "$JWT_REFRESH_SECRET"
+            printf 'JWT_REFRESH_EXPIRES_IN=%s\n' "$JWT_REFRESH_EXPIRES_IN"
+            printf 'REFRESH_TOKEN_COOKIE_MAX_AGE=%s\n' "$REFRESH_TOKEN_COOKIE_MAX_AGE"
+
+            printf 'ADMIN_FRONTEND_URL=%s\n' "$ADMIN_FRONTEND_URL"
+            printf 'PUBLIC_FILE_BASE_URL=%s\n' "$PUBLIC_FILE_BASE_URL"
+
+            printf 'SMTP_HOST=%s\n' "$SMTP_HOST"
+            printf 'SMTP_PORT=%s\n' "$SMTP_PORT"
+            printf 'SMTP_USER=%s\n' "$SMTP_USER"
+            printf 'SMTP_PASS=%s\n' "$SMTP_PASS"
+
+            printf 'AWS_ACCESS_KEY_ID=%s\n' "$AWS_ACCESS_KEY_ID"
+            printf 'AWS_SECRET_ACCESS_KEY=%s\n' "$AWS_SECRET_ACCESS_KEY"
+            printf 'S3_BUCKET_NAME=%s\n' "$S3_BUCKET_NAME"
+            printf 'AWS_REGION=%s\n' "$AWS_REGION"
+
+            printf 'TAP_SECRET_KEY=%s\n' "$TAP_SECRET_KEY"
+            printf 'TAP_BASE_URL=%s\n' "$TAP_BASE_URL"
+            printf 'TAP_WEBHOOK_URL=%s\n' "$TAP_WEBHOOK_URL"
+            printf 'TAP_REDIRECT_URL=%s\n' "$TAP_REDIRECT_URL"
+            printf 'TAP_SOURCE_ID=%s\n' "$TAP_SOURCE_ID"
+
+            printf 'PAYMENT_DEFAULT_CURRENCY=%s\n' "$PAYMENT_DEFAULT_CURRENCY"
+
+            printf 'FRONTEND_URL=%s\n' "$FRONTEND_URL"
+            printf 'CORS_ORIGINS=%s\n' "$CORS_ORIGINS"
+            } > production.env
 
           chmod 600 production.env
 

@@ -61,7 +61,7 @@ jobs:
         env:
           NODE_ENV: ${{ secrets.NODE_ENV }}
           PORT: ${{ secrets.PORT }}
-          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          MONGO_URI: ${{ secrets.MONGO_URI }}
           ADMIN_CREATION_SECRET: ${{ secrets.ADMIN_CREATION_SECRET }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           JWT_EXPIRES_IN: ${{ secrets.JWT_EXPIRES_IN }}
@@ -90,7 +90,7 @@ jobs:
           required_variables=(
             NODE_ENV
             PORT
-            MONGODB_URI
+            MONGO_URI
             JWT_SECRET
             REFRESH_TOKEN_SECRET
             ADMIN_CREATION_SECRET

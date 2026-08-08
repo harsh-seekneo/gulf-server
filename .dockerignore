@@ -1,21 +1,18 @@
 node_modules
-npm-debug.log
+.next
+dist
+build
+coverage
 
 .git
-.gitignore
 .github
 
 .env
 .env.local
-.env.development
 .env.production
-.env.test
+.env.development
 
-coverage
-dist
-build
+
 
 .vscode
 .idea
-
-README.md

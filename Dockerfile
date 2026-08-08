@@ -4,13 +4,11 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-COPY package.json package-lock.json ./
+COPY --chown=node:node package.json package-lock.json ./
 
 RUN npm ci --omit=dev && npm cache clean --force
 
-COPY . .
-
-RUN chown -R node:node /app
+COPY --chown=node:node . .
 
 USER node
 

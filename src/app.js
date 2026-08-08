@@ -94,6 +94,7 @@ app.use(
 "/api/v1/dealer/dashboard",
   dealerDashboardRoutes
 );
+
 app.use(errorHandler);
 
 export default app;

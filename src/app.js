@@ -95,6 +95,7 @@ app.use(
   dealerDashboardRoutes
 );
 
+
 app.use(errorHandler);
 
 export default app;

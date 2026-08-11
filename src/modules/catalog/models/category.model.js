@@ -38,7 +38,7 @@ const categorySchema = new Schema(
 
     vehicleFormType: {
       type: String,
-      enum: ["CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE"],
+      enum: ["CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE", "BUGGY", "CARAVAN", "SPECIAL_NUMBER"],
       default: null,
     },
 

@@ -32,6 +32,18 @@ const vehicleInfoSchema = new Schema(
     images360: { type: [{ url: String, key: String }], default: [] },
     companyName: { type: String, trim: true, default: null },
     hasLoanOption: { type: Boolean, default: false },
+    sellerType: { type: String, enum: ["Individual", "Business"], default: null },
+    googleMapLink: { type: String, trim: true, default: null },
+    contactEmail: { type: String, trim: true, lowercase: true, default: null },
+    mileageMetric: { type: String, enum: ["KM", "ENGINE_HOURS"], default: "KM" },
+
+    // Special Number — plate-specific fields
+    plateNumber: { type: String, trim: true, default: null },
+    plateType: { type: String, trim: true, default: null },
+    plateCategory: { type: String, trim: true, default: null },
+    platePrefix: { type: String, trim: true, default: null },
+    numberPattern: { type: String, trim: true, default: null },
+    numberOfDigits: { type: String, trim: true, default: null },
   },
   {
     _id: false,
@@ -113,6 +125,7 @@ const mediaSchema = new Schema(
   {
     featuredImage: { type: imageSchema, default: null },
     images: { type: [imageSchema], default: [] },
+    secondaryImages: { type: [imageSchema], default: [] },
     video: { type: imageSchema, default: null },
     brochure: { type: imageSchema, default: null },
   },
@@ -124,6 +137,7 @@ const locationSchema = new Schema(
     country: { type: String, trim: true, default: null },
     governorate: { type: String, trim: true, default: null },
     city: { type: String, trim: true, default: null },
+    area: { type: String, trim: true, default: null },
     showPhoneNumber: { type: Boolean, default: true },
     showWhatsappNumber: { type: Boolean, default: true },
   },
@@ -244,7 +258,7 @@ const vehicleListingSchema = new Schema(
     category: { type: Schema.Types.ObjectId, ref: "Category", default: null },
 
     // Step 2
-    listingType: { type: String, enum: ["SALE", "RENT"], default: null },
+    listingType: { type: String, enum: ["SALE", "RENT", "AUCTION"], default: null },
     condition: { type: String, enum: ["NEW", "USED", "CERTIFIED"], default: null },
 
     // Step 3

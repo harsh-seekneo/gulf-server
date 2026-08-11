@@ -2127,7 +2127,7 @@ export const saveListingPlanStepService = async (
 export const saveListingMediaStepService = async (
   listingId,
   userId,
-  { featuredImage, images = [], video, brochure, removedImageKeys = [] }
+  { featuredImage, images = [], secondaryImages = [], video, brochure, removedImageKeys = [] }
 ) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
 
@@ -2172,6 +2172,7 @@ export const saveListingMediaStepService = async (
   }
 
   listing.media.images = [...remainingExistingImages, ...images];
+  listing.media.secondaryImages = [...(listing.media.secondaryImages || []), ...secondaryImages];
 
   if (video !== undefined) {
     listing.media.video = video;
@@ -2228,7 +2229,9 @@ export const submitListingService = async (listingId, userId) => {
       _id: listingId,
       owner: userId,
       isDeleted: false,
-    }).session(session);
+    })
+      .populate("category", "vehicleFormType")
+      .session(session);
 
     if (!listing) {
       throw ApiError(404, "Listing not found");
@@ -2238,12 +2241,17 @@ export const submitListingService = async (listingId, userId) => {
       throw ApiError(400, "This listing has already been submitted");
     }
 
+    // Brand/Model aren't a meaningful concept for every category
+    // (e.g. a Special Number plate has no manufacturer) — so this
+    // check is skipped for categories whose config doesn't require it.
+    const skipsBrandRequirement = listing.category?.vehicleFormType === "SPECIAL_NUMBER";
+
     const requiredChecks = [
       [listing.category, "Category is required"],
       [listing.listingType, "Listing type is required"],
       [listing.subscriptionUsed, "A plan must be selected"],
       [listing.vehicleInfo?.title, "Vehicle title is required"],
-      [listing.vehicleInfo?.brand, "Brand is required"],
+      ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
       [listing.pricing?.price, "Price is required"],
       [listing.location?.country, "Location is required"],
       [listing.media?.featuredImage, "Featured image is required"],

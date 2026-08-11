@@ -72,14 +72,15 @@ export const step1Schema = Joi.object({
 
 // Step 2 — Listing Type
 export const step2Schema = Joi.object({
-  listingType: Joi.string().valid("SALE", "RENT").required().messages({
+  listingType: Joi.string().valid("SALE", "RENT", "AUCTION").required().messages({
     "any.required": "Listing type is required",
-    "any.only": "Listing type must be SALE or RENT",
+    "any.only": "Listing type must be SALE, RENT or AUCTION",
   }),
-  condition: Joi.string().valid("NEW", "USED", "CERTIFIED").required().messages({
-    "any.required": "Vehicle condition is required",
-    "any.only": "Condition must be NEW, USED or CERTIFIED",
-  }),
+  // Condition is optional at the schema level — categories without
+  // a meaningful "condition" concept (e.g. Special Number plates)
+  // simply never send it. Frontend config decides per-category
+  // whether the field is shown/required in the UI.
+  condition: Joi.string().valid("NEW", "USED", "CERTIFIED").allow(null, ""),
 });
 
 // Step 3 — Plan selection
@@ -138,6 +139,20 @@ export const step4Schema = Joi.object({
   description: Joi.string().trim().max(2000).allow("", null),
   companyName: Joi.string().trim().max(150).allow("", null),
   hasLoanOption: Joi.boolean(),
+  sellerType: Joi.string().valid("Individual", "Business").allow("", null),
+  googleMapLink: Joi.string().trim().uri().allow("", null).messages({
+    "string.uri": "Please enter a valid URL",
+  }),
+  contactEmail: Joi.string().trim().email().allow("", null).messages({
+    "string.email": "Please enter a valid email address",
+  }),
+  mileageMetric: Joi.string().valid("KM", "ENGINE_HOURS").allow("", null),
+  plateNumber: Joi.string().trim().max(20).allow("", null),
+  plateType: Joi.string().trim().allow("", null),
+  plateCategory: Joi.string().trim().allow("", null),
+  platePrefix: Joi.string().trim().max(10).allow("", null),
+  numberPattern: Joi.string().trim().allow("", null),
+  numberOfDigits: Joi.string().trim().allow("", null),
 })
   .unknown(true)
   .min(1);
@@ -191,6 +206,7 @@ export const step8Schema = Joi.object({
     "any.required": "Governorate/State is required",
   }),
   city: Joi.string().trim().required().messages({ "any.required": "City/Area is required" }),
+  area: Joi.string().trim().allow("", null),
   showPhoneNumber: Joi.boolean().default(true),
   showWhatsappNumber: Joi.boolean().default(true),
 });

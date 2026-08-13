@@ -86,7 +86,6 @@ export const createCategorySchema = Joi.object({
   status: statusSchema.default("ACTIVE"),
 
 });
-
 export const updateCategorySchema = Joi.object({
   name: Joi.string().trim().min(2).max(100),
   vehicleFormType: Joi.string()

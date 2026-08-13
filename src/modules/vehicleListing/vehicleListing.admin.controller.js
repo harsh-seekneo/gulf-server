@@ -88,4 +88,3 @@ export const createListingByAdmin = asyncHandler(async (req, res) => {
 
   return ApiResponse(res, 201, listing, "Listing created and published successfully");
 });
-

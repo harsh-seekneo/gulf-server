@@ -6,7 +6,6 @@ const allowedVideoTypes = ["video/mp4", "video/quicktime", "video/webm"];
 const allowedBrochureTypes = ["application/pdf"];
 
 const storage = multer.memoryStorage();
-
 const fileFilter = (req, file, callback) => {
   if (file.fieldname === "video") {
     if (!allowedVideoTypes.includes(file.mimetype)) {

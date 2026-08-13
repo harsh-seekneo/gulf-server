@@ -173,7 +173,6 @@ router.patch(
   validateStepBody,
   saveListingStep
 );
-
 router.patch(
   "/:listingId/media",
   validateRequest(vehicleListingIdParamSchema, "params"),

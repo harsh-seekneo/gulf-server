@@ -134,7 +134,6 @@ export const cleanupMultipleUploadsOnError = async (error, req, res, next) => {
   if (req.uploadedFeaturedImage?.key) {
     keysToDelete.push(req.uploadedFeaturedImage.key);
   }
-
   if (req.uploadedImages?.length) {
     keysToDelete.push(...req.uploadedImages.map((image) => image.key).filter(Boolean));
   }

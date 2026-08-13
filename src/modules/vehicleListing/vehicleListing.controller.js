@@ -132,7 +132,6 @@ export const saveListingMediaStep = asyncHandler(async (req, res) => {
     brochure: req.uploadedBrochure || undefined,
     removedImageKeys,
   });
-
   return ApiResponse(res, 200, listing, "Media saved successfully");
 });
 

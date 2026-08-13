@@ -210,7 +210,6 @@ export const step8Schema = Joi.object({
   showPhoneNumber: Joi.boolean().default(true),
   showWhatsappNumber: Joi.boolean().default(true),
 });
-
 // Step 9 — Pricing
 export const step9Schema = Joi.object({
   price: Joi.number().min(0).required().messages({

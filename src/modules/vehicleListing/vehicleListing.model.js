@@ -36,7 +36,6 @@ const vehicleInfoSchema = new Schema(
     googleMapLink: { type: String, trim: true, default: null },
     contactEmail: { type: String, trim: true, lowercase: true, default: null },
     mileageMetric: { type: String, enum: ["KM", "ENGINE_HOURS"], default: "KM" },
-
     // Special Number — plate-specific fields
     plateNumber: { type: String, trim: true, default: null },
     plateType: { type: String, trim: true, default: null },

@@ -2586,7 +2586,6 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
     session.endSession();
   }
 };
-
 export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptionId) => {
   const listing = await VehicleListing.findOne({
     _id: listingId,

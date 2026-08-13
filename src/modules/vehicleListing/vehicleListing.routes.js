@@ -50,6 +50,7 @@ import {
   submitBulkSession,
   toggleBumpToTop,
   toggleListingSold,
+  submitSingleBulkListing,
 } from "./vehicleListing.controller.js";
 
 
@@ -167,6 +168,12 @@ router.post(
   submitListing
 );
 
+router.post(
+  "/:listingId/submit-single",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  submitSingleBulkListing
+);
+
 const validateStepBody = (req, res, next) => {
   const step = Number(req.params.step);
   const schema = stepSchemaMap[step];
@@ -184,13 +191,13 @@ router.patch(
   validateStepBody,
   saveListingStep
 );
-
 router.patch(
   "/:listingId/media",
   validateRequest(vehicleListingIdParamSchema, "params"),
   uploadVehicleMedia.fields([
     { name: "featuredImage", maxCount: 1 },
     { name: "images", maxCount: 20 },
+    { name: "secondaryImages", maxCount: 20 },
     { name: "video", maxCount: 1 },
     { name: "brochure", maxCount: 1 },
   ]),

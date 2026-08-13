@@ -37,7 +37,8 @@ import dealerDashboardRoutes from "./modules/dealerDashboard/dealerDashboard.rou
 import leadRoutes from "./modules/leads/lead.routes.js";
 import dealerLeadRoutes from "./modules/leads/lead.dealer.routes.js";
 import adminLeadRoutes from "./modules/leads/lead.admin.routes.js";
-
+import contactUsRoutes from "./modules/contactUs/contactUs.routes.js";
+import contactUsPublicRoutes from "./modules/contactUs/contactUs.public.routes.js";
 
 const app = express();
 
@@ -87,6 +88,8 @@ app.use("/api/v1/admin/leads", adminLeadRoutes);
 app.use("/api/v1/catalog", catalogPublicRoutes);
 app.use("/api/v1/admin/vehicle-listings", vehicleListingAdminRoutes);
 app.use("/api/v1/admin/wallets", walletAdminRoutes);
+app.use("/api/v1/admin/contact-us", contactUsRoutes);
+app.use("/api/v1/contact-us", contactUsPublicRoutes);
 // This must always be last.
 app.use("/api/v1/dealer/leads", dealerLeadRoutes);
 app.use("/api/v1/dealer/advertisements", advertisementDealerRoutes);

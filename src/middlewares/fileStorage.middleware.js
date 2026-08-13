@@ -97,6 +97,12 @@ export const uploadMultipleFiles =
         );
       }
 
+      if (files.secondaryImages?.length) {
+        req.uploadedSecondaryImages = await Promise.all(
+          files.secondaryImages.map((file) => uploadFile({ file, folder }))
+        );
+      }
+
       if (files.video?.[0]) {
         req.uploadedVideo = await uploadFile({
           file: files.video[0],
@@ -128,9 +134,12 @@ export const cleanupMultipleUploadsOnError = async (error, req, res, next) => {
   if (req.uploadedFeaturedImage?.key) {
     keysToDelete.push(req.uploadedFeaturedImage.key);
   }
-
   if (req.uploadedImages?.length) {
     keysToDelete.push(...req.uploadedImages.map((image) => image.key).filter(Boolean));
+  }
+
+  if (req.uploadedSecondaryImages?.length) {
+    keysToDelete.push(...req.uploadedSecondaryImages.map((image) => image.key).filter(Boolean));
   }
 
   if (req.uploadedVideo?.key) {

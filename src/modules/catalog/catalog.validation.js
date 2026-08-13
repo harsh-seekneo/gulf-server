@@ -58,7 +58,7 @@ export const createCategorySchema = Joi.object({
   }),
 
   vehicleFormType: Joi.string()
-    .valid("CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE")
+    .valid("CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE", "BUGGY", "CARAVAN", "SPECIAL_NUMBER")
     .when("parentCategory", {
       is: "VEHICLE",
       then: Joi.required(),
@@ -86,11 +86,10 @@ export const createCategorySchema = Joi.object({
   status: statusSchema.default("ACTIVE"),
 
 });
-
 export const updateCategorySchema = Joi.object({
   name: Joi.string().trim().min(2).max(100),
   vehicleFormType: Joi.string()
-    .valid("CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE")
+    .valid("CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE", "BUGGY", "CARAVAN", "SPECIAL_NUMBER")
     .when("parentCategory", {
       is: "VEHICLE",
       then: Joi.required(),

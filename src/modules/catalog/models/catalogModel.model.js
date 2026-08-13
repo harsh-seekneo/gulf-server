@@ -10,7 +10,6 @@ const CatalogModelSchema = new Schema(
       trim: true,
       maxlength: 100,
     },
-
     category: {
       type: Schema.Types.ObjectId,
       ref: "Category",

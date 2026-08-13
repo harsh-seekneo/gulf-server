@@ -2520,7 +2520,7 @@ export const saveListingPlanStepService = async (
 export const saveListingMediaStepService = async (
   listingId,
   userId,
-  { featuredImage, images = [], video, brochure, removedImageKeys = [] }
+  { featuredImage, images = [], secondaryImages = [], video, brochure, removedImageKeys = [] }
 ) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
 
@@ -2565,6 +2565,7 @@ export const saveListingMediaStepService = async (
   }
 
   listing.media.images = [...remainingExistingImages, ...images];
+  listing.media.secondaryImages = [...(listing.media.secondaryImages || []), ...secondaryImages];
 
   if (video !== undefined) {
     listing.media.video = video;
@@ -2623,7 +2624,9 @@ export const submitListingService = async (listingId, userId) => {
       _id: listingId,
       owner: userId,
       isDeleted: false,
-    }).session(session);
+    })
+      .populate("category", "vehicleFormType")
+      .session(session);
 
     if (!listing) {
       throw ApiError(404, "Listing not found");
@@ -2633,12 +2636,17 @@ export const submitListingService = async (listingId, userId) => {
       throw ApiError(400, "This listing has already been submitted");
     }
 
+    // Brand/Model aren't a meaningful concept for every category
+    // (e.g. a Special Number plate has no manufacturer) — so this
+    // check is skipped for categories whose config doesn't require it.
+    const skipsBrandRequirement = listing.category?.vehicleFormType === "SPECIAL_NUMBER";
+
     const requiredChecks = [
       [listing.category, "Category is required"],
       [listing.listingType, "Listing type is required"],
       [listing.subscriptionUsed, "A plan must be selected"],
       [listing.vehicleInfo?.title, "Vehicle title is required"],
-      [listing.vehicleInfo?.brand, "Brand is required"],
+      ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
       [listing.pricing?.price, "Price is required"],
       [listing.location?.country, "Location is required"],
       [listing.media?.featuredImage, "Featured image is required"],
@@ -2734,10 +2742,32 @@ export const submitListingService = async (listingId, userId) => {
 |--------------------------------------------------------------------------
 */
 export const deleteDraftListingService = async (listingId, userId) => {
-  const listing = await findOwnedDraftOrFail(listingId, userId);
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    owner: userId,
+    isDeleted: false,
+  });
 
-  if (listing.status !== "DRAFT") {
-    throw ApiError(400, "Only draft listings can be deleted");
+  if (!listing) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  if (!["DRAFT", "PENDING_REVIEW", "PUBLISHED", "REJECTED"].includes(listing.status)) {
+    throw ApiError(400, "This listing cannot be deleted");
+  }
+
+  if (listing.status === "PENDING_REVIEW" && listing.subscriptionUsed) {
+    const subscription = await UserSubscription.findById(listing.subscriptionUsed);
+
+    if (subscription && subscription.listingsUsed > 0) {
+      subscription.listingsUsed -= 1;
+
+      if (subscription.status === "EXHAUSTED") {
+        subscription.status = "ACTIVE";
+      }
+
+      await subscription.save();
+    }
   }
 
   listing.isDeleted = true;
@@ -2945,7 +2975,10 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
 
     for (const draft of drafts) {
       if (!draft.vehicleInfo?.title) {
-        throw ApiError(400, `A draft listing is missing a vehicle title`);
+        throw ApiError(
+          400,
+          `Draft listing #${draft.listingId} is missing a vehicle title. Please complete or delete it before submitting.`
+        );
       }
       if (!draft.pricing?.price) {
         throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a price`);
@@ -2986,7 +3019,6 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
     session.endSession();
   }
 };
-
 export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptionId) => {
   const listing = await VehicleListing.findOne({
     _id: listingId,
@@ -3038,4 +3070,74 @@ export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptio
   await listing.save();
 
   return listing;
+};
+
+export const submitSingleBulkListingService = async (listingId, userId) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const listing = await VehicleListing.findOne({
+      _id: listingId,
+      owner: userId,
+      isBulkListing: true,
+      status: "DRAFT",
+      isDeleted: false,
+    }).session(session);
+
+    if (!listing) {
+      throw ApiError(404, "Draft listing not found");
+    }
+
+    if (!listing.vehicleInfo?.title) {
+      throw ApiError(400, "Vehicle title is required before submitting");
+    }
+    if (!listing.pricing?.price) {
+      throw ApiError(400, "Price is required before submitting");
+    }
+    if (!listing.media?.featuredImage) {
+      throw ApiError(400, "Featured image is required before submitting");
+    }
+    if (!listing.location?.country) {
+      throw ApiError(400, "Location is required before submitting");
+    }
+
+    const subscription = await UserSubscription.findById(listing.subscriptionUsed).session(session);
+
+    if (!subscription || subscription.status !== "ACTIVE") {
+      throw ApiError(400, "Your plan is no longer active");
+    }
+
+    const maxListings = subscription.activeListingCountSnapshot;
+    const hasQuota =
+      maxListings === null || maxListings === undefined || subscription.listingsUsed < maxListings;
+
+    if (!hasQuota) {
+      throw ApiError(403, "Your plan has no remaining listing quota");
+    }
+
+    subscription.listingsUsed += 1;
+
+    if (maxListings !== null && maxListings !== undefined && subscription.listingsUsed >= maxListings) {
+      subscription.status = "EXHAUSTED";
+    }
+
+    await subscription.save({ session });
+
+    listing.status = "PENDING_REVIEW";
+    listing.submittedAt = new Date();
+    listing.currentStep = 11;
+
+    await listing.save({ session });
+
+    await session.commitTransaction();
+
+    return listing;
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
 };

@@ -4,6 +4,10 @@ import User from "../user/user.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import Lead from "./lead.model.js";
 import ApiError from "../../utils/ApiError.js";
+import {
+  notifySafely,
+  sendLeadNotification,
+} from "../notifications/notification.service.js";
 
 const LEAD_SERVICE_COUNTRIES = [
   {
@@ -271,9 +275,12 @@ export const createLeadService = async (buyer, listingId, payload) => {
       });
     }
 
-    return mapLead(
-      await populateLeadQuery(Lead.findById(lead._id)).lean(),
+    await notifySafely(
+      () => sendLeadNotification({ leadId: lead._id }),
+      "notification:leads:created"
     );
+
+    return mapLead(await populateLeadQuery(Lead.findById(lead._id)).lean());
   }
 
   let lead;
@@ -314,9 +321,12 @@ export const createLeadService = async (buyer, listingId, payload) => {
     }
   }
 
-  return mapLead(
-    await populateLeadQuery(Lead.findById(lead._id)).lean(),
+  await notifySafely(
+    () => sendLeadNotification({ leadId: lead._id }),
+    "notification:leads:upserted"
   );
+
+  return mapLead(await populateLeadQuery(Lead.findById(lead._id)).lean());
 };
 
 export const getSentLeadsService = (buyer, query) => {
@@ -405,9 +415,12 @@ export const createSellerLeadService = async (buyer, sellerId, payload) => {
 
   const lead = await Lead.create(leadPayload);
 
-  return mapLead(
-    await populateLeadQuery(Lead.findById(lead._id)).lean(),
+  await notifySafely(
+    () => sendLeadNotification({ leadId: lead._id }),
+    "notification:leads:seller-profile"
   );
+
+  return mapLead(await populateLeadQuery(Lead.findById(lead._id)).lean());
 };
 
 export const getAdminListingLeadsService = async (query = {}) => {

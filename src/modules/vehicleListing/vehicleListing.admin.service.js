@@ -8,6 +8,10 @@ import {
   sendVehicleApprovalEmail,
   sendVehicleRejectionEmail,
 } from "../../utils/reviewNotification.email.js";
+import {
+  notifySafely,
+  sendListingReviewNotification,
+} from "../notifications/notification.service.js";
 
 const populateListingRefs = (query) => {
   return query
@@ -17,6 +21,20 @@ const populateListingRefs = (query) => {
     .populate("owner", "fullName email phone countryCode accountType isActive")
     .populate("reviewedBy", "name email")
     .populate("blockedBy", "name email");
+};
+
+const getListingDurationDays = (listing) => {
+  const duration = listing.planLimitsSnapshot?.listingDurationSnapshot;
+
+  if (!duration) {
+    return null;
+  }
+
+  const durationDays = Number(String(duration).match(/\d+/)?.[0]);
+
+  return Number.isFinite(durationDays) && durationDays > 0
+    ? durationDays
+    : null;
 };
 
 /*
@@ -169,6 +187,12 @@ export const approveListingService = async (listingId, adminId) => {
   listing.status = "PUBLISHED";
   
   listing.publishedAt = new Date();
+  const durationDays = getListingDurationDays(listing);
+  listing.expiresAt = durationDays
+    ? new Date(
+        listing.publishedAt.getTime() + durationDays * 24 * 60 * 60 * 1000
+      )
+    : listing.expiresAt;
   listing.reviewedBy = adminId;
   listing.reviewedAt = new Date();
   listing.rejectionReason = null;
@@ -182,6 +206,15 @@ export const approveListingService = async (listingId, adminId) => {
     user: reviewedListing.owner,
     listing: reviewedListing,
   });
+
+  await notifySafely(
+    () =>
+      sendListingReviewNotification({
+        listingId: reviewedListing._id,
+        status: "PUBLISHED",
+      }),
+    "notification:listings:approved"
+  );
 
   return reviewedListing;
 };
@@ -262,6 +295,16 @@ export const rejectListingService = async (
       reason: rejectionReasonCategory,
       note: rejectionReason,
     });
+
+    await notifySafely(
+      () =>
+        sendListingReviewNotification({
+          listingId: reviewedListing._id,
+          status: "REJECTED",
+          reason: rejectionReason,
+        }),
+      "notification:listings:rejected"
+    );
 
     return reviewedListing;
   } catch (error) {

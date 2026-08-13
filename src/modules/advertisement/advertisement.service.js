@@ -14,6 +14,11 @@ import {
   sendAdvertisementApprovalEmail,
   sendAdvertisementRejectionEmail,
 } from "../../utils/reviewNotification.email.js";
+import {
+  notifySafely,
+  sendAdvertisementStatusNotification,
+  sendRefundProcessedNotification,
+} from "../notifications/notification.service.js";
 
 const escapeRegex = (value = "") => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -705,6 +710,15 @@ export const updateAdvertisementService = async (
 
   await advertisement.save();
 
+  await notifySafely(
+    () =>
+      sendAdvertisementStatusNotification({
+        advertisementId: advertisement._id,
+        status: "ACTIVE",
+      }),
+    "notification:advertisements:approved"
+  );
+
   return attachCategoryLabel(advertisement.toObject());
 };
 
@@ -803,12 +817,30 @@ export const rejectAdvertisementService = async ({
       });
     }
 
+    await notifySafely(
+      () =>
+        sendAdvertisementStatusNotification({
+          advertisementId: advertisement._id,
+          status: "REJECTED",
+          reason: rejectionReason,
+        }),
+      "notification:advertisements:rejected"
+    );
+
     if (walletRefund) {
       response.walletRefund = {
         amount: walletRefund.transaction.amount,
         transactionId: walletRefund.transaction.transactionId,
         alreadyProcessed: walletRefund.alreadyProcessed,
       };
+
+      await notifySafely(
+        () =>
+          sendRefundProcessedNotification({
+            transactionId: walletRefund.transaction._id,
+          }),
+        "notification:wallet:advertisement-refund"
+      );
     }
 
     return response;

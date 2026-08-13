@@ -68,6 +68,43 @@ export const authenticateAdmin = asyncHandler(async (req, res, next) => {
   }
 });
 
+export const optionalAuthenticateAdmin = asyncHandler(async (req, res, next) => {
+  const accessToken = getAccessToken(req);
+
+  if (!accessToken || req.auth?.accountType) {
+    return next();
+  }
+
+  let decodedToken;
+
+  try {
+    decodedToken = jwt.verify(accessToken, process.env.JWT_ACCESS_SECRET);
+  } catch {
+    return next();
+  }
+
+  if (decodedToken.accountType !== "ADMIN") {
+    return next();
+  }
+
+  const admin = await Admin.findById(decodedToken.adminId).select(
+    "name email role isActive"
+  );
+
+  if (!admin || !admin.isActive) {
+    return next();
+  }
+
+  req.admin = admin;
+  req.auth = {
+    adminId: admin._id,
+    role: admin.role,
+    accountType: "ADMIN",
+  };
+
+  return next();
+});
+
 export const authorizeAdminRoles = (...allowedRoles) => {
   return (req, res, next) => {
     try {

@@ -22,6 +22,11 @@ import {
   retrieveTapCharge,
   verifyTapWebhookHash,
 } from "./providers/tap.provider.js";
+import {
+  notifySafely,
+  sendAdvertisementSubmittedNotification,
+  sendPaymentStatusNotification,
+} from "../notifications/notification.service.js";
 
 const PAYMENT_EXPIRY_MINUTES = 30;
 const SUCCESSFUL_TAP_STATUSES = new Set(["CAPTURED"]);
@@ -223,6 +228,27 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
       await lockedIntent.save({ session });
       await session.commitTransaction();
 
+      await notifySafely(
+        () =>
+          sendPaymentStatusNotification({
+            userId: lockedIntent.user,
+            status: "SUCCESSFUL",
+            purpose: lockedIntent.purpose,
+            targetId: advertisement._id,
+            amount: lockedIntent.amount,
+            link: `/profile/advertisements/${advertisement._id}`,
+          }),
+        "notification:payments:advertisement-success"
+      );
+
+      await notifySafely(
+        () =>
+          sendAdvertisementSubmittedNotification({
+            advertisementId: advertisement._id,
+          }),
+        "notification:advertisements:submitted"
+      );
+
       return lockedIntent;
     }
 
@@ -235,6 +261,19 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
         session,
       });
       await session.commitTransaction();
+
+      await notifySafely(
+        () =>
+          sendPaymentStatusNotification({
+            userId: lockedIntent.user,
+            status: "FAILED",
+            purpose: lockedIntent.purpose,
+            targetId: advertisement._id,
+            amount: lockedIntent.amount,
+            link: `/profile/advertisements/${advertisement._id}`,
+          }),
+        "notification:payments:advertisement-failed"
+      );
 
       return lockedIntent;
     }
@@ -302,6 +341,27 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
     await advertisement.save({ session });
     await paymentIntent.save({ session });
     await session.commitTransaction();
+
+    await notifySafely(
+      () =>
+        sendPaymentStatusNotification({
+          userId: paymentIntent.user,
+          status: "SUCCESSFUL",
+          purpose: paymentIntent.purpose,
+          targetId: advertisement._id,
+          amount: paymentIntent.amount,
+          link: `/profile/advertisements/${advertisement._id}`,
+        }),
+      "notification:payments:wallet-advertisement-success"
+    );
+
+    await notifySafely(
+      () =>
+        sendAdvertisementSubmittedNotification({
+          advertisementId: advertisement._id,
+        }),
+      "notification:advertisements:wallet-submitted"
+    );
 
     return paymentIntent;
   } catch (error) {
@@ -509,6 +569,21 @@ export const initiateAdvertisementPaymentService = async ({
       }
 
       await releaseSession.commitTransaction();
+
+      if (failedIntent) {
+        await notifySafely(
+          () =>
+            sendPaymentStatusNotification({
+              userId: failedIntent.user,
+              status: "FAILED",
+              purpose: failedIntent.purpose,
+              targetId: advertisement._id,
+              amount: failedIntent.amount,
+              link: `/profile/advertisements/${advertisement._id}`,
+            }),
+          "notification:payments:advertisement-init-failed"
+        );
+      }
     } catch (releaseError) {
       await releaseSession.abortTransaction();
       console.error("[payment.service.js: release failed payment]", releaseError);

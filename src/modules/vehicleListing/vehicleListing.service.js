@@ -9,6 +9,12 @@ import ApiError from "../../utils/ApiError.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
 import VehicleListing, { ViewLog } from "./vehicleListing.model.js";
+import {
+  notifySafely,
+  sendListingLimitReachedNotification,
+  sendListingSubmittedNotification,
+  sendNotificationToUser,
+} from "../notifications/notification.service.js";
 
 const SEARCH_CATEGORY_CONFIG = {
   cars: {
@@ -163,6 +169,25 @@ const getSortForSearch = (sort) => {
 
 const featuredAddOnRegex = /(featured|homepage)/i;
 const bumpAddOnRegex = /bump/i;
+const VIEW_DEDUPE_WINDOW_MS = 60 * 60 * 1000;
+
+const toObjectId = (value) => {
+  if (!value) return null;
+  if (value instanceof mongoose.Types.ObjectId) return value;
+  if (mongoose.Types.ObjectId.isValid(value)) return new mongoose.Types.ObjectId(value);
+  return null;
+};
+
+const sameObjectId = (left, right) => {
+  if (!left || !right) return false;
+  return String(left) === String(right);
+};
+
+const getVisitorKey = ({ userId, ip } = {}) => {
+  if (userId) return "";
+
+  return String(ip || "").trim();
+};
 
 export const mapPublicListing = (listing) => {
 
@@ -930,7 +955,8 @@ export const searchPublicListingsService = async (query, userId = null) => {
   };
 };
 
-export const getPublicListingByIdService = async (listingId, userId = null) => {
+export const getPublicListingByIdService = async (listingId, viewContext = {}) => {
+  const userId = viewContext?.userId || null;
   const [listing] = await VehicleListing.aggregate([
     {
       $match: {
@@ -1002,6 +1028,12 @@ export const getPublicListingByIdService = async (listingId, userId = null) => {
 
   if (!listing) {
     throw ApiError(404, "Listing not found");
+  }
+
+  const viewResult = await recordListingView(listing, viewContext);
+
+  if (viewResult?.counted) {
+    listing.viewCount = Number(listing.viewCount || 0) + 1;
   }
 
   return listing;
@@ -1503,22 +1535,382 @@ export const getListingByIdService = async (listingId, userId) => {
 | and logs a ViewLog row so the dealer dashboard chart has real data.
 |--------------------------------------------------------------------------
 */
-const recordListingView = async (listing) => {
-  await VehicleListing.updateOne(
-    { _id: listing._id },
-    { $inc: { viewCount: 1 } }
-  );
-
-  const ownerId = listing.owner?._id || listing.owner;
-  if (!ownerId) return;
-
-  const dealer = await Dealer.findOne({ user: ownerId });
-  if (dealer) {
-    await ViewLog.create({
-      listingId: listing._id,
-      dealerId: dealer._id,
-    });
+const recordListingView = async (listing, viewContext = {}) => {
+  if (!listing?._id || viewContext.accountType === "ADMIN") {
+    return { counted: false, reason: "not_countable_actor" };
   }
+
+  const listingObjectId = toObjectId(listing._id);
+  const userObjectId = toObjectId(viewContext.userId);
+  const ownerObjectId = toObjectId(listing.owner?._id || listing.owner);
+
+  if (userObjectId && ownerObjectId && sameObjectId(userObjectId, ownerObjectId)) {
+    return { counted: false, reason: "owner_view" };
+  }
+
+  const visitorKey = getVisitorKey(viewContext);
+
+  if (!userObjectId && !visitorKey) {
+    return { counted: false, reason: "missing_viewer" };
+  }
+
+  const oneHourAgo = new Date(Date.now() - VIEW_DEDUPE_WINDOW_MS);
+  const duplicateMatch = {
+    listingId: listingObjectId,
+    counted: { $ne: false },
+    viewedAt: { $gte: oneHourAgo },
+  };
+
+  if (userObjectId) {
+    duplicateMatch.userId = userObjectId;
+  } else {
+    duplicateMatch.visitorKey = visitorKey;
+  }
+
+  const recentDuplicate = await ViewLog.exists(duplicateMatch);
+
+  if (recentDuplicate) {
+    return { counted: false, reason: "deduped" };
+  }
+
+  const dealer = ownerObjectId ? await Dealer.findOne({ user: ownerObjectId }).select("_id") : null;
+
+  await Promise.all([
+    VehicleListing.updateOne(
+      { _id: listingObjectId },
+      { $inc: { viewCount: 1 } }
+    ),
+    ViewLog.create({
+      listingId: listingObjectId,
+      dealerId: dealer?._id || null,
+      userId: userObjectId,
+      visitorKey,
+      counted: true,
+      viewedAt: new Date(),
+    }),
+  ]);
+
+  return { counted: true };
+};
+
+export const getRecentViewedListingsService = async (userId, query = {}) => {
+  const limit = Number(query.limit) || 4;
+  const userObjectId = toObjectId(userId);
+
+  if (!userObjectId) {
+    throw ApiError(401, "User authentication is required");
+  }
+
+  const items = await ViewLog.aggregate([
+    {
+      $match: {
+        userId: userObjectId,
+        counted: { $ne: false },
+      },
+    },
+    { $sort: { viewedAt: -1 } },
+    {
+      $group: {
+        _id: "$listingId",
+        viewedAt: { $first: "$viewedAt" },
+      },
+    },
+    { $sort: { viewedAt: -1 } },
+    { $limit: limit },
+    {
+      $lookup: {
+        from: "vehiclelistings",
+        localField: "_id",
+        foreignField: "_id",
+        as: "listing",
+      },
+    },
+    { $unwind: "$listing" },
+    {
+      $match: {
+        "listing.isDeleted": false,
+        "listing.status": "PUBLISHED",
+        "listing.isActive": true,
+        "listing.isBlocked": false,
+      },
+    },
+    {
+      $lookup: {
+        from: "categories",
+        localField: "listing.category",
+        foreignField: "_id",
+        as: "category",
+      },
+    },
+    {
+      $lookup: {
+        from: "brands",
+        localField: "listing.vehicleInfo.brand",
+        foreignField: "_id",
+        as: "brand",
+      },
+    },
+    {
+      $lookup: {
+        from: "catalogmodels",
+        localField: "listing.vehicleInfo.catalogModel",
+        foreignField: "_id",
+        as: "model",
+      },
+    },
+    {
+      $lookup: {
+        from: "users",
+        localField: "listing.owner",
+        foreignField: "_id",
+        as: "owner",
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        id: { $toString: "$listing._id" },
+        listingId: "$listing.listingId",
+        title: {
+          $ifNull: [
+            "$listing.vehicleInfo.title",
+            {
+              $trim: {
+                input: {
+                  $concat: [
+                    { $ifNull: [{ $first: "$brand.name" }, ""] },
+                    " ",
+                    { $ifNull: [{ $first: "$model.name" }, ""] },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        category: {
+          _id: { $first: "$category._id" },
+          name: { $first: "$category.name" },
+          parentCategory: { $first: "$category.parentCategory" },
+        },
+        brand: { $first: "$brand.name" },
+        model: { $first: "$model.name" },
+        type: {
+          $ifNull: ["$listing.vehicleInfo.bodyType", "$listing.specs.vehicleClass"],
+        },
+        year: "$listing.vehicleInfo.manufacturingYear",
+        mileage: "$listing.vehicleInfo.mileage",
+        fuelType: "$listing.vehicleInfo.fuelType",
+        transmission: "$listing.vehicleInfo.transmission",
+        price: "$listing.pricing.price",
+        isNegotiable: "$listing.pricing.isNegotiable",
+        image: {
+          $ifNull: [
+            "$listing.media.featuredImage.url",
+            { $first: "$listing.media.images.url" },
+          ],
+        },
+        location: {
+          $trim: {
+            input: {
+              $concat: [
+                { $ifNull: ["$listing.location.city", ""] },
+                {
+                  $cond: [
+                    { $and: ["$listing.location.city", "$listing.location.country"] },
+                    ", ",
+                    "",
+                  ],
+                },
+                { $ifNull: ["$listing.location.country", ""] },
+              ],
+            },
+          },
+        },
+        sellerId: {
+          $cond: [
+            "$listing.createdByAdmin",
+            "gulfincart",
+            { $toString: "$listing.owner" },
+          ],
+        },
+        sellerType: {
+          $cond: [
+            "$listing.createdByAdmin",
+            "admin",
+            {
+              $cond: [
+                { $eq: [{ $first: "$owner.accountType" }, "DEALER"] },
+                "dealer",
+                "owner",
+              ],
+            },
+          ],
+        },
+        dealer: {
+          $ifNull: [
+            { $first: "$owner.dealerProfile.businessName" },
+            { $ifNull: [{ $first: "$owner.fullName" }, "Private seller"] },
+          ],
+        },
+        views: "$listing.viewCount",
+        publishedAt: { $ifNull: ["$listing.publishedAt", "$listing.createdAt"] },
+        viewedAt: "$viewedAt",
+      },
+    },
+  ]);
+
+  return {
+    items,
+  };
+};
+
+export const getFeaturedDealersService = async (query = {}) => {
+  const page = Math.max(Number(query.page) || 1, 1);
+  const limit = Math.min(Math.max(Number(query.limit) || 4, 1), 48);
+  const skip = (page - 1) * limit;
+  const search = query.q?.trim();
+  const dealerMatch = {
+    status: "APPROVED",
+    isPublished: true,
+  };
+
+  if (search) {
+    const searchRegex = { $regex: search, $options: "i" };
+
+    dealerMatch.$or = [
+      { "business.name": searchRegex },
+      { "business.category": searchRegex },
+      { "business.description": searchRegex },
+      { "location.city": searchRegex },
+      { "location.country": searchRegex },
+    ];
+  }
+
+  const pipeline = [
+    {
+      $match: dealerMatch,
+    },
+    {
+      $lookup: {
+        from: "vehiclelistings",
+        let: { dealerUserId: "$user" },
+        as: "listingStats",
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$owner", "$$dealerUserId"] },
+              isDeleted: false,
+              status: "PUBLISHED",
+              isActive: true,
+              isBlocked: false,
+            },
+          },
+          {
+            $group: {
+              _id: null,
+              totalListings: { $sum: 1 },
+              totalViews: { $sum: "$viewCount" },
+            },
+          },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: "vehiclelistings",
+        let: { dealerUserId: "$user" },
+        as: "previewListings",
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$owner", "$$dealerUserId"] },
+              isDeleted: false,
+              status: "PUBLISHED",
+              isActive: true,
+              isBlocked: false,
+            },
+          },
+          { $sort: { viewCount: -1, publishedAt: -1 } },
+          { $limit: 3 },
+          {
+            $project: {
+              _id: 0,
+              image: {
+                $ifNull: [
+                  "$media.featuredImage.url",
+                  { $first: "$media.images.url" },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        id: { $toString: "$_id" },
+        sellerId: { $toString: "$user" },
+        name: "$business.name",
+        category: "$business.category",
+        description: "$business.description",
+        logoUrl: "$branding.logoUrl",
+        coverBannerUrl: "$branding.coverBannerUrl",
+        location: {
+          $trim: {
+            input: {
+              $concat: [
+                { $ifNull: ["$location.city", ""] },
+                {
+                  $cond: [
+                    { $and: ["$location.city", "$location.country"] },
+                    ", ",
+                    "",
+                  ],
+                },
+                { $ifNull: ["$location.country", ""] },
+              ],
+            },
+          },
+        },
+        listingsCount: { $ifNull: [{ $first: "$listingStats.totalListings" }, 0] },
+        totalViews: { $ifNull: [{ $first: "$listingStats.totalViews" }, 0] },
+        previewImages: {
+          $filter: {
+            input: "$previewListings.image",
+            as: "image",
+            cond: { $ne: ["$$image", null] },
+          },
+        },
+        memberSince: "$createdAt",
+      },
+    },
+    { $match: { name: { $ne: "" } } },
+    { $sort: { listingsCount: -1, totalViews: -1, memberSince: -1 } },
+  ];
+
+  const [result] = await Dealer.aggregate([
+    ...pipeline,
+    {
+      $facet: {
+        items: [{ $skip: skip }, { $limit: limit }],
+        total: [{ $count: "count" }],
+      },
+    },
+  ]);
+
+  const items = result?.items || [];
+  const totalItems = result?.total?.[0]?.count || 0;
+
+  return {
+    items,
+    pagination: {
+      page,
+      limit,
+      totalItems,
+      totalPages: Math.ceil(totalItems / limit),
+    },
+  };
 };
 
 
@@ -1859,6 +2251,7 @@ export const getMyListingsService = async (userId, query) => {
   const items = listings.map((listing)=>({
 
     ...listing,
+    views: listing.viewCount || 0,
 
     daysRemaining:
       subscriptionDaysRemaining,
@@ -2220,6 +2613,8 @@ export const saveAsDraftService = async (listingId, userId) => {
 */
 export const submitListingService = async (listingId, userId) => {
   const session = await mongoose.startSession();
+  let submittedListingId = null;
+  let exhaustedSubscriptionId = null;
 
   try {
     session.startTransaction();
@@ -2281,6 +2676,7 @@ export const submitListingService = async (listingId, userId) => {
       subscription.listingsUsed >= subscription.activeListingCountSnapshot
     ) {
       subscription.status = "EXHAUSTED";
+      exhaustedSubscriptionId = subscription._id;
     }
 
     await subscription.save({ session });
@@ -2305,6 +2701,23 @@ export const submitListingService = async (listingId, userId) => {
     await listing.save({ session });
 
     await session.commitTransaction();
+
+    submittedListingId = listing._id;
+
+    await notifySafely(
+      () => sendListingSubmittedNotification({ listingId: submittedListingId }),
+      "notification:listings:submitted"
+    );
+
+    if (exhaustedSubscriptionId) {
+      await notifySafely(
+        () =>
+          sendListingLimitReachedNotification({
+            subscriptionId: exhaustedSubscriptionId,
+          }),
+        "notification:subscriptions:listing-limit"
+      );
+    }
 
     return listing;
   } catch (error) {
@@ -2374,6 +2787,26 @@ export const toggleListingSoldService = async (listingId, userId) => {
   listing.soldAt = listing.isSold ? new Date() : null;
 
   await listing.save();
+
+  if (listing.isSold) {
+    await notifySafely(
+      () =>
+        sendNotificationToUser({
+          userId,
+          type: "LISTING_MARKED_SOLD",
+          title: "Listing marked as sold",
+          body: `${
+            listing.vehicleInfo?.title || "Your listing"
+          } has been marked as sold.`,
+          link: "/profile/my-listings",
+          data: {
+            listingId: listing._id,
+            publicListingId: listing.listingId,
+          },
+        }),
+      "notification:listings:sold"
+    );
+  }
 
   return listing;
 };

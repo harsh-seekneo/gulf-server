@@ -47,6 +47,23 @@ const getRequiredUrl = (key) => {
   return url;
 };
 
+const getTapRedirectUrl = () => {
+  const configuredUrl =
+    process.env.TAP_ADVERTISEMENT_REDIRECT_URL || process.env.TAP_REDIRECT_URL;
+
+  if (configuredUrl) {
+    return configuredUrl;
+  }
+
+  const userFrontendUrl = normalizeUrl(process.env.USER_FRONTEND_URL);
+
+  if (userFrontendUrl) {
+    return `${userFrontendUrl}/profile/advertisements`;
+  }
+
+  throw ApiError(500, "Tap advertisement redirect URL is not configured");
+};
+
 const buildCustomerPayload = (user) => {
   const [firstName = "GulfInCart", ...rest] = String(
     user?.fullName || user?.name || "Customer",
@@ -120,7 +137,7 @@ export const createTapCharge = async ({ paymentIntent, user, description }) => {
       url: getRequiredUrl("TAP_WEBHOOK_URL"),
     },
     redirect: {
-      url: getRequiredUrl("TAP_REDIRECT_URL"),
+      url: getTapRedirectUrl(),
     },
   };
 

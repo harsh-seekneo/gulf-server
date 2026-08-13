@@ -232,6 +232,7 @@ dealerProfile: {
       type: Date,
       default: null,
     },
+
   },
   {
     timestamps: true,

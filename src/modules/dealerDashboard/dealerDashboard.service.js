@@ -59,6 +59,7 @@ const getWeeklyViews = async (dealer) => {
     {
       $match: {
         dealerId: dealer._id,
+        counted: { $ne: false },
         viewedAt: { $gte: sevenDaysAgo },
       },
     },

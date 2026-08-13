@@ -12,6 +12,10 @@ import {
   WalletTransaction,
   WalletWithdrawalRequest,
 } from "./wallet.model.js";
+import {
+  notifySafely,
+  sendWithdrawalStatusNotification,
+} from "../notifications/notification.service.js";
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 const WALLET_TRANSACTION_COUNTER_KEY = "WALLET_TRANSACTION";
@@ -726,6 +730,11 @@ export const approveWithdrawalRequestService = async ({
 
   await withdrawalRequest.save();
 
+  await notifySafely(
+    () => sendWithdrawalStatusNotification({ withdrawalId: withdrawalRequest._id }),
+    "notification:wallet:withdrawal-approved"
+  );
+
   return withdrawalRequest;
 };
 
@@ -802,6 +811,11 @@ export const rejectWithdrawalRequestService = async ({
     await withdrawalRequest.save({ session });
     await session.commitTransaction();
 
+    await notifySafely(
+      () => sendWithdrawalStatusNotification({ withdrawalId: withdrawalRequest._id }),
+      "notification:wallet:withdrawal-rejected"
+    );
+
     return withdrawalRequest;
   } catch (error) {
     await session.abortTransaction();
@@ -874,6 +888,11 @@ export const markWithdrawalRequestPaidService = async ({
 
     await withdrawalRequest.save({ session });
     await session.commitTransaction();
+
+    await notifySafely(
+      () => sendWithdrawalStatusNotification({ withdrawalId: withdrawalRequest._id }),
+      "notification:wallet:withdrawal-paid"
+    );
 
     return withdrawalRequest;
   } catch (error) {

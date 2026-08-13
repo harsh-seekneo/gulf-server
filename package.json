@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "repair:wallet-transactions": "node src/scripts/repairWalletTransactionIds.js"
+    "repair:wallet-transactions": "node src/scripts/repairWalletTransactionIds.js",
+    "notifications:jobs": "node src/modules/notifications/jobs/runNotificationJobs.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1092.0",
@@ -17,6 +18,7 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "express-validator": "^7.3.2",
+    "firebase-admin": "^14.2.0",
     "joi": "^18.2.3",
     "jsonwebtoken": "^9.0.3",
     "libphonenumber-js": "^1.13.9",

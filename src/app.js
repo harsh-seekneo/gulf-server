@@ -29,6 +29,7 @@ import walletRoutes from "./modules/wallet/wallet.routes.js";
 import walletAdminRoutes from "./modules/wallet/wallet.admin.routes.js";
 import savedVehicleRoutes from "./modules/savedVehicle/savedVehicle.routes.js";
 import paymentRoutes from "./modules/payment/payment.routes.js";
+import notificationRoutes from "./modules/notifications/notification.routes.js";
 
 import dealerRoutes from "./modules/dealer/dealer.routes.js";
 import dealerAdminRoutes from "./modules/dealer-verification/dealer.admin.routes.js";
@@ -81,6 +82,7 @@ app.use("/api/v1/wallet", walletRoutes);
 app.use("/api/v1/vehicle-listings", vehicleListingRoutes);
 app.use("/api/v1/saved-vehicles", savedVehicleRoutes);
 app.use("/api/v1/leads", leadRoutes);
+app.use("/api/v1/notifications", notificationRoutes);
 app.use("/api/v1/admin/leads", adminLeadRoutes);
 app.use("/api/v1/catalog", catalogPublicRoutes);
 app.use("/api/v1/admin/vehicle-listings", vehicleListingAdminRoutes);

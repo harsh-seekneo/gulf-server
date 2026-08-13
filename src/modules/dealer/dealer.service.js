@@ -1,5 +1,10 @@
 // [SERVER] /Users/personal/Desktop/Gulf-server/gulf-server/src/modules/dealer/dealer.service.js
 import Dealer from "./dealer.model.js";
+import {
+  notifySafely,
+  sendBusinessProfileSubmittedNotification,
+  sendDealerVerificationNotification,
+} from "../notifications/notification.service.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import ApiError from "../../utils/ApiError.js";
@@ -522,6 +527,10 @@ export const processPayment = async (
     }
   );
 
+  await notifySafely(
+    () => sendBusinessProfileSubmittedNotification({ dealerId: dealer._id }),
+    "notification:business:submitted"
+  );
 
 
 
@@ -616,6 +625,18 @@ export const updateReviewStatus = async (id, status, adminUserId, { reason, note
       "dealerProfile.businessName": dealer.business?.name || "",
       "dealerProfile.tradeLicenseDocumentUrl": dealer.business?.tradeLicenseUrl || "",
     });
+  }
+
+  if (["APPROVED", "REJECTED", "INCOMPLETE"].includes(status)) {
+    await notifySafely(
+      () =>
+        sendDealerVerificationNotification({
+          dealerId: dealer._id,
+          status,
+          reason: note || reason || "",
+        }),
+      "notification:business:review"
+    );
   }
 
   return dealer;

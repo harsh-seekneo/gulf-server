@@ -277,6 +277,16 @@ export const publicListingSearchQuerySchema = Joi.object({
     .default("relevance"),
 });
 
+export const recentViewedListingsQuerySchema = Joi.object({
+  limit: Joi.number().integer().min(1).max(12).default(4),
+});
+
+export const featuredDealersQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(48).default(4),
+  q: Joi.string().trim().max(120).allow("").default(""),
+});
+
 export const publicListingCompareSchema = Joi.object({
   vehicleIds: Joi.array()
     .items(objectId.required())

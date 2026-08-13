@@ -8,6 +8,12 @@ import {
   debitWalletForPaymentService,
   getOrCreateWalletService,
 } from "../wallet/wallet.service.js";
+import {
+  notifySafely,
+  sendListingLimitReachedNotification,
+  sendPaymentStatusNotification,
+  sendSubscriptionActivatedNotification,
+} from "../notifications/notification.service.js";
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
@@ -151,6 +157,27 @@ export const purchasePlanService = async (
 
     await session.commitTransaction();
 
+    await notifySafely(
+      () =>
+        sendSubscriptionActivatedNotification({
+          subscriptionId: subscription._id,
+        }),
+      "notification:subscriptions:activated"
+    );
+
+    await notifySafely(
+      () =>
+        sendPaymentStatusNotification({
+          userId,
+          status: "SUCCESSFUL",
+          purpose: "USER_SUBSCRIPTION",
+          targetId: subscription._id,
+          amount: price,
+          link: "/pricing-plans",
+        }),
+      "notification:payments:user-subscription-success"
+    );
+
     return subscription;
   } catch (error) {
     await session.abortTransaction();
@@ -215,6 +242,7 @@ export const getUsableSubscriptionService = async (userId, category) => {
 // EXHAUSTED if that was the last slot.
 export const consumeListingSlotService = async (userId, subscriptionId) => {
   const session = await mongoose.startSession();
+  let exhaustedSubscriptionId = null;
 
   try {
     session.startTransaction();
@@ -249,11 +277,22 @@ export const consumeListingSlotService = async (userId, subscriptionId) => {
       subscription.listingsUsed >= subscription.activeListingCountSnapshot
     ) {
       subscription.status = "EXHAUSTED";
+      exhaustedSubscriptionId = subscription._id;
     }
 
     await subscription.save({ session });
 
     await session.commitTransaction();
+
+    if (exhaustedSubscriptionId) {
+      await notifySafely(
+        () =>
+          sendListingLimitReachedNotification({
+            subscriptionId: exhaustedSubscriptionId,
+          }),
+        "notification:subscriptions:slot-limit"
+      );
+    }
 
     return subscription;
   } catch (error) {

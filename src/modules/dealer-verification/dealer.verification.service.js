@@ -6,6 +6,10 @@ import {
   sendDealerIncompleteEmail,
   sendDealerRejectionEmail,
 } from "../../utils/reviewNotification.email.js";
+import {
+  notifySafely,
+  sendDealerVerificationNotification,
+} from "../notifications/notification.service.js";
 
 
 /*
@@ -159,6 +163,18 @@ export const updateReviewStatus = async (
       reason,
       note
     });
+  }
+
+  if (["APPROVED", "REJECTED", "INCOMPLETE"].includes(status)) {
+    await notifySafely(
+      () =>
+        sendDealerVerificationNotification({
+          dealerId: dealer._id,
+          status,
+          reason: note || reason || "",
+        }),
+      "notification:dealer-verification:review"
+    );
   }
 
 

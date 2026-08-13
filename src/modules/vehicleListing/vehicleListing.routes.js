@@ -4,6 +4,7 @@ import {
   authenticateUser,
   optionalAuthenticateUser,
 } from "../../middlewares/authUser.middleware.js";
+import { optionalAuthenticateAdmin } from "../../middlewares/authAdmin.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import uploadVehicleMedia from "../../middlewares/uploadVehicleMedia.middleware.js";
 import {
@@ -21,6 +22,8 @@ import {
   publicListingSearchQuerySchema,
   publicListingCompareSchema,
   publicSellerListingsQuerySchema,
+  recentViewedListingsQuerySchema,
+  featuredDealersQuerySchema,
   createBulkDraftSchema,
   toggleBumpToTopSchema,
 } from "./vehicleListing.validation.js";
@@ -30,6 +33,8 @@ import {
   searchPublicListings,
   comparePublicListings,
   getPublicSellerProfile,
+  getFeaturedDealers,
+  getRecentViewedListings,
   createDraftListing,
   getListingById,
   getPublicListingById,
@@ -61,6 +66,12 @@ router.get(
   searchPublicListings
 );
 
+router.get(
+  "/featured-dealers",
+  validateRequest(featuredDealersQuerySchema, "query"),
+  getFeaturedDealers
+);
+
 router.post(
   "/compare",
   optionalAuthenticateUser,
@@ -79,6 +90,7 @@ router.get(
 router.get(
   "/public/:listingId",
   optionalAuthenticateUser,
+  optionalAuthenticateAdmin,
   validateRequest(vehicleListingIdParamSchema, "params"),
   getPublicListingById
 );
@@ -100,6 +112,12 @@ router.post(
   "/bulk",
   validateRequest(createBulkDraftSchema, "body"),
   createBulkDraftListing
+);
+
+router.get(
+  "/recent-views",
+  validateRequest(recentViewedListingsQuerySchema, "query"),
+  getRecentViewedListings
 );
 
 router.get("/bulk/:subscriptionId", getBulkSessionListings);

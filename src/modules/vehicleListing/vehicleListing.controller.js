@@ -5,6 +5,8 @@ import {
   searchPublicListingsService,
   comparePublicListingsService,
   getPublicSellerProfileService,
+  getFeaturedDealersService,
+  getRecentViewedListingsService,
   createDraftListingService,
   getListingByIdService,
   getMyListingsService,
@@ -34,9 +36,25 @@ export const searchPublicListings = asyncHandler(async (req, res) => {
 
 export const getPublicListingById = asyncHandler(async (req, res) => {
   const { listingId } = req.validated.params;
-  const listing = await getPublicListingByIdService(listingId, req.auth?.userId);
+  const listing = await getPublicListingByIdService(listingId, {
+    userId: req.auth?.userId,
+    accountType: req.auth?.accountType,
+    ip: req.ip,
+  });
 
   return ApiResponse(res, 200, listing, "Listing fetched successfully");
+});
+
+export const getRecentViewedListings = asyncHandler(async (req, res) => {
+  const result = await getRecentViewedListingsService(req.auth.userId, req.validated.query);
+
+  return ApiResponse(res, 200, result, "Recently viewed listings fetched successfully");
+});
+
+export const getFeaturedDealers = asyncHandler(async (req, res) => {
+  const result = await getFeaturedDealersService(req.validated.query);
+
+  return ApiResponse(res, 200, result, "Dealers fetched successfully");
 });
 
 export const comparePublicListings = asyncHandler(async (req, res) => {

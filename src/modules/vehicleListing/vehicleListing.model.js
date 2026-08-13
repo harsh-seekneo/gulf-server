@@ -22,7 +22,6 @@ const vehicleInfoSchema = new Schema(
     exteriorColor: { type: String, trim: true, default: null },
     interiorColor: { type: String, trim: true, default: null },
     vinNumber: { type: String, trim: true, uppercase: true, default: null },
-    views: { type: Number, default: 0 },
     status: { type: String, enum: ["draft", "pending", "active", "rejected"], default: "draft" },
     availability: { type: String, enum: ["Available", "Reserved"], default: "Available" },
     seatUpholstery: { type: String, trim: true, default: null },
@@ -163,10 +162,16 @@ const addOnSchema = new Schema(
 
 const viewLogSchema = new Schema({
   listingId: { type: Schema.Types.ObjectId, ref: "VehicleListing", required: true },
-  dealerId: { type: Schema.Types.ObjectId, ref: "Dealer", required: true },
+  dealerId: { type: Schema.Types.ObjectId, ref: "Dealer", default: null },
+  userId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  visitorKey: { type: String, trim: true, default: "" },
+  counted: { type: Boolean, default: true },
   viewedAt: { type: Date, default: Date.now },
 });
 viewLogSchema.index({ dealerId: 1, viewedAt: 1 });
+viewLogSchema.index({ userId: 1, viewedAt: -1 });
+viewLogSchema.index({ listingId: 1, userId: 1, viewedAt: -1 });
+viewLogSchema.index({ listingId: 1, visitorKey: 1, viewedAt: -1 });
 
 const vehicleListingSchema = new Schema(
   {

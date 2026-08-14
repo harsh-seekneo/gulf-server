@@ -5,6 +5,7 @@ import Category from "../catalog/models/category.model.js";
 import Brand from "../catalog/models/brand.model.js";
 import CatalogModel from "../catalog/models/catalogModel.model.js";
 import User from "../user/user.model.js";
+import Lead from "../leads/lead.model.js";
 import ApiError from "../../utils/ApiError.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
@@ -1994,6 +1995,64 @@ export const getFeaturedDealersService = async (query = {}) => {
 | Get all listings for a user (My Listings page)
 |--------------------------------------------------------------------------
 */
+const getListingDurationDaysFromSnapshot = (listing) => {
+  const duration = listing?.planLimitsSnapshot?.listingDurationSnapshot;
+
+  if (!duration) {
+    return null;
+  }
+
+  const days = Number(String(duration).match(/\d+/)?.[0]);
+
+  return Number.isFinite(days) && days > 0 ? days : null;
+};
+
+const getListingDaysMeta = (listing) => {
+  if (listing.status === "PENDING_REVIEW") {
+    return {
+      daysRemaining: null,
+      daysLabel: "Pending approval",
+    };
+  }
+
+  if (listing.status !== "PUBLISHED") {
+    return {
+      daysRemaining: null,
+      daysLabel: null,
+    };
+  }
+
+  const durationDays = getListingDurationDaysFromSnapshot(listing);
+  const expiresAt =
+    listing.expiresAt ||
+    (listing.publishedAt && durationDays
+      ? new Date(
+          new Date(listing.publishedAt).getTime() +
+            durationDays * 24 * 60 * 60 * 1000
+        )
+      : null);
+
+  if (!expiresAt) {
+    return {
+      daysRemaining: null,
+      daysLabel: null,
+    };
+  }
+
+  const today = new Date();
+  const expiryDate = new Date(expiresAt);
+
+  today.setHours(0, 0, 0, 0);
+  expiryDate.setHours(0, 0, 0, 0);
+
+  const diff = Math.ceil((expiryDate - today) / (1000 * 60 * 60 * 24));
+
+  return {
+    daysRemaining: Math.max(diff, 0),
+    daysLabel: diff > 0 ? `${diff} days remaining` : "Expired",
+  };
+};
+
 export const getMyListingsService = async (userId, query) => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 10;
@@ -2254,87 +2313,43 @@ export const getMyListingsService = async (userId, query) => {
     countResult[0]?.total || 0;
 
 
+  const listingIds = listings.map((listing) => listing._id);
+  const leadCounts = listingIds.length
+    ? await Lead.aggregate([
+        {
+          $match: {
+            listingId: {
+              $in: listingIds,
+            },
+          },
+        },
+        {
+          $group: {
+            _id: "$listingId",
+            count: {
+              $sum: 1,
+            },
+          },
+        },
+      ])
+    : [];
+  const leadCountByListingId = new Map(
+    leadCounts.map((item) => [String(item._id), item.count])
+  );
 
+  const items = listings.map((listing)=>{
+    const daysMeta = getListingDaysMeta(listing);
 
-  // Dealer subscription days
-  const dealer = await Dealer.findOne({
-    user:userId,
-  });
-
-
-
-  let dealerSubscription = null;
-
-
-
-  if(dealer){
-
-    dealerSubscription =
-      await DealerSubscription.findOne({
-        dealer:dealer._id,
-        status:"ACTIVE",
-      });
-
-  }
-
-
-
-  let subscriptionDaysRemaining = 0;
-
-  let subscriptionDaysLabel =
-    "No Active Plan";
-
-
-
-  if(dealerSubscription?.endDate){
-
-    const today = new Date();
-
-    const expiryDate =
-      new Date(dealerSubscription.endDate);
-
-
-
-    today.setHours(0,0,0,0);
-
-    expiryDate.setHours(0,0,0,0);
-
-
-
-    const diff = Math.ceil(
-      (expiryDate - today) /
-      (1000*60*60*24)
-    );
-
-
-
-    subscriptionDaysRemaining =
-      Math.max(diff,0);
-
-
-
-    subscriptionDaysLabel =
-      diff > 0
-      ? `${diff} days remaining`
-      : "Expired";
-
-  }
-
-
-
-  const items = listings.map((listing)=>({
+    return {
 
     ...listing,
     views: listing.viewCount || 0,
+    leadsCount: leadCountByListingId.get(String(listing._id)) || 0,
+    daysRemaining: daysMeta.daysRemaining,
+    daysLabel: daysMeta.daysLabel,
 
-    daysRemaining:
-      subscriptionDaysRemaining,
-
-
-    daysLabel:
-      subscriptionDaysLabel,
-
-  }));
+  };
+  });
 
 
 

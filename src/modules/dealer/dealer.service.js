@@ -13,6 +13,7 @@ import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import Lead from "../leads/lead.model.js";
 import { replaceFile } from "../../utils/fileStorage.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
+import { initiateDealerSubscriptionPaymentService } from "../payment/payment.service.js";
 
 const TRADE_LICENSE_DOCUMENT_NAME = "Trade License Certificate";
 const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
@@ -333,6 +334,12 @@ export const processPayment = async (
 
   assertTradeLicenseCertificate(dealer);
 
+
+  return initiateDealerSubscriptionPaymentService({
+    dealerId,
+    userId,
+    paymentMethod,
+  });
 
 
   const startDate = new Date();

@@ -109,6 +109,13 @@ const userSubscriptionSchema = new mongoose.Schema(
       default: null,
     },
 
+    paymentIntent: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PaymentIntent",
+      default: null,
+      index: true,
+    },
+
     // How many listings/slots have been consumed from this
     // specific purchased plan so far.
     listingsUsed: {

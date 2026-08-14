@@ -54,6 +54,37 @@ const dealerSubscriptionSchema = new mongoose.Schema(
       min: 0,
     },
 
+    paymentMethod: {
+      type: String,
+      enum: ["CARD", "WALLET", "MIXED"],
+      default: "CARD",
+    },
+
+    walletAmountUsed: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    onlineAmountPaid: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    paymentReference: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    paymentIntent: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PaymentIntent",
+      default: null,
+      index: true,
+    },
+
     // Subscription status
     status: {
       type: String,

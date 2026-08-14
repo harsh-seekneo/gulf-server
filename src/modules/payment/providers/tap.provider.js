@@ -1,6 +1,7 @@
 import crypto from "crypto";
 
 import ApiError from "../../../utils/ApiError.js";
+import { PAYMENT_PURPOSES } from "../payment.constants.js";
 
 const DEFAULT_TAP_BASE_URL = "https://api.tap.company/v2";
 const THREE_DECIMAL_CURRENCIES = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
@@ -47,7 +48,62 @@ const getRequiredUrl = (key) => {
   return url;
 };
 
-const getTapRedirectUrl = () => {
+const getTapRedirectUrlForPurpose = (paymentIntent) => {
+  const purpose = paymentIntent?.purpose;
+
+  if (purpose === PAYMENT_PURPOSES.ADVERTISEMENT) {
+    const configuredUrl =
+      process.env.TAP_ADVERTISEMENT_REDIRECT_URL || process.env.TAP_REDIRECT_URL;
+
+    if (configuredUrl) {
+      return configuredUrl;
+    }
+
+    const userFrontendUrl = normalizeUrl(process.env.USER_FRONTEND_URL);
+
+    if (userFrontendUrl) {
+      return `${userFrontendUrl}/profile/advertisements`;
+    }
+  }
+
+  if (purpose === PAYMENT_PURPOSES.USER_SUBSCRIPTION) {
+    const configuredUrl = process.env.TAP_USER_SUBSCRIPTION_REDIRECT_URL;
+
+    if (configuredUrl) {
+      return configuredUrl;
+    }
+
+    const userFrontendUrl = normalizeUrl(process.env.USER_FRONTEND_URL);
+
+    if (userFrontendUrl) {
+      return `${userFrontendUrl}/pricing-plans`;
+    }
+  }
+
+  if (purpose === PAYMENT_PURPOSES.DEALER_SUBSCRIPTION) {
+    const configuredUrl = process.env.TAP_DEALER_SUBSCRIPTION_REDIRECT_URL;
+
+    if (configuredUrl) {
+      return configuredUrl;
+    }
+
+    if (paymentIntent?.metadata?.redirectContext === "DEALER_DASHBOARD") {
+      const dealerFrontendUrl = normalizeUrl(
+        process.env.DEALER_FRONTEND_URL || process.env.DEALER_DASHBOARD_URL,
+      );
+
+      if (dealerFrontendUrl) {
+        return `${dealerFrontendUrl}/subscription`;
+      }
+    }
+
+    const userFrontendUrl = normalizeUrl(process.env.USER_FRONTEND_URL);
+
+    if (userFrontendUrl) {
+      return `${userFrontendUrl}/become-a-dealer/setup`;
+    }
+  }
+
   const configuredUrl =
     process.env.TAP_ADVERTISEMENT_REDIRECT_URL || process.env.TAP_REDIRECT_URL;
 
@@ -61,7 +117,7 @@ const getTapRedirectUrl = () => {
     return `${userFrontendUrl}/profile/advertisements`;
   }
 
-  throw ApiError(500, "Tap advertisement redirect URL is not configured");
+  throw ApiError(500, "Tap redirect URL is not configured");
 };
 
 const buildCustomerPayload = (user) => {
@@ -137,7 +193,7 @@ export const createTapCharge = async ({ paymentIntent, user, description }) => {
       url: getRequiredUrl("TAP_WEBHOOK_URL"),
     },
     redirect: {
-      url: getTapRedirectUrl(),
+      url: getTapRedirectUrlForPurpose(paymentIntent),
     },
   };
 

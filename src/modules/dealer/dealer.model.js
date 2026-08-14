@@ -329,6 +329,18 @@ const dealerSchema = new mongoose.Schema(
         ],
         default: "PENDING",
       },
+
+      paymentIntent: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "PaymentIntent",
+        default: null,
+      },
+
+      paymentReference: {
+        type: String,
+        trim: true,
+        default: "",
+      },
     },
 
     /*

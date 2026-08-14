@@ -3,7 +3,11 @@ import mongoose from "mongoose";
 
 import ApiError from "../../utils/ApiError.js";
 import Advertisement from "../advertisement/advertisement.model.js";
+import Dealer from "../dealer/dealer.model.js";
+import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import User from "../user/user.model.js";
+import UserSubscription from "../userSubscription/userSubscription.model.js";
 import {
   captureWalletPaymentHoldService,
   getOrCreateWalletService,
@@ -25,7 +29,9 @@ import {
 import {
   notifySafely,
   sendAdvertisementSubmittedNotification,
+  sendBusinessProfileSubmittedNotification,
   sendPaymentStatusNotification,
+  sendSubscriptionActivatedNotification,
 } from "../notifications/notification.service.js";
 
 const PAYMENT_EXPIRY_MINUTES = 30;
@@ -44,6 +50,9 @@ const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
 const generatePaymentPublicId = () =>
   `PAY-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`.toUpperCase();
+
+const generateDealerSubscriptionId = () =>
+  `SUB-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`.toUpperCase();
 
 const getPaymentCurrency = () =>
   String(process.env.PAYMENT_DEFAULT_CURRENCY || "BHD").trim().toUpperCase();
@@ -74,6 +83,50 @@ const normalizePaymentMethod = (method) => {
 
   return "CARD";
 };
+
+const getPaymentMethodFromIntent = (paymentIntent) =>
+  paymentIntent.walletAmount > 0 && paymentIntent.onlineAmount > 0
+    ? "MIXED"
+    : paymentIntent.walletAmount > 0
+      ? "WALLET"
+      : "CARD";
+
+const buildUserSubscriptionPayload = ({
+  userId,
+  plan,
+  price,
+  paymentIntent = null,
+  walletTransaction = null,
+}) => ({
+  user: userId,
+  plan: plan._id,
+  category: plan.category,
+  isAddOn: plan.isAddOn,
+  planNameSnapshot: plan.planName,
+  listingDurationSnapshot: plan.listingDuration,
+  maxPhotosSnapshot: plan.maxPhotos,
+  maxVideosSnapshot: plan.maxVideos,
+  activeListingCountSnapshot: plan.activeListingCount,
+  homepageBannerSnapshot: plan.homepageBanner,
+  largeAdsSpaceSnapshot: plan.largeAdsSpace,
+  smallAdsSpaceSnapshot: plan.smallAdsSpace,
+  featuresSnapshot: plan.features,
+  pricePaid: price,
+  paymentMethod: paymentIntent
+    ? getPaymentMethodFromIntent(paymentIntent)
+    : price > 0
+      ? "CARD"
+      : "CARD",
+  walletAmountUsed: paymentIntent?.walletAmount || 0,
+  onlineAmountPaid: paymentIntent?.onlineAmount || 0,
+  walletTransaction: walletTransaction?._id || null,
+  paymentIntent: paymentIntent?._id || null,
+  paymentReference:
+    paymentIntent?.providerChargeId ||
+    walletTransaction?.transactionId ||
+    (price <= 0 ? "FREE_PLAN" : ""),
+  status: "ACTIVE",
+});
 
 const assertChargeMatchesIntent = ({ charge, paymentIntent }) => {
   const chargeAmount = roundMoney(charge.amount);
@@ -372,6 +425,447 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
   }
 };
 
+const assertUserCanPurchasePlan = async ({ userId, plan, session = null }) => {
+  if (!plan) {
+    throw ApiError(404, "Subscription plan not found");
+  }
+
+  if (plan.status !== "ACTIVE") {
+    throw ApiError(400, "This plan is not currently available for purchase");
+  }
+
+  const isFreePlan = roundMoney(plan.pricingTiers?.[0]?.price ?? 0) === 0;
+
+  if (isFreePlan) {
+    const user = await User.findById(userId).select("isEmailVerified").session(session);
+
+    if (!user?.isEmailVerified) {
+      throw ApiError(
+        403,
+        "Please verify your email address before purchasing a Free plan",
+      );
+    }
+
+    const hasUsedFreePlanBefore = await UserSubscription.findOne({
+      user: userId,
+      plan: plan._id,
+    }).session(session);
+
+    if (hasUsedFreePlanBefore) {
+      throw ApiError(409, "The Free plan can only be used once per account");
+    }
+  }
+
+  const existingActiveSubscription = await UserSubscription.findOne({
+    user: userId,
+    plan: plan._id,
+    status: "ACTIVE",
+  }).session(session);
+
+  if (existingActiveSubscription) {
+    throw ApiError(
+      409,
+      "You already have an active subscription for this plan. Wait until it's used up before purchasing again.",
+    );
+  }
+};
+
+const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null }) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const lockedIntent = await PaymentIntent.findById(paymentIntent._id).session(session);
+
+    if (!lockedIntent) {
+      throw ApiError(404, "Payment intent not found");
+    }
+
+    if (lockedIntent.status === PAYMENT_STATUSES.CAPTURED) {
+      const existing = await UserSubscription.findOne({
+        paymentIntent: lockedIntent._id,
+      }).session(session);
+
+      await session.commitTransaction();
+      return { paymentIntent: lockedIntent, subscription: existing };
+    }
+
+    const plan = await SubscriptionPlan.findById(lockedIntent.targetId).session(session);
+    await assertUserCanPurchasePlan({
+      userId: lockedIntent.user,
+      plan,
+      session,
+    });
+
+    if (charge) {
+      lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
+      lockedIntent.providerResponse = charge;
+    }
+
+    const isSuccessful =
+      lockedIntent.provider === PAYMENT_PROVIDERS.INTERNAL_WALLET ||
+      SUCCESSFUL_TAP_STATUSES.has(charge?.status);
+
+    if (!isSuccessful) {
+      if (FAILED_TAP_STATUSES.has(charge?.status)) {
+        await releaseHeldWalletIfNeeded({ paymentIntent: lockedIntent, session });
+        lockedIntent.status = PAYMENT_STATUSES.FAILED;
+        lockedIntent.failureReason =
+          charge?.response?.message || charge?.status || "Payment failed";
+        await lockedIntent.save({ session });
+        await session.commitTransaction();
+        return { paymentIntent: lockedIntent, subscription: null };
+      }
+
+      lockedIntent.status = PAYMENT_STATUSES.REQUIRES_ACTION;
+      await lockedIntent.save({ session });
+      await session.commitTransaction();
+      return { paymentIntent: lockedIntent, subscription: null };
+    }
+
+    let walletPayment = null;
+
+    if (lockedIntent.walletAmount > 0 && !lockedIntent.walletTransaction) {
+      walletPayment = await captureWalletPaymentHoldService({
+        userId: lockedIntent.user,
+        amount: lockedIntent.walletAmount,
+        type: "PAYMENT",
+        referenceModel: "UserSubscription",
+        referenceId: null,
+        description: `Plan purchase wallet payment for ${plan.planName}`,
+        metadata: {
+          paymentIntent: lockedIntent.publicId,
+          tapChargeId: charge?.id || "",
+          planId: String(plan._id),
+          planName: plan.planName,
+          category: plan.category,
+          totalAmount: lockedIntent.amount,
+          walletAmountUsed: lockedIntent.walletAmount,
+          onlineAmountPaid: lockedIntent.onlineAmount,
+          paymentMethod: getPaymentMethodFromIntent(lockedIntent),
+        },
+        session,
+      });
+
+      lockedIntent.walletTransaction = walletPayment?.transaction?._id || null;
+    }
+
+    const [subscription] = await UserSubscription.create(
+      [
+        buildUserSubscriptionPayload({
+          userId: lockedIntent.user,
+          plan,
+          price: lockedIntent.amount,
+          paymentIntent: lockedIntent,
+          walletTransaction: walletPayment?.transaction || null,
+        }),
+      ],
+      { session },
+    );
+
+    if (walletPayment?.transaction) {
+      walletPayment.transaction.referenceId = subscription._id;
+      await walletPayment.transaction.save({ session });
+    }
+
+    lockedIntent.targetModel = "UserSubscription";
+    lockedIntent.targetId = subscription._id;
+    lockedIntent.status = PAYMENT_STATUSES.CAPTURED;
+    lockedIntent.providerStatus =
+      lockedIntent.provider === PAYMENT_PROVIDERS.INTERNAL_WALLET
+        ? "CAPTURED"
+        : charge?.status || "CAPTURED";
+    lockedIntent.paidAt = new Date();
+    lockedIntent.failureReason = "";
+    await lockedIntent.save({ session });
+
+    await session.commitTransaction();
+
+    await notifySafely(
+      () =>
+        sendSubscriptionActivatedNotification({
+          subscriptionId: subscription._id,
+        }),
+      "notification:subscriptions:activated",
+    );
+
+    await notifySafely(
+      () =>
+        sendPaymentStatusNotification({
+          userId: lockedIntent.user,
+          status: "SUCCESSFUL",
+          purpose: lockedIntent.purpose,
+          targetId: subscription._id,
+          amount: lockedIntent.amount,
+          link: "/pricing-plans",
+        }),
+      "notification:payments:user-subscription-success",
+    );
+
+    return { paymentIntent: lockedIntent, subscription };
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
+const generateDealerApplicationId = async ({ session = null } = {}) => {
+  const lastDealer = await Dealer.findOne({
+    appId: {
+      $exists: true,
+      $ne: null,
+    },
+  })
+    .sort({ createdAt: -1 })
+    .session(session);
+
+  let nextNumber = 3001;
+
+  if (lastDealer?.appId) {
+    const lastNumber = Number(lastDealer.appId.replace("APP-", ""));
+
+    if (!Number.isNaN(lastNumber)) {
+      nextNumber = lastNumber + 1;
+    }
+  }
+
+  return `APP-${nextNumber}`;
+};
+
+const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null }) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const lockedIntent = await PaymentIntent.findById(paymentIntent._id).session(session);
+
+    if (!lockedIntent) {
+      throw ApiError(404, "Payment intent not found");
+    }
+
+    if (lockedIntent.status === PAYMENT_STATUSES.CAPTURED) {
+      const existing = await DealerSubscription.findOne({
+        paymentIntent: lockedIntent._id,
+      }).session(session);
+
+      await session.commitTransaction();
+      return { paymentIntent: lockedIntent, subscription: existing };
+    }
+
+    const dealer = await Dealer.findOne({
+      _id: lockedIntent.targetId,
+      user: lockedIntent.user,
+    }).session(session);
+
+    if (!dealer) {
+      throw ApiError(404, "Dealer profile not found");
+    }
+
+    if (dealer.status === "PENDING_VERIFICATION") {
+      throw ApiError(409, "Dealer profile has already been submitted.");
+    }
+
+    const wasApprovedDealer = dealer.status === "APPROVED";
+
+    if (!dealer.selectedPlan?.plan) {
+      throw ApiError(400, "No plan selected");
+    }
+
+    if (charge) {
+      lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
+      lockedIntent.providerResponse = charge;
+    }
+
+    const isSuccessful =
+      lockedIntent.provider === PAYMENT_PROVIDERS.INTERNAL_WALLET ||
+      SUCCESSFUL_TAP_STATUSES.has(charge?.status);
+
+    if (!isSuccessful) {
+      if (FAILED_TAP_STATUSES.has(charge?.status)) {
+        await releaseHeldWalletIfNeeded({ paymentIntent: lockedIntent, session });
+        lockedIntent.status = PAYMENT_STATUSES.FAILED;
+        lockedIntent.failureReason =
+          charge?.response?.message || charge?.status || "Payment failed";
+        dealer.payment = {
+          ...(dealer.payment || {}),
+          status: "FAILED",
+          paymentReference: lockedIntent.publicId,
+        };
+        await dealer.save({ session });
+        await lockedIntent.save({ session });
+        await session.commitTransaction();
+        return { paymentIntent: lockedIntent, subscription: null };
+      }
+
+      lockedIntent.status = PAYMENT_STATUSES.REQUIRES_ACTION;
+      await lockedIntent.save({ session });
+      await session.commitTransaction();
+      return { paymentIntent: lockedIntent, subscription: null };
+    }
+
+    let walletPayment = null;
+
+    if (lockedIntent.walletAmount > 0 && !lockedIntent.walletTransaction) {
+      walletPayment = await captureWalletPaymentHoldService({
+        userId: lockedIntent.user,
+        amount: lockedIntent.walletAmount,
+        type: "PAYMENT",
+        referenceModel: "DealerSubscription",
+        referenceId: null,
+        description: `Dealer subscription payment for ${dealer.selectedPlan.planNameSnapshot}`,
+        metadata: {
+          paymentIntent: lockedIntent.publicId,
+          tapChargeId: charge?.id || "",
+          dealerId: String(dealer._id),
+          planId: String(dealer.selectedPlan.plan),
+          totalAmount: lockedIntent.amount,
+          walletAmountUsed: lockedIntent.walletAmount,
+          onlineAmountPaid: lockedIntent.onlineAmount,
+        },
+        session,
+      });
+
+      lockedIntent.walletTransaction = walletPayment?.transaction?._id || null;
+    }
+
+    const startDate = new Date();
+    const endDate = new Date(startDate);
+    endDate.setDate(endDate.getDate() + dealer.selectedPlan.durationDays);
+
+    const [subscription] = await DealerSubscription.create(
+      [
+        {
+          subId: generateDealerSubscriptionId(),
+          dealer: dealer._id,
+          plan: dealer.selectedPlan.plan,
+          planNameSnapshot: dealer.selectedPlan.planNameSnapshot,
+          startDate,
+          endDate,
+          amount: dealer.selectedPlan.amount,
+          paymentMethod: getPaymentMethodFromIntent(lockedIntent),
+          walletAmountUsed: lockedIntent.walletAmount,
+          onlineAmountPaid: lockedIntent.onlineAmount,
+          paymentReference:
+            charge?.id || walletPayment?.transaction?.transactionId || lockedIntent.publicId,
+          paymentIntent: lockedIntent._id,
+          status: "ACTIVE",
+        },
+      ],
+      { session },
+    );
+
+    if (walletPayment?.transaction) {
+      walletPayment.transaction.referenceId = subscription._id;
+      await walletPayment.transaction.save({ session });
+    }
+
+    const planDoc = await SubscriptionPlan.findById(dealer.selectedPlan.plan).session(session);
+
+    const existingBulkSubscription = await UserSubscription.findOne({
+      user: lockedIntent.user,
+      plan: dealer.selectedPlan.plan,
+      category: "BULK_LISTING",
+      status: "ACTIVE",
+    }).session(session);
+
+    if (!existingBulkSubscription && planDoc) {
+      const [newBusinessSubscription] = await UserSubscription.create(
+        [
+          {
+            ...buildUserSubscriptionPayload({
+              userId: lockedIntent.user,
+              plan: planDoc,
+              price: dealer.selectedPlan.amount,
+              paymentIntent: lockedIntent,
+              walletTransaction: walletPayment?.transaction || null,
+            }),
+            category: "BULK_LISTING",
+            paymentReference: `DEALER-${subscription.subId}`,
+          },
+        ],
+        { session },
+      );
+      dealer.business.businessSubscriptionRef = newBusinessSubscription._id;
+    } else if (existingBulkSubscription) {
+      dealer.business.businessSubscriptionRef = existingBulkSubscription._id;
+    }
+
+    if (!dealer.appId) {
+      dealer.appId = await generateDealerApplicationId({ session });
+    }
+
+    dealer.subscription = subscription._id;
+    dealer.status = wasApprovedDealer ? "APPROVED" : "PENDING_VERIFICATION";
+    dealer.currentStep = 9;
+    dealer.submittedAt = dealer.submittedAt || new Date();
+    dealer.payment = {
+      ...(dealer.payment || {}),
+      paymentMethod: getPaymentMethodFromIntent(lockedIntent),
+      status: "PAID",
+      paymentIntent: lockedIntent._id,
+      paymentReference:
+        charge?.id || walletPayment?.transaction?.transactionId || lockedIntent.publicId,
+    };
+
+    await dealer.save({ session });
+
+    await User.findByIdAndUpdate(
+      lockedIntent.user,
+      {
+        accountType: "DEALER",
+        dealer: dealer._id,
+        "dealerProfile.businessName": dealer.business?.name || "",
+        "dealerProfile.tradeLicenseDocumentUrl": dealer.business?.tradeLicenseUrl || "",
+      },
+      { session },
+    );
+
+    lockedIntent.targetModel = "DealerSubscription";
+    lockedIntent.targetId = subscription._id;
+    lockedIntent.status = PAYMENT_STATUSES.CAPTURED;
+    lockedIntent.providerStatus =
+      lockedIntent.provider === PAYMENT_PROVIDERS.INTERNAL_WALLET
+        ? "CAPTURED"
+        : charge?.status || "CAPTURED";
+    lockedIntent.paidAt = new Date();
+    lockedIntent.failureReason = "";
+    await lockedIntent.save({ session });
+
+    await session.commitTransaction();
+
+    if (!wasApprovedDealer) {
+      await notifySafely(
+        () => sendBusinessProfileSubmittedNotification({ dealerId: dealer._id }),
+        "notification:business:submitted",
+      );
+    }
+
+    await notifySafely(
+      () =>
+        sendPaymentStatusNotification({
+          userId: lockedIntent.user,
+          status: "SUCCESSFUL",
+          purpose: lockedIntent.purpose,
+          targetId: subscription._id,
+          amount: lockedIntent.amount,
+          link: wasApprovedDealer ? "/subscription" : "/become-a-dealer/setup",
+        }),
+      "notification:payments:dealer-subscription-success",
+    );
+
+    return { paymentIntent: lockedIntent, subscription, dealer };
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
 export const initiateAdvertisementPaymentService = async ({
   advertisementId,
   userId,
@@ -595,6 +1089,283 @@ export const initiateAdvertisementPaymentService = async ({
   }
 };
 
+const createAndStartPaymentIntent = async ({
+  purpose,
+  userId,
+  targetModel,
+  targetId,
+  amount,
+  walletAmount,
+  metadata,
+  user,
+  description,
+  onWalletOnlyCapture,
+}) => {
+  const onlineAmount = roundMoney(amount - walletAmount);
+  const expiresAt = new Date(Date.now() + PAYMENT_EXPIRY_MINUTES * 60 * 1000);
+  const session = await mongoose.startSession();
+  let paymentIntent;
+
+  try {
+    session.startTransaction();
+
+    if (walletAmount > 0) {
+      await holdWalletForPaymentService({
+        userId,
+        amount: walletAmount,
+        session,
+      });
+    }
+
+    [paymentIntent] = await PaymentIntent.create(
+      [
+        {
+          publicId: generatePaymentPublicId(),
+          provider:
+            onlineAmount > 0
+              ? PAYMENT_PROVIDERS.TAP
+              : PAYMENT_PROVIDERS.INTERNAL_WALLET,
+          purpose,
+          user: userId,
+          targetModel,
+          targetId,
+          currency: getPaymentCurrency(),
+          amount,
+          walletAmount,
+          onlineAmount,
+          status: PAYMENT_STATUSES.CREATED,
+          idempotencyKey: `${purpose}:${targetId}:${Date.now()}:${crypto.randomUUID()}`,
+          expiresAt,
+          metadata,
+        },
+      ],
+      { session },
+    );
+
+    await session.commitTransaction();
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+
+  if (onlineAmount <= 0) {
+    return onWalletOnlyCapture(paymentIntent);
+  }
+
+  try {
+    const { payload, charge } = await createTapCharge({
+      paymentIntent,
+      user,
+      description,
+    });
+
+    paymentIntent.providerChargeId = charge.id;
+    paymentIntent.providerStatus = charge.status || "";
+    paymentIntent.redirectUrl = charge.transaction?.url || "";
+    paymentIntent.status = paymentIntent.redirectUrl
+      ? PAYMENT_STATUSES.REQUIRES_ACTION
+      : PAYMENT_STATUSES.INITIATED;
+    paymentIntent.requestSnapshot = payload;
+    paymentIntent.providerResponse = charge;
+
+    if (!paymentIntent.redirectUrl) {
+      throw ApiError(502, "Tap did not return a payment redirect URL");
+    }
+
+    await paymentIntent.save();
+    return { paymentIntent, subscription: null, dealer: null };
+  } catch (error) {
+    const releaseSession = await mongoose.startSession();
+
+    try {
+      releaseSession.startTransaction();
+      const failedIntent = await PaymentIntent.findById(paymentIntent._id).session(
+        releaseSession,
+      );
+
+      if (failedIntent) {
+        await releaseHeldWalletIfNeeded({
+          paymentIntent: failedIntent,
+          session: releaseSession,
+        });
+        failedIntent.status = PAYMENT_STATUSES.FAILED;
+        failedIntent.failureReason = error.message;
+        await failedIntent.save({ session: releaseSession });
+      }
+
+      await releaseSession.commitTransaction();
+    } catch (releaseError) {
+      await releaseSession.abortTransaction();
+      console.error("[payment.service.js: release failed generic payment]", releaseError);
+    } finally {
+      releaseSession.endSession();
+    }
+
+    throw error;
+  }
+};
+
+export const initiateUserSubscriptionPaymentService = async ({
+  userId,
+  planId,
+  useWalletBalance = false,
+}) => {
+  const plan = await SubscriptionPlan.findById(planId);
+  await assertUserCanPurchasePlan({ userId, plan });
+
+  const amount = roundMoney(plan.pricingTiers?.[0]?.price ?? 0);
+
+  if (amount <= 0) {
+    const session = await mongoose.startSession();
+
+    try {
+      session.startTransaction();
+      const [subscription] = await UserSubscription.create(
+        [
+          buildUserSubscriptionPayload({
+            userId,
+            plan,
+            price: 0,
+          }),
+        ],
+        { session },
+      );
+      await session.commitTransaction();
+
+      await notifySafely(
+        () => sendSubscriptionActivatedNotification({ subscriptionId: subscription._id }),
+        "notification:subscriptions:free-activated",
+      );
+
+      return { subscription, payment: null };
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      session.endSession();
+    }
+  }
+
+  const user = await User.findById(userId).select("fullName name email phone countryCode");
+
+  if (!user) {
+    throw ApiError(404, "User not found");
+  }
+
+  const wallet = useWalletBalance ? await getOrCreateWalletService(userId) : null;
+  const walletAmount = wallet
+    ? roundMoney(Math.min(amount, Number(wallet.balance || 0)))
+    : 0;
+
+  const result = await createAndStartPaymentIntent({
+    purpose: PAYMENT_PURPOSES.USER_SUBSCRIPTION,
+    userId,
+    targetModel: "SubscriptionPlan",
+    targetId: plan._id,
+    amount,
+    walletAmount,
+    metadata: {
+      planId: String(plan._id),
+      planName: plan.planName,
+      category: plan.category,
+      isAddOn: plan.isAddOn,
+    },
+    user,
+    description: `Plan purchase ${plan.planName}`,
+    onWalletOnlyCapture: async (paymentIntent) => {
+      const finalized = await finalizeUserSubscriptionPayment({ paymentIntent });
+      return finalized;
+    },
+  });
+
+  return {
+    subscription: result.subscription || null,
+    payment: result.paymentIntent
+      ? sanitizePaymentIntent(result.paymentIntent)
+      : null,
+  };
+};
+
+export const initiateDealerSubscriptionPaymentService = async ({
+  dealerId,
+  userId,
+  paymentMethod,
+}) => {
+  const dealer = await Dealer.findOne({
+    _id: dealerId,
+    user: userId,
+  });
+
+  if (!dealer) {
+    throw ApiError(404, "Dealer profile not found");
+  }
+
+  if (dealer.status === "PENDING_VERIFICATION") {
+    throw ApiError(409, "Dealer profile has already been submitted.");
+  }
+
+  if (!dealer.selectedPlan?.plan) {
+    throw ApiError(400, "No plan selected");
+  }
+
+  const amount = roundMoney(dealer.selectedPlan.amount);
+  const normalizedMethod = normalizePaymentMethod(paymentMethod);
+  const user = await User.findById(userId).select("fullName name email phone countryCode");
+
+  if (!user) {
+    throw ApiError(404, "User not found");
+  }
+
+  const wallet = normalizedMethod === "WALLET" ? await getOrCreateWalletService(userId) : null;
+  const walletAmount = wallet
+    ? roundMoney(Math.min(amount, Number(wallet.balance || 0)))
+    : 0;
+
+  const result = await createAndStartPaymentIntent({
+    purpose: PAYMENT_PURPOSES.DEALER_SUBSCRIPTION,
+    userId,
+    targetModel: "Dealer",
+    targetId: dealer._id,
+    amount,
+    walletAmount,
+    metadata: {
+      dealerId: String(dealer._id),
+      planId: String(dealer.selectedPlan.plan),
+      planName: dealer.selectedPlan.planNameSnapshot,
+      durationDays: dealer.selectedPlan.durationDays,
+      redirectContext: dealer.status === "APPROVED" ? "DEALER_DASHBOARD" : "DEALER_ONBOARDING",
+    },
+    user,
+    description: `Dealer subscription ${dealer.selectedPlan.planNameSnapshot}`,
+    onWalletOnlyCapture: async (paymentIntent) => {
+      const finalized = await finalizeDealerSubscriptionPayment({ paymentIntent });
+      return finalized;
+    },
+  });
+
+  if (result.paymentIntent?._id) {
+    dealer.payment = {
+      ...(dealer.payment || {}),
+      paymentMethod: getPaymentMethodFromIntent(result.paymentIntent),
+      status:
+        result.paymentIntent.status === PAYMENT_STATUSES.CAPTURED ? "PAID" : "PENDING",
+      paymentIntent: result.paymentIntent._id,
+      paymentReference: result.paymentIntent.publicId,
+    };
+    await dealer.save();
+  }
+
+  return {
+    dealer: result.dealer || dealer,
+    subscription: result.subscription || null,
+    payment: result.paymentIntent
+      ? sanitizePaymentIntent(result.paymentIntent)
+      : null,
+  };
+};
+
 export const processTapReturnService = async (tapChargeId) => {
   const charge = await retrieveTapCharge(tapChargeId);
   const paymentIntent = await findPaymentIntentForCharge(charge);
@@ -605,16 +1376,41 @@ export const processTapReturnService = async (tapChargeId) => {
 
   assertChargeMatchesIntent({ charge, paymentIntent });
 
-  if (paymentIntent.purpose !== PAYMENT_PURPOSES.ADVERTISEMENT) {
-    throw ApiError(400, "Unsupported payment purpose");
+  if (paymentIntent.purpose === PAYMENT_PURPOSES.ADVERTISEMENT) {
+    const finalizedIntent = await finalizeAdvertisementPayment({
+      paymentIntent,
+      charge,
+    });
+
+    return sanitizePaymentIntent(finalizedIntent);
   }
 
-  const finalizedIntent = await finalizeAdvertisementPayment({
-    paymentIntent,
-    charge,
-  });
+  if (paymentIntent.purpose === PAYMENT_PURPOSES.USER_SUBSCRIPTION) {
+    const result = await finalizeUserSubscriptionPayment({
+      paymentIntent,
+      charge,
+    });
 
-  return sanitizePaymentIntent(finalizedIntent);
+    return {
+      ...sanitizePaymentIntent(result.paymentIntent),
+      subscriptionId: result.subscription?._id || null,
+    };
+  }
+
+  if (paymentIntent.purpose === PAYMENT_PURPOSES.DEALER_SUBSCRIPTION) {
+    const result = await finalizeDealerSubscriptionPayment({
+      paymentIntent,
+      charge,
+    });
+
+    return {
+      ...sanitizePaymentIntent(result.paymentIntent),
+      subscriptionId: result.subscription?._id || null,
+      dealerId: result.dealer?._id || null,
+    };
+  }
+
+  throw ApiError(400, "Unsupported payment purpose");
 };
 
 export const processTapWebhookService = async ({ payload, headers }) => {
@@ -657,11 +1453,15 @@ export const processTapWebhookService = async ({ payload, headers }) => {
 
     event.paymentIntent = paymentIntent._id;
 
-    if (paymentIntent.purpose !== PAYMENT_PURPOSES.ADVERTISEMENT) {
+    if (paymentIntent.purpose === PAYMENT_PURPOSES.ADVERTISEMENT) {
+      await finalizeAdvertisementPayment({ paymentIntent, charge });
+    } else if (paymentIntent.purpose === PAYMENT_PURPOSES.USER_SUBSCRIPTION) {
+      await finalizeUserSubscriptionPayment({ paymentIntent, charge });
+    } else if (paymentIntent.purpose === PAYMENT_PURPOSES.DEALER_SUBSCRIPTION) {
+      await finalizeDealerSubscriptionPayment({ paymentIntent, charge });
+    } else {
       throw ApiError(400, "Unsupported payment purpose");
     }
-
-    await finalizeAdvertisementPayment({ paymentIntent, charge });
 
     event.status = PAYMENT_EVENT_STATUSES.PROCESSED;
     event.processedAt = new Date();

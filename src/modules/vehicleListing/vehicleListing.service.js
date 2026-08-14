@@ -20,18 +20,22 @@ const SEARCH_CATEGORY_CONFIG = {
   cars: {
     parentCategory: "VEHICLE",
     names: ["Cars"],
+    vehicleFormTypes: ["CAR"],
   },
   bikes: {
     parentCategory: "VEHICLE",
-    names: ["Bikes", "Motorcycles"],
+    names: ["Bikes", "Motorcycles", "Motorbike", "Motorbikes"],
+    vehicleFormTypes: ["MOTORBIKE"],
   },
   "commercial-vehicles": {
     parentCategory: "VEHICLE",
     names: ["Commercial Vehicles", "Commercial Vehicle"],
+    vehicleFormTypes: ["COMMERCIAL"],
   },
   "heavy-equipments": {
     parentCategory: "EQUIPMENT",
     names: ["Heavy Equipments", "Heavy Equipment"],
+    vehicleFormTypes: ["HEAVY_EQUIPMENT"],
   },
 };
 
@@ -53,6 +57,8 @@ const categoryAliases = {
   bikes: "bikes",
   motorcycle: "bikes",
   motorcycles: "bikes",
+  motorbike: "bikes",
+  motorbikes: "bikes",
   commercial: "commercial-vehicles",
   "commercial-vehicle": "commercial-vehicles",
   "commercial-vehicles": "commercial-vehicles",
@@ -92,6 +98,29 @@ const createLooseRegex = (value) => {
   return new RegExp(escapeRegex(normalized || value), "i");
 };
 
+const getTypeSearchRegexes = (value) => {
+  const values = new Set([humanizeSlug(value)]);
+  const withoutBikeSuffix = humanizeSlug(value)
+    .replace(/\b(motor)?bike(s)?\b/gi, "")
+    .replace(/\bmotorcycle(s)?\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const normalized = normalizeToken(value);
+
+  if (withoutBikeSuffix) values.add(withoutBikeSuffix);
+  if (normalized === "tourer") values.add("Touring");
+  if (normalized === "wheel-loader") values.add("Loader");
+  if (normalized === "box-body") values.add("Box Body");
+  if (normalized === "box-body") values.add("Box Truck");
+  if (normalized === "pickup") values.add("Pickup Truck");
+  if (normalized === "truck") values.add("Tipper Truck");
+  if (normalized === "truck") values.add("Mini Truck");
+  if (normalized === "van") values.add("Cargo Van");
+  if (normalized === "van") values.add("Delivery Van");
+
+  return Array.from(values).filter(Boolean).map(createLooseRegex);
+};
+
 const addRangeFilter = (filter, field, min, max) => {
   const range = {};
 
@@ -129,9 +158,16 @@ const getCategoryIdsForSearch = async ({ category, categoryId }) => {
     isDeleted: false,
     status: "ACTIVE",
     parentCategory: config.parentCategory,
-    name: {
-      $in: config.names.map((name) => new RegExp(`^${escapeRegex(name)}$`, "i")),
-    },
+    $or: [
+      {
+        name: {
+          $in: config.names.map((name) => new RegExp(`^${escapeRegex(name)}$`, "i")),
+        },
+      },
+      ...(config.vehicleFormTypes?.length
+        ? [{ vehicleFormType: { $in: config.vehicleFormTypes } }]
+        : []),
+    ],
   }).select("_id");
 
   return categories.map((item) => item._id);
@@ -210,7 +246,15 @@ export const mapPublicListing = (listing) => {
     category: listing.category,
     listingType: listing.listingType,
     condition: listing.condition,
-    type: vehicleInfo.bodyType || specs.vehicleClass || "",
+    type:
+      vehicleInfo.bodyType ||
+      vehicleInfo.vehicleType ||
+      vehicleInfo.equipmentType ||
+      vehicleInfo.bikeType ||
+      vehicleInfo.bikeCategory ||
+      specs.vehicleClass ||
+      specs.sampleEquipment ||
+      "",
     year: vehicleInfo.manufacturingYear,
     mileage: vehicleInfo.mileage,
     fuelType: vehicleInfo.fuelType || "",
@@ -386,7 +430,11 @@ const COMPARE_SECTION_CONFIG = {
       fields: [
         field("year", "Year", "vehicleInfo.manufacturingYear"),
         field("condition", "Condition", "condition"),
-        field("vehicleType", "Vehicle Type", ["vehicleInfo.bodyType", "specs.vehicleClass"]),
+        field("vehicleType", "Vehicle Type", [
+          "vehicleInfo.vehicleType",
+          "vehicleInfo.bodyType",
+          "specs.vehicleClass",
+        ]),
         field("color", "Color", "vehicleInfo.exteriorColor"),
         field("doors", "Doors", "specs.doors"),
         field("seats", "Seats", ["specs.seatingCapacity", "specs.seats"]),
@@ -423,7 +471,11 @@ const COMPARE_SECTION_CONFIG = {
       fields: [
         field("year", "Year", "vehicleInfo.manufacturingYear"),
         field("condition", "Condition", "condition"),
-        field("equipmentType", "Equipment Type", ["vehicleInfo.bodyType", "specs.sampleEquipment"]),
+        field("equipmentType", "Equipment Type", [
+          "vehicleInfo.equipmentType",
+          "vehicleInfo.bodyType",
+          "specs.sampleEquipment",
+        ]),
         field("operatingHours", "Operating Hours", ["vehicleInfo.operatingHours", "specs.operatingHours"]),
         field("weight", "Weight", ["specs.operatingWeight", "specs.weight"]),
       ],
@@ -459,7 +511,12 @@ const COMPARE_SECTION_CONFIG = {
       fields: [
         field("year", "Year", "vehicleInfo.manufacturingYear"),
         field("condition", "Condition", "condition"),
-        field("bikeCategory", "Bike Category", ["vehicleInfo.bodyType", "specs.vehicleClass"]),
+        field("bikeCategory", "Bike Category", [
+          "vehicleInfo.bikeCategory",
+          "vehicleInfo.bikeType",
+          "vehicleInfo.bodyType",
+          "specs.vehicleClass",
+        ]),
         field("color", "Color", "vehicleInfo.exteriorColor"),
         field("mileage", "Mileage", "vehicleInfo.mileage"),
       ],
@@ -594,7 +651,15 @@ const mapCompareVehicle = (listing) => {
       mileage: vehicleInfo.mileage,
       fuelType: vehicleInfo.fuelType || specs.fuelType || "",
       transmission: vehicleInfo.transmission || specs.transmission || "",
-      bodyType: vehicleInfo.bodyType || specs.vehicleClass || "",
+      bodyType:
+        vehicleInfo.bodyType ||
+        vehicleInfo.vehicleType ||
+        vehicleInfo.equipmentType ||
+        vehicleInfo.bikeType ||
+        vehicleInfo.bikeCategory ||
+        specs.vehicleClass ||
+        specs.sampleEquipment ||
+        "",
     },
     media: {
       featuredImage: listing.media?.featuredImage || null,
@@ -714,12 +779,15 @@ export const searchPublicListingsService = async (query, userId = null) => {
       ...(filter.$and || []),
       {
         $or: typeValues.flatMap((value) => {
-          const regex = createLooseRegex(value);
-
-          return [
+          return getTypeSearchRegexes(value).flatMap((regex) => [
             { "vehicleInfo.bodyType": regex },
+            { "vehicleInfo.vehicleType": regex },
+            { "vehicleInfo.equipmentType": regex },
+            { "vehicleInfo.bikeCategory": regex },
+            { "vehicleInfo.bikeType": regex },
             { "specs.vehicleClass": regex },
-          ];
+            { "specs.sampleEquipment": regex },
+          ]);
         }),
       },
     ];
@@ -1160,8 +1228,8 @@ const getDealerPlanTier = (planName = "") => {
   const normalized = normalizeToken(planName);
 
   if (normalized.includes("premium")) return "premium";
-  if (normalized.includes("prestige")) return "prestige";
-  if (normalized.includes("pro")) return "pro";
+  if (normalized.includes("prestige") || normalized.includes("intermediate")) return "prestige";
+  if (normalized.includes("pro") || normalized.includes("starter")) return "pro";
 
   return "";
 };

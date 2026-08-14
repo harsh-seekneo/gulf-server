@@ -110,6 +110,8 @@ const getTypeSearchRegexes = (value) => {
   if (withoutBikeSuffix) values.add(withoutBikeSuffix);
   if (normalized === "tourer") values.add("Touring");
   if (normalized === "wheel-loader") values.add("Loader");
+  if (normalized === "mobile-crane") values.add("Crane");
+  if (normalized === "motor-grader") values.add("Grader");
   if (normalized === "box-body") values.add("Box Body");
   if (normalized === "box-body") values.add("Box Truck");
   if (normalized === "pickup") values.add("Pickup Truck");
@@ -772,7 +774,11 @@ export const searchPublicListingsService = async (query, userId = null) => {
     filter["vehicleInfo.brand"] = { $in: brandIds };
   }
 
-  const typeValues = parseCsv(query.type);
+  const typeValues = [
+    ...parseCsv(query.type),
+    ...parseCsv(query.equipmentType),
+    ...parseCsv(query.bodyType),
+  ];
 
   if (typeValues.length) {
     filter.$and = [

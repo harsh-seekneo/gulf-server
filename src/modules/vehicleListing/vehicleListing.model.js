@@ -115,6 +115,11 @@ const featuresSchema = new Schema(
     safety: { type: [String], default: [] },
     exterior: { type: [String], default: [] },
     performance: { type: [String], default: [] },
+    interior: { type: [String], default: [] },
+    kitchen: { type: [String], default: [] },
+    bathroom: { type: [String], default: [] },
+    plateBenefits: { type: [String], default: [] },
+    registrationFeatures: { type: [String], default: [] },
   },
   { _id: false }
 );

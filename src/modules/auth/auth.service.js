@@ -660,7 +660,6 @@ export const verifyPasswordOtpService = async ({ contact, otp }) => {
 
 export const resetPasswordService = async ({
   contact,
-  otp,
   resetToken,
   password,
 }) => {
@@ -673,16 +672,12 @@ export const resetPasswordService = async ({
     throw ApiError(404, "User account not found");
   }
 
-  const hasValidOtp =
-    user.passwordResetOtpHash === hashValue(otp) &&
-    user.passwordResetOtpExpiresAt &&
-    user.passwordResetOtpExpiresAt > new Date();
   const hasValidResetToken =
     user.passwordResetTokenHash === hashValue(resetToken) &&
     user.passwordResetTokenExpiresAt &&
     user.passwordResetTokenExpiresAt > new Date();
 
-  if (!hasValidOtp || !hasValidResetToken) {
+  if (!hasValidResetToken) {
     throw ApiError(400, "Invalid or expired password reset session");
   }
 

@@ -317,6 +317,17 @@ export const publicListingCompareSchema = Joi.object({
     }),
 });
 
+export const publicListingReportSchema = Joi.object({
+  reason: Joi.string().trim().min(3).max(120).required().messages({
+    "any.required": "Please select a report reason",
+    "string.min": "Please select a report reason",
+  }),
+  message: Joi.string().trim().max(1200).allow("").default(""),
+  contactEmail: Joi.string().trim().email().max(160).allow("").default("").messages({
+    "string.email": "Please enter a valid email address",
+  }),
+});
+
 export const publicSellerListingsQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(24).default(8),

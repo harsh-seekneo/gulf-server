@@ -9,14 +9,14 @@ import {
 const passwordRule = Joi.string()
   .min(8)
   .max(100)
-  .pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/)
+  .pattern(/^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/)
   .required()
   .messages({
     "string.empty": "Password is required",
     "string.min": "Password must contain at least 8 characters",
     "string.max": "Password cannot exceed 100 characters",
     "string.pattern.base":
-      "Password must contain uppercase, lowercase, and number",
+      "Password must contain uppercase, number, and special character",
     "any.required": "Password is required",
   });
 
@@ -198,7 +198,7 @@ export const resetPasswordSchema = Joi.object({
     "any.required": "Email or phone number is required",
   }),
 
-  otp: Joi.string().pattern(/^[0-9]{6}$/).required().messages({
+  otp: Joi.string().pattern(/^[0-9]{6}$/).optional().allow("").messages({
     "string.empty": "OTP is required",
     "string.pattern.base": "OTP must be 6 digits",
     "any.required": "OTP is required",
@@ -260,13 +260,13 @@ export const updatePasswordSchema = Joi.object({
   newPassword: Joi.string()
     .min(8)
     .max(100)
-    .pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
+    .pattern(/^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9])/)
     .required()
     .messages({
       "any.required": "New password is required",
       "string.min": "New password must be at least 8 characters",
       "string.pattern.base":
-        "New password must include at least one uppercase letter, one lowercase letter, and one number",
+        "New password must include at least one uppercase letter, one number, and one special character",
     }),
 
   confirmPassword: Joi.string()

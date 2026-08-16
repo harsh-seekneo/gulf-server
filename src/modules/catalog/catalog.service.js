@@ -37,20 +37,21 @@ const CATALOG_MENU_GROUPS = [
   {
     key: "bikes",
     categoryName: "Bikes",
+    categoryAliases: ["Motorcycles", "Motorcycle", "Motorbike", "Motorbikes"],
     label: "Bikes",
     singularLabel: "Bike",
     parentCategory: "VEHICLE",
-    facetLabel: "Body Type",
+    facetLabel: "Bike Category",
     brandColumns: 3,
     facetColumns: 2,
     facets: [
       "Cruiser",
       "Sport Bike",
-      "Touring",
-      "Adventure",
+      "Touring Bike",
+      "Adventure Bike",
       "Scooter",
       "Moped",
-      "Naked",
+      "Naked Bike",
       "Dirt Bike",
       "Electric Bike",
     ],
@@ -217,6 +218,7 @@ const createFacetItems = ({ facets, categoryKey, categoryId, facet }) => {
       categoryId,
       facet,
       value: name,
+      type: name,
     }),
   }));
 };

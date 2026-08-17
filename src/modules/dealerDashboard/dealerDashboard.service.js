@@ -1,7 +1,9 @@
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import { ViewLog } from "../vehicleListing/vehicleListing.model.js";
+import { getListingDaysMeta } from "../vehicleListing/vehicleListing.service.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
+import Lead from "../leads/lead.model.js";
 import { countDealerLeadsService } from "../leads/lead.service.js";
 
 const WEEKDAY_FORMAT = { weekday: "short" };
@@ -18,6 +20,12 @@ const buildEmptyWeeklyViews = () => {
   }
   return days;
 };
+
+// 4 rolling weekly buckets, oldest first, e.g. "Week 1" (22-28 days ago)
+// through "Week 4" (last 7 days) — mirrors buildEmptyWeeklyViews' shape so
+// the frontend's fallbackData("month") lines up if this is ever empty.
+const buildEmptyMonthlyViews = () =>
+  ["Week 1", "Week 2", "Week 3", "Week 4"].map((day) => ({ day, views: 0 }));
 
 const getSubscriptionStatus = async (dealer) => {
   if (!dealer) {
@@ -87,6 +95,95 @@ const getWeeklyViews = async (dealer) => {
   return weeklyViews;
 };
 
+// Real view counts from ViewLog for the last 28 days, bucketed into 4
+// rolling weeks (Week 1 = oldest, Week 4 = most recent 7 days). Same
+// aggregation shape as getWeeklyViews, just grouped further into weeks
+// instead of returned as individual days.
+const getMonthlyViews = async (dealer) => {
+  if (!dealer) return buildEmptyMonthlyViews();
+
+  const windowStart = new Date();
+  windowStart.setDate(windowStart.getDate() - 27); // 28-day rolling window
+  windowStart.setHours(0, 0, 0, 0);
+
+  const results = await ViewLog.aggregate([
+    {
+      $match: {
+        dealerId: dealer._id,
+        counted: { $ne: false },
+        viewedAt: { $gte: windowStart },
+      },
+    },
+    {
+      $group: {
+        _id: { $dateToString: { format: "%Y-%m-%d", date: "$viewedAt" } },
+        views: { $sum: 1 },
+      },
+    },
+  ]);
+
+  const countsByDate = new Map(results.map((r) => [r._id, r.views]));
+
+  const monthlyViews = [];
+  // weekOffset 3 = oldest week (days 21-27 ago), weekOffset 0 = most
+  // recent week (days 0-6 ago). Labeled Week 1 (oldest) -> Week 4 (newest).
+  for (let weekOffset = 3; weekOffset >= 0; weekOffset--) {
+    let weekViews = 0;
+    for (let dayInWeek = 0; dayInWeek < 7; dayInWeek++) {
+      const date = new Date();
+      date.setDate(date.getDate() - (weekOffset * 7 + dayInWeek));
+      const key = date.toISOString().slice(0, 10);
+      weekViews += countsByDate.get(key) || 0;
+    }
+    monthlyViews.push({ day: `Week ${4 - weekOffset}`, views: weekViews });
+  }
+
+  return monthlyViews;
+};
+
+// Top 5 vehicles by views, with brand/model populated (so the UI shows real
+// names instead of raw ObjectIds) and leadsCount / daysLabel attached the
+// same way getMyListingsService computes them, so both screens agree.
+const getTopVehicles = async (userId) => {
+  const vehicles = await VehicleListing.find({
+    owner: userId,
+    status: "PUBLISHED",
+    isDeleted: false,
+  })
+    .sort({ viewCount: -1 })
+    .limit(5)
+    .populate("vehicleInfo.brand", "name")
+    .populate("vehicleInfo.catalogModel", "name")
+    .lean();
+
+  if (!vehicles.length) return [];
+
+  const listingIds = vehicles.map((vehicle) => vehicle._id);
+
+  const leadCounts = await Lead.aggregate([
+    { $match: { listingId: { $in: listingIds } } },
+    { $group: { _id: "$listingId", count: { $sum: 1 } } },
+  ]);
+
+  const leadCountByListingId = new Map(
+    leadCounts.map((item) => [String(item._id), item.count])
+  );
+
+  return vehicles.map((vehicle) => {
+    const daysMeta = getListingDaysMeta(vehicle);
+
+    return {
+      ...vehicle,
+      // DashboardPage.jsx / TopPerformingVehicles.jsx read `vehicle.views`,
+      // not `vehicle.viewCount` — alias it here.
+      views: vehicle.viewCount || 0,
+      leadsCount: leadCountByListingId.get(String(vehicle._id)) || 0,
+      daysRemaining: daysMeta.daysRemaining,
+      daysLabel: daysMeta.daysLabel,
+    };
+  });
+};
+
 export const getDealerDashboardSummary = async (userId) => {
   // Active listings, total views, and the weekly chart are all scoped to
   // this dealer's profile — if the user has no Dealer record yet, every
@@ -108,11 +205,14 @@ export const getDealerDashboardSummary = async (userId) => {
 
   const [activeListings, viewResult, topVehicles, subscription, weeklyViews, leadsReceived] =
     await Promise.all([
+      // Matches the same "counts as active" definition getMyListingsService
+      // uses for its PUBLISHED filter (no separate isActive requirement) so
+      // both screens report a consistent number.
       VehicleListing.countDocuments({
         owner: userId,
         status: "PUBLISHED",
-        isActive: true,
         isDeleted: false,
+        isSold: { $ne: true },
       }),
 
       VehicleListing.aggregate([
@@ -120,18 +220,7 @@ export const getDealerDashboardSummary = async (userId) => {
         { $group: { _id: null, totalViews: { $sum: "$viewCount" } } },
       ]),
 
-      VehicleListing.find({
-        owner: userId,
-        status: "PUBLISHED",
-        isDeleted: false,
-      })
-        .sort({ viewCount: -1 })
-        .limit(5)
-        .select("vehicleInfo.title pricing.price viewCount media.featuredImage")
-        .lean()
-        // DashboardPage.jsx reads `vehicle.views`, not `vehicle.viewCount` —
-        // alias it here so real numbers show up once listings are published.
-        .then((docs) => docs.map((doc) => ({ ...doc, views: doc.viewCount || 0 }))),
+      getTopVehicles(userId),
 
       getSubscriptionStatus(dealer),
       getWeeklyViews(dealer),
@@ -140,7 +229,6 @@ export const getDealerDashboardSummary = async (userId) => {
 
   const totalViews = viewResult.length ? viewResult[0].totalViews : 0;
 
-  // Leads intentionally left at 0 — not wired yet.
   return {
     stats: {
       activeListings,
@@ -151,4 +239,12 @@ export const getDealerDashboardSummary = async (userId) => {
     weeklyViews,
     topVehicles,
   };
+};
+
+// Standalone monthly-views fetch, used by the dashboard's "This Month"
+// dropdown option. Kept separate from getDealerDashboardSummary (rather
+// than always computed alongside it) since it's only needed on demand.
+export const getDealerDashboardMonthlyViews = async (userId) => {
+  const dealer = await Dealer.findOne({ user: userId });
+  return getMonthlyViews(dealer);
 };

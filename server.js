@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 dotenv.config();
+console.log("ENV CHECK — S3_BUCKET_NAME:", process.env.S3_BUCKET_NAME);
 
 import app from "./src/app.js";
 import connectDB from "./src/config/database.js";

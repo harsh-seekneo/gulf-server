@@ -2007,8 +2007,8 @@ const getListingDurationDaysFromSnapshot = (listing) => {
   return Number.isFinite(days) && days > 0 ? days : null;
 };
 
-const getListingDaysMeta = (listing) => {
-  if (listing.status === "PENDING_REVIEW") {
+export const getListingDaysMeta = (listing) => {
+    if (listing.status === "PENDING_REVIEW") {
     return {
       daysRemaining: null,
       daysLabel: "Pending approval",
@@ -2113,14 +2113,24 @@ export const getMyListingsService = async (userId, query) => {
     },
 
 
-    {
-      $unwind: {
-        path: "$modelDetails",
-        preserveNullAndEmptyArrays: true,
-      },
+{
+    $unwind: {
+      path: "$modelDetails",
+      preserveNullAndEmptyArrays: true,
     },
+  },
 
-  ];
+  // Replace the raw brand/catalogModel ObjectIds with the looked-up
+  // documents so the frontend can read vehicleInfo.brand.name /
+  // vehicleInfo.catalogModel.name instead of a bare ObjectId string.
+  {
+    $set: {
+      "vehicleInfo.brand": "$brandDetails",
+      "vehicleInfo.catalogModel": "$modelDetails",
+    },
+  },
+
+];
 
 
 

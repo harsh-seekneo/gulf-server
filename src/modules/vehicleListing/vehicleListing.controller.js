@@ -7,6 +7,7 @@ import {
   getPublicSellerProfileService,
   getFeaturedDealersService,
   getRecentViewedListingsService,
+  createListingReportService,
   createDraftListingService,
   getListingByIdService,
   getMyListingsService,
@@ -44,6 +45,17 @@ export const getPublicListingById = asyncHandler(async (req, res) => {
   });
 
   return ApiResponse(res, 200, listing, "Listing fetched successfully");
+});
+
+export const createListingReport = asyncHandler(async (req, res) => {
+  const { listingId } = req.validated.params;
+  const report = await createListingReportService(
+    listingId,
+    req.validated.body,
+    req.auth?.userId || null,
+  );
+
+  return ApiResponse(res, 201, report, "Report submitted successfully");
 });
 
 export const getRecentViewedListings = asyncHandler(async (req, res) => {

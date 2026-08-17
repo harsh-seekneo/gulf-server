@@ -21,6 +21,7 @@ import {
   listQuerySchema,
   publicListingSearchQuerySchema,
   publicListingCompareSchema,
+  publicListingReportSchema,
   publicSellerListingsQuerySchema,
   recentViewedListingsQuerySchema,
   featuredDealersQuerySchema,
@@ -38,6 +39,7 @@ import {
   createDraftListing,
   getListingById,
   getPublicListingById,
+  createListingReport,
   getMyListings,
   saveListingStep,
   saveListingMediaStep,
@@ -94,6 +96,14 @@ router.get(
   optionalAuthenticateAdmin,
   validateRequest(vehicleListingIdParamSchema, "params"),
   getPublicListingById
+);
+
+router.post(
+  "/public/:listingId/report",
+  optionalAuthenticateUser,
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(publicListingReportSchema, "body"),
+  createListingReport
 );
 
 /**

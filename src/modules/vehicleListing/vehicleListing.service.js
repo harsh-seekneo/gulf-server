@@ -10,6 +10,7 @@ import ApiError from "../../utils/ApiError.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
 import VehicleListing, { ViewLog } from "./vehicleListing.model.js";
+import ListingReport from "./listingReport.model.js";
 import {
   notifySafely,
   sendListingLimitReachedNotification,
@@ -38,6 +39,21 @@ const SEARCH_CATEGORY_CONFIG = {
     names: ["Heavy Equipments", "Heavy Equipment"],
     vehicleFormTypes: ["HEAVY_EQUIPMENT"],
   },
+  buggy: {
+    parentCategory: "VEHICLE",
+    names: ["Buggy", "Buggies"],
+    vehicleFormTypes: ["BUGGY"],
+  },
+  caravan: {
+    parentCategory: "VEHICLE",
+    names: ["Caravan", "Carvaan", "Caravans"],
+    vehicleFormTypes: ["CARAVAN"],
+  },
+  "special-number": {
+    parentCategory: "VEHICLE",
+    names: ["Special Number", "Special Numbers"],
+    vehicleFormTypes: ["SPECIAL_NUMBER"],
+  },
 };
 
 const categoryAliases = {
@@ -45,11 +61,16 @@ const categoryAliases = {
   cars: "cars",
   vehicle: "cars",
   vehicles: "cars",
-  buggy: "cars",
-  caravan: "cars",
-  carvaan: "cars",
-  "special-number": "cars",
-  "special-numbers": "cars",
+  buggy: "buggy",
+  buggies: "buggy",
+  caravan: "caravan",
+  caravans: "caravan",
+  carvaan: "caravan",
+  carvaans: "caravan",
+  "special-number": "special-number",
+  "special-numbers": "special-number",
+  "special-number-plate": "special-number",
+  "number-plate": "special-number",
   showroom: "cars",
   showrooms: "cars",
   dealer: "cars",
@@ -96,7 +117,8 @@ const parseCsv = (value) =>
 
 const createLooseRegex = (value) => {
   const normalized = humanizeSlug(value).replace(/\([^)]*\)/g, "").trim();
-  return new RegExp(escapeRegex(normalized || value), "i");
+  const pattern = escapeRegex(normalized || value).replace(/\s+/g, "[-_\\s]+");
+  return new RegExp(pattern, "i");
 };
 
 const getTypeSearchRegexes = (value) => {
@@ -120,6 +142,15 @@ const getTypeSearchRegexes = (value) => {
   if (normalized === "truck") values.add("Mini Truck");
   if (normalized === "van") values.add("Cargo Van");
   if (normalized === "van") values.add("Delivery Van");
+  if (normalized === "travel-caravan") values.add("Touring Caravan");
+  if (normalized === "luxury-caravan") values.add("Motorhome");
+  if (normalized === "family-caravan") values.add("Touring Caravan");
+  if (normalized === "dune-buggy") values.add("Dune Buggy");
+  if (normalized === "sport-buggy") values.add("Sport Buggy");
+  if (normalized === "utility-buggy") values.add("Utility Buggy");
+  if (normalized === "recreational") values.add("Recreational");
+  if (normalized === "side-by-side") values.add("Side-by-Side");
+  if (normalized === "utv") values.add("Side-by-Side");
 
   return Array.from(values).filter(Boolean).map(createLooseRegex);
 };
@@ -247,6 +278,7 @@ export const mapPublicListing = (listing) => {
     brand: brandName,
     model: modelName,
     category: listing.category,
+    vehicleFormType: listing.category?.vehicleFormType || "",
     listingType: listing.listingType,
     condition: listing.condition,
     type:
@@ -263,7 +295,19 @@ export const mapPublicListing = (listing) => {
     fuelType: vehicleInfo.fuelType || "",
     transmission: vehicleInfo.transmission || "",
     exteriorColor: vehicleInfo.exteriorColor || "",
-    seats: specs.seats,
+    bodyType: vehicleInfo.bodyType || "",
+    engineCapacity: specs.engineCapacity || "",
+    driveType: specs.driveType || "",
+    seats: specs.seats || specs.seatingCapacity,
+    seatingCapacity: specs.seatingCapacity || specs.seats,
+    sleepingCapacity: specs.sleepingCapacity || "",
+    axleType: specs.axleType || "",
+    weight: specs.weight || "",
+    plateNumber: vehicleInfo.plateNumber || "",
+    plateType: vehicleInfo.plateType || "",
+    plateCategory: vehicleInfo.plateCategory || "",
+    numberPattern: vehicleInfo.numberPattern || "",
+    numberOfDigits: vehicleInfo.numberOfDigits || "",
     price: pricing.price,
     isNegotiable: pricing.isNegotiable,
     location: [location.city, location.governorate, location.country].filter(Boolean).join(", "),
@@ -834,6 +878,21 @@ export const searchPublicListingsService = async (query, userId = null) => {
     };
   }
 
+  const locationValues = parseCsv(query.location);
+  if (locationValues.length) {
+    const locationRegexes = locationValues.map(createLooseRegex);
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { "location.country": { $in: locationRegexes } },
+          { "location.governorate": { $in: locationRegexes } },
+          { "location.city": { $in: locationRegexes } },
+        ],
+      },
+    ];
+  }
+
   const driveValues = parseCsv(query.driveType);
   if (driveValues.length) {
     filter["specs.driveType"] = {
@@ -841,19 +900,76 @@ export const searchPublicListingsService = async (query, userId = null) => {
     };
   }
 
-  const axleValues = parseCsv(query.axle);
+  const axleValues = [...parseCsv(query.axle), ...parseCsv(query.axleType)];
   if (axleValues.length) {
-    filter["specs.vehicleClass"] = {
-      $in: axleValues.map(createLooseRegex),
-    };
+    const axleRegexes = axleValues.map(createLooseRegex);
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { "specs.vehicleClass": { $in: axleRegexes } },
+          { "specs.axleType": { $in: axleRegexes } },
+        ],
+      },
+    ];
   }
 
-  const seatValues = parseCsv(query.seats)
+  const seatValues = [...parseCsv(query.seats), ...parseCsv(query.seatingCapacity)]
     .map((item) => Number(String(item).match(/\d+/)?.[0]))
     .filter(Number.isFinite);
 
   if (seatValues.length) {
-    filter["specs.seats"] = { $in: seatValues };
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { "specs.seats": { $in: seatValues } },
+          { "specs.seatingCapacity": { $in: seatValues } },
+          { "specs.seatingCapacity": { $in: seatValues.map(String) } },
+        ],
+      },
+    ];
+  }
+
+  const sleepingValues = parseCsv(query.sleepingCapacity)
+    .map((item) => String(item).match(/\d\+?/)?.[0])
+    .filter(Boolean);
+
+  if (sleepingValues.length) {
+    filter["specs.sleepingCapacity"] = {
+      $in: sleepingValues.map(createLooseRegex),
+    };
+  }
+
+  const plateTypeValues = parseCsv(query.plateType);
+  if (plateTypeValues.length) {
+    filter["vehicleInfo.plateType"] = {
+      $in: plateTypeValues.map(createLooseRegex),
+    };
+  }
+
+  const plateCategoryValues = parseCsv(query.plateCategory);
+  if (plateCategoryValues.length) {
+    filter["vehicleInfo.plateCategory"] = {
+      $in: plateCategoryValues.map(createLooseRegex),
+    };
+  }
+
+  const numberLengthValues = parseCsv(query.numberLength)
+    .map((item) => String(item).match(/\d+/)?.[0])
+    .filter(Boolean);
+
+  if (numberLengthValues.length) {
+    filter["vehicleInfo.numberOfDigits"] = {
+      $in: numberLengthValues.map(createLooseRegex),
+    };
+  }
+
+  const numberPatternValues = parseCsv(query.numberPattern);
+  if (numberPatternValues.length) {
+    filter["vehicleInfo.numberPattern"] = {
+      $in: numberPatternValues.map(createLooseRegex),
+    };
   }
 
   const featureValues = parseCsv(query.features);
@@ -869,6 +985,11 @@ export const searchPublicListingsService = async (query, userId = null) => {
             { "features.safety": regex },
             { "features.exterior": regex },
             { "features.performance": regex },
+            { "features.interior": regex },
+            { "features.kitchen": regex },
+            { "features.bathroom": regex },
+            { "features.plateBenefits": regex },
+            { "features.registrationFeatures": regex },
           ],
         };
       }),
@@ -945,7 +1066,7 @@ export const searchPublicListingsService = async (query, userId = null) => {
         as: "categoryDetails",
         pipeline: [
           { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
-          { $project: { name: 1, parentCategory: 1, categoryImage: 1 } },
+          { $project: { name: 1, parentCategory: 1, categoryImage: 1, vehicleFormType: 1 } },
         ],
       },
     },
@@ -1112,6 +1233,34 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}) =
   }
 
   return listing;
+};
+
+export const createListingReportService = async (listingId, payload = {}, userId = null) => {
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    isDeleted: false,
+    status: "PUBLISHED",
+    isActive: true,
+    isBlocked: false,
+  }).select("_id");
+
+  if (!listing) {
+    throw ApiError(404, "Listing not found");
+  }
+
+  const report = await ListingReport.create({
+    listing: listing._id,
+    reporter: userId || null,
+    reason: payload.reason,
+    message: payload.message || "",
+    contactEmail: payload.contactEmail || "",
+  });
+
+  return {
+    id: String(report._id),
+    status: report.status,
+    createdAt: report.createdAt,
+  };
 };
 
 export const comparePublicListingsService = async (vehicleIds, userId = null) => {
@@ -2008,7 +2157,7 @@ const getListingDurationDaysFromSnapshot = (listing) => {
 };
 
 export const getListingDaysMeta = (listing) => {
-    if (listing.status === "PENDING_REVIEW") {
+  if (listing.status === "PENDING_REVIEW") {
     return {
       daysRemaining: null,
       daysLabel: "Pending approval",
@@ -2113,24 +2262,14 @@ export const getMyListingsService = async (userId, query) => {
     },
 
 
-{
-    $unwind: {
-      path: "$modelDetails",
-      preserveNullAndEmptyArrays: true,
+    {
+      $unwind: {
+        path: "$modelDetails",
+        preserveNullAndEmptyArrays: true,
+      },
     },
-  },
 
-  // Replace the raw brand/catalogModel ObjectIds with the looked-up
-  // documents so the frontend can read vehicleInfo.brand.name /
-  // vehicleInfo.catalogModel.name instead of a bare ObjectId string.
-  {
-    $set: {
-      "vehicleInfo.brand": "$brandDetails",
-      "vehicleInfo.catalogModel": "$modelDetails",
-    },
-  },
-
-];
+  ];
 
 
 

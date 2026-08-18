@@ -134,7 +134,7 @@ export const updateReviewStatus = async (
       }
     );
 
-  }
+  } 
 
   const user = await User.findById(dealer.user).select(
     "fullName name email"

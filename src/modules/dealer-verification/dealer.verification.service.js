@@ -129,8 +129,8 @@ export const updateReviewStatus = async (
         "dealerProfile.businessName":
           dealer.business?.name || "",
 
-        "dealerProfile.tradeLicenseNumber":
-          dealer.business?.tradeLicenseUrl || ""
+"dealerProfile.tradeLicenseCertificateUrl":
+  dealer.business?.tradeLicenseUrl || ""
       }
     );
 

@@ -2156,7 +2156,7 @@ const getListingDurationDaysFromSnapshot = (listing) => {
   return Number.isFinite(days) && days > 0 ? days : null;
 };
 
-const getListingDaysMeta = (listing) => {
+export const getListingDaysMeta = (listing) => {
   if (listing.status === "PENDING_REVIEW") {
     return {
       daysRemaining: null,

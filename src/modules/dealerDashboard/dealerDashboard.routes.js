@@ -2,10 +2,8 @@
 
 import { Router } from "express";
 import { authenticateUser } from "../../middlewares/authUser.middleware.js";
-<<<<<<< HEAD
-=======
 
->>>>>>> main
+
 import {
   getDashboardSummary,
   getDashboardMonthlyViews,

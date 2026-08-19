@@ -156,6 +156,16 @@ const applyAdvertisementPayload = (advertisement, payload) => {
     advertisement.currentStep = payload.currentStep;
   }
 
+  if (payload.details !== undefined) {
+    advertisement.details = {
+      businessName: payload.details?.businessName || "",
+      tagline: payload.details?.tagline || "",
+      phones: payload.details?.phones || [],
+      website: payload.details?.website || "",
+      email: payload.details?.email || "",
+    };
+  }
+
   if (payload.creatives) {
     advertisement.creatives = {
       desktop: payload.creatives.desktop || advertisement.creatives?.desktop || null,
@@ -224,6 +234,13 @@ export const createAdvertisementService = async (payload) => {
           price,
           ...totals,
           creatives: payload.creatives,
+          details: {
+            businessName: payload.details?.businessName || "",
+            tagline: payload.details?.tagline || "",
+            phones: payload.details?.phones || [],
+            website: payload.details?.website || "",
+            email: payload.details?.email || "",
+          },
           status: isAdminCreated ? "ACTIVE" : "DRAFT",
           paymentStatus: isAdminCreated ? "PAID" : "PENDING",
           paymentMethod: isAdminCreated
@@ -692,6 +709,16 @@ export const updateAdvertisementService = async (
     advertisement.paymentStatus = payload.paymentStatus;
   }
 
+  if (payload.details !== undefined) {
+    advertisement.details = {
+      businessName: payload.details?.businessName || "",
+      tagline: payload.details?.tagline || "",
+      phones: payload.details?.phones || [],
+      website: payload.details?.website || "",
+      email: payload.details?.email || "",
+    };
+  }
+
   if (payload.creatives) {
     const oldCreatives = advertisement.creatives?.toObject?.() || advertisement.creatives;
     const replacedDevices = Object.keys(payload.creatives);
@@ -761,10 +788,6 @@ export const rejectAdvertisementService = async ({
   rejectionRemark,
 }) => {
   const session = await mongoose.startSession();
-  const advertisement = await Advertisement.findOne({
-    _id: advertisementId,
-    isDeleted: false,
-  }).populate("createdByUser", "fullName name email");
 
   try {
     session.startTransaction();
@@ -789,6 +812,7 @@ export const rejectAdvertisementService = async ({
     advertisement.reviewedAt = new Date();
     advertisement.reviewedByAdmin = adminId;
     advertisement.rejectionReason = rejectionReason || null;
+    advertisement.rejectionRemark = rejectionRemark || null;
 
     let walletRefund = null;
 
@@ -850,39 +874,6 @@ export const rejectAdvertisementService = async ({
   } finally {
     session.endSession();
   }
-
-  advertisement.status = "REJECTED";
-  advertisement.paymentStatus = "PAID";
-  advertisement.reviewedAt = new Date();
-  advertisement.reviewedByAdmin = adminId;
-  advertisement.rejectionReason = rejectionReason;
-  advertisement.rejectionRemark = rejectionRemark;
-
-  await advertisement.save();
-
-  const userEmail = advertisement.createdByUser?.email;
-
-  if (userEmail) {
-    try {
-      await sendAdvertisementRejectionEmail({
-        to: userEmail,
-        fullName:
-          advertisement.createdByUser?.fullName ||
-          advertisement.createdByUser?.name,
-        advertisementId: advertisement.advertisementId,
-        advertisementName: advertisement.name,
-        reason: rejectionReason,
-        remark: rejectionRemark,
-      });
-    } catch (error) {
-      console.error(
-        "[advertisement.service.js: rejection email]",
-        error,
-      );
-    }
-  }
-
-  return attachCategoryLabel(advertisement.toObject());
 };
 
 export const deleteAdvertisementService = async (advertisementId) => {

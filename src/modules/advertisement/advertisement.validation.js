@@ -14,6 +14,31 @@ const useWalletBalanceSchema = Joi.boolean()
   .falsy("false")
   .default(false);
 
+// `details` arrives as a JSON string over multipart/form-data, so parse
+// it first, then validate its shape. Falls back to {} when not sent.
+const advertisementDetailsSchema = Joi.alternatives()
+  .try(
+    Joi.object({
+      businessName: Joi.string().trim().max(120).allow("", null).default(""),
+      tagline: Joi.string().trim().max(160).allow("", null).default(""),
+      phones: Joi.array().items(Joi.string().trim()).default([]),
+      website: Joi.string().trim().allow("", null).default(""),
+      email: Joi.string().trim().email({ tlds: false }).allow("", null).default(""),
+    }),
+    Joi.string()
+      .allow("", null)
+      .custom((value, helpers) => {
+        if (!value) return {};
+
+        try {
+          return JSON.parse(value);
+        } catch {
+          return helpers.error("any.invalid");
+        }
+      }, "JSON parse"),
+  )
+  .default({});
+
 export const advertisementIdParamSchema = Joi.object({
   advertisementId: mongoId.required(),
 });
@@ -75,6 +100,8 @@ export const createAdvertisementSchema = Joi.object({
 
   paymentMethod: paymentMethodSchema,
   useWalletBalance: useWalletBalanceSchema,
+
+  details: advertisementDetailsSchema,
 });
 
 export const saveAdvertisementDraftSchema = Joi.object({
@@ -96,6 +123,8 @@ export const saveAdvertisementDraftSchema = Joi.object({
     .allow(null),
 
   currentStep: Joi.number().integer().min(1).max(7).default(1),
+
+  details: advertisementDetailsSchema,
 });
 
 export const updateAdvertisementSchema = Joi.object({
@@ -112,6 +141,8 @@ export const updateAdvertisementSchema = Joi.object({
   status: Joi.string().valid("PENDING", "APPROVED", "REJECTED", "ACTIVE", "INACTIVE", "EXPIRED"),
 
   paymentStatus: Joi.string().valid("PENDING", "PAID", "FAILED"),
+
+  details: advertisementDetailsSchema,
 }).min(1);
 
 export const rejectAdvertisementSchema = Joi.object({

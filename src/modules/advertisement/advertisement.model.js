@@ -22,6 +22,42 @@ const imageSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const advertisementDetailsSchema = new mongoose.Schema(
+  {
+    businessName: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+      default: "",
+    },
+
+    tagline: {
+      type: String,
+      trim: true,
+      maxlength: 160,
+      default: "",
+    },
+
+    phones: {
+      type: [String],
+      default: [],
+    },
+
+    website: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    email: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+  },
+  { _id: false },
+);
+
 const advertisementSchema = new mongoose.Schema(
   {
     advertisementId: {
@@ -97,6 +133,11 @@ const advertisementSchema = new mongoose.Schema(
         type: imageSchema,
         default: null,
       },
+    },
+
+    details: {
+      type: advertisementDetailsSchema,
+      default: () => ({}),
     },
 
     status: {

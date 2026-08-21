@@ -19,6 +19,8 @@ import {
   sendListingSubmittedNotification,
   sendNotificationToUser,
 } from "../notifications/notification.service.js";
+import mongoose from "mongoose";
+
 
 const SEARCH_CATEGORY_CONFIG = {
   cars: {
@@ -564,6 +566,28 @@ const addNumericExpressionRange = (filter, fields, min, max) => {
       })),
     })),
   ];
+};
+
+const getVisitorKey = ({ userId, ip } = {}) => {
+  if (userId) return "";
+
+  return String(ip || "").trim();
+};
+
+const featuredAddOnRegex = /(featured|homepage)/i;
+const bumpAddOnRegex = /bump/i;
+const VIEW_DEDUPE_WINDOW_MS = 60 * 60 * 1000;
+
+const toObjectId = (value) => {
+  if (!value) return null;
+  if (value instanceof mongoose.Types.ObjectId) return value;
+  if (mongoose.Types.ObjectId.isValid(value)) return new mongoose.Types.ObjectId(value);
+  return null;
+};
+
+const sameObjectId = (left, right) => {
+  if (!left || !right) return false;
+  return String(left) === String(right);
 };
 
 const getVisitorKey = ({ userId, ip } = {}) => {
@@ -2483,7 +2507,7 @@ const getListingDurationDaysFromSnapshot = (listing) => {
   return Number.isFinite(days) && days > 0 ? days : null;
 };
 
-const getListingDaysMeta = (listing) => {
+export const getListingDaysMeta = (listing) => {
   if (listing.status === "PENDING_REVIEW") {
     return {
       daysRemaining: null,
@@ -3484,100 +3508,53 @@ export const submitListingService = async (listingId, userId) => {
       }
     }
 
-    if (listing.listingPlanPurchase) {
-      const listingPlanPurchase = await ListingPlanPurchase.findOne({
-        _id: listing.listingPlanPurchase,
-        user: userId,
-        listing: listing._id,
-        status: "PAID",
-      }).session(session);
+    const subscription = await UserSubscription.findOne({
+      _id: listing.subscriptionUsed,
+      user: userId,
+    }).session(session);
 
-      if (!listingPlanPurchase) {
-        throw ApiError(400, "Selected listing plan payment was not completed");
-      }
-    } else if (listing.subscriptionUsed) {
-      const subscription = await UserSubscription.findOne({
-        _id: listing.subscriptionUsed,
-        user: userId,
-      }).session(session);
-
-      if (!subscription || subscription.status !== "ACTIVE") {
-        throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
-      }
-
-      const hasQuota =
-        subscription.activeListingCountSnapshot === null ||
-        subscription.activeListingCountSnapshot === undefined ||
-        subscription.listingsUsed < subscription.activeListingCountSnapshot;
-
-      if (!hasQuota) {
-        throw ApiError(403, "Selected plan has no remaining listing quota");
-      }
-
-      subscription.listingsUsed += 1;
-
-      if (
-        subscription.activeListingCountSnapshot !== null &&
-        subscription.activeListingCountSnapshot !== undefined &&
-        subscription.listingsUsed >= subscription.activeListingCountSnapshot
-      ) {
-        subscription.status = "EXHAUSTED";
-        exhaustedSubscriptionId = subscription._id;
-      }
-
-      await subscription.save({ session });
-    } else {
-      const selectedPlan = await SubscriptionPlan.findOne({
-        _id: listing.planLimitsSnapshot?.planId,
-        status: "ACTIVE",
-        isAddOn: { $ne: true },
-      }).session(session);
-
-      if (!selectedPlan) {
-        throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
-      }
-
-      const price = getSubscriptionPlanPriceSnapshot(selectedPlan);
-
-      if (price.finalPrice > 0) {
-        throw ApiError(400, "Selected listing plan payment was not completed");
-      }
-
-      const user = await assertFreeListingAvailableForSubmit({ userId, session });
-
-      try {
-        const [listingPlanPurchase] = await ListingPlanPurchase.create(
-          [
-            buildFreeListingPlanPurchasePayload({
-              userId,
-              listing,
-              plan: selectedPlan,
-              user,
-            }),
-          ],
-          { session },
-        );
-
-        listing.listingPlanPurchase = listingPlanPurchase._id;
-        listing.subscriptionUsed = null;
-      } catch (error) {
-        if (error?.code === 11000) {
-          throw ApiError(
-            409,
-            "The Free listing plan can only be used once across the entire platform",
-          );
-        }
-
-        throw error;
-      }
+    if (!subscription || subscription.status !== "ACTIVE") {
+      throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
     }
 
-    await consumeListingAddOns({ listing, userId, session });
+    const hasQuota =
+      subscription.activeListingCountSnapshot === null ||
+      subscription.activeListingCountSnapshot === undefined ||
+      subscription.listingsUsed < subscription.activeListingCountSnapshot;
+
+    if (!hasQuota) {
+      throw ApiError(403, "Selected plan has no remaining listing quota");
+    }
+
+    subscription.listingsUsed += 1;
+
+    if (
+      subscription.activeListingCountSnapshot !== null &&
+      subscription.activeListingCountSnapshot !== undefined &&
+      subscription.listingsUsed >= subscription.activeListingCountSnapshot
+    ) {
+      subscription.status = "EXHAUSTED";
+      exhaustedSubscriptionId = subscription._id;
+    }
+
+    await subscription.save({ session });
+
+    for (const addOn of listing.addOns) {
+      const addOnSubscription = await UserSubscription.findOne({
+        _id: addOn.subscriptionId,
+        user: userId,
+        status: "ACTIVE",
+      }).session(session);
+
+      if (addOnSubscription) {
+        addOnSubscription.status = "EXHAUSTED";
+        await addOnSubscription.save({ session });
+      }
+    }
 
     listing.status = "PENDING_REVIEW";
     listing.submittedAt = new Date();
     listing.currentStep = 11;
-    syncListingPromotions(listing);
 
     await listing.save({ session });
 
@@ -4064,3 +4041,4 @@ export const submitSingleBulkListingService = async (listingId, userId) => {
     session.endSession();
   }
 };
+

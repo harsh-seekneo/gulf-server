@@ -152,6 +152,61 @@ dealerProfile: {
       default: true,
     },
 
+    accountDeletion: {
+      isDeleted: {
+        type: Boolean,
+        default: false,
+      },
+      requestedAt: {
+        type: Date,
+        default: null,
+      },
+      confirmedAt: {
+        type: Date,
+        default: null,
+      },
+      deletedAt: {
+        type: Date,
+        default: null,
+      },
+      reason: {
+        type: String,
+        trim: true,
+        maxlength: 500,
+        default: "",
+      },
+      originalEmail: {
+        type: String,
+        trim: true,
+        lowercase: true,
+        default: "",
+      },
+      originalPhone: {
+        type: String,
+        trim: true,
+        default: "",
+      },
+      originalCountryCode: {
+        type: String,
+        trim: true,
+        default: "",
+      },
+      originalCountryIso: {
+        type: String,
+        trim: true,
+        uppercase: true,
+        default: "",
+      },
+      snapshot: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null,
+      },
+      cleanupSummary: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null,
+      },
+    },
+
     blockedAt: {
       type: Date,
       default: null,
@@ -241,6 +296,7 @@ dealerProfile: {
 );
 
 userSchema.index({ countryCode: 1, phone: 1 }, { unique: true });
+userSchema.index({ "accountDeletion.isDeleted": 1, "accountDeletion.deletedAt": -1 });
 
 userSchema.pre("save", async function () {
   if (!this.isModified("password")) return;

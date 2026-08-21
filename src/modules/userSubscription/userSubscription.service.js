@@ -6,17 +6,91 @@ import {
   sendListingLimitReachedNotification,
 } from "../notifications/notification.service.js";
 import { initiateUserSubscriptionPaymentService } from "../payment/payment.service.js";
+import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
+import User from "../user/user.model.js";
 import UserSubscription from "./userSubscription.model.js";
+
+const isPackageExpired = (subscription) =>
+  subscription.expiresAt && new Date(subscription.expiresAt) <= new Date();
+
+const hasRemainingSubscriptionQuota = (subscription, reservedCount = 0) => {
+  if (isPackageExpired(subscription)) {
+    return false;
+  }
+
+  if (
+    subscription.activeListingCountSnapshot === null ||
+    subscription.activeListingCountSnapshot === undefined
+  ) {
+    return true;
+  }
+
+  return (
+    subscription.listingsUsed + reservedCount <
+    subscription.activeListingCountSnapshot
+  );
+};
+
+const countBulkReservedListings = (userId, subscriptionId) =>
+  VehicleListing.countDocuments({
+    owner: userId,
+    subscriptionUsed: subscriptionId,
+    isBulkListing: true,
+    status: { $in: ["DRAFT", "PENDING_REVIEW"] },
+    isDeleted: false,
+  });
+
+const getBulkQuotaSnapshot = async (userId, subscription) => {
+  const [draftCount, pendingReviewCount] = await Promise.all([
+    VehicleListing.countDocuments({
+      owner: userId,
+      subscriptionUsed: subscription._id,
+      isBulkListing: true,
+      status: "DRAFT",
+      isDeleted: false,
+    }),
+    VehicleListing.countDocuments({
+      owner: userId,
+      subscriptionUsed: subscription._id,
+      isBulkListing: true,
+      status: "PENDING_REVIEW",
+      isDeleted: false,
+    }),
+  ]);
+
+  const maxListings = subscription.activeListingCountSnapshot;
+  const usedListings = subscription.listingsUsed || 0;
+  const reservedListings = draftCount + pendingReviewCount;
+  const remainingListings =
+    maxListings === null || maxListings === undefined
+      ? null
+      : Math.max(maxListings - usedListings - reservedListings, 0);
+
+  return {
+    maxListings,
+    usedListings,
+    draftCount,
+    pendingReviewCount,
+    reservedListings,
+    remainingListings,
+    activatedAt: subscription.activatedAt,
+    expiresAt: subscription.expiresAt,
+    isAwaitingFirstApproval: !subscription.activatedAt,
+  };
+};
 
 export const purchasePlanService = async (
   userId,
   planId,
-  { useWalletBalance = false } = {},
+  { useWalletBalance = false, listingId = null, addOnPlanIds = [] } = {},
 ) =>
   initiateUserSubscriptionPaymentService({
     userId,
     planId,
+    listingId,
     useWalletBalance,
+    addOnPlanIds,
   });
 
 export const getMySubscriptionsService = async (userId) => {
@@ -41,16 +115,20 @@ export const getUsableSubscriptionService = async (userId, category) => {
       status: "ACTIVE",
     }).sort({ purchasedAt: 1 });
 
-    const usable = candidates.find((subscription) => {
-      if (
-        subscription.activeListingCountSnapshot === null ||
-        subscription.activeListingCountSnapshot === undefined
-      ) {
-        return true;
-      }
+    let usable = null;
 
-      return subscription.listingsUsed < subscription.activeListingCountSnapshot;
-    });
+    if (category === "BULK_LISTING") {
+      for (const subscription of candidates) {
+        const reservedCount = await countBulkReservedListings(userId, subscription._id);
+
+        if (hasRemainingSubscriptionQuota(subscription, reservedCount)) {
+          usable = subscription;
+          break;
+        }
+      }
+    } else {
+      usable = candidates.find((subscription) => hasRemainingSubscriptionQuota(subscription));
+    }
 
     return usable || null;
   } catch (error) {
@@ -137,16 +215,23 @@ export const getUsableSubscriptionsListService = async (userId, category) => {
       status: "ACTIVE",
     }).sort({ purchasedAt: 1 });
 
-    return candidates.filter((subscription) => {
-      if (
-        subscription.activeListingCountSnapshot === null ||
-        subscription.activeListingCountSnapshot === undefined
-      ) {
-        return true;
-      }
+    if (category !== "BULK_LISTING") {
+      return candidates.filter((subscription) => hasRemainingSubscriptionQuota(subscription));
+    }
 
-      return subscription.listingsUsed < subscription.activeListingCountSnapshot;
-    });
+    const withRemaining = [];
+
+    for (const subscription of candidates) {
+      const reservedCount = await countBulkReservedListings(userId, subscription._id);
+
+      if (hasRemainingSubscriptionQuota(subscription, reservedCount)) {
+        const subscriptionObject = subscription.toObject();
+        subscriptionObject.bulkQuota = await getBulkQuotaSnapshot(userId, subscription);
+        withRemaining.push(subscriptionObject);
+      }
+    }
+
+    return withRemaining;
   } catch (error) {
     console.error(
       error.stack ||
@@ -154,4 +239,62 @@ export const getUsableSubscriptionsListService = async (userId, category) => {
     );
     throw error;
   }
+};
+
+export const getFreeListingEligibilityService = async (userId) => {
+  const user = await User.findById(userId).select("countryCode phone isPhoneVerified");
+
+  if (!user) {
+    throw ApiError(404, "User not found");
+  }
+
+  if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
+    return {
+      eligible: false,
+      reason: "Please verify your phone number before using the Free listing plan",
+    };
+  }
+
+  const previousFreeListingPurchase = await ListingPlanPurchase.findOne({
+    isFreePlan: true,
+    status: "PAID",
+    $or: [
+      { user: userId },
+      {
+        userCountryCodeSnapshot: user.countryCode,
+        userPhoneSnapshot: user.phone,
+      },
+    ],
+  });
+
+  if (previousFreeListingPurchase) {
+    return {
+      eligible: false,
+      reason: "The Free listing plan can only be used once across the entire platform",
+    };
+  }
+
+  const legacyFreeUserIds = await User.distinct("_id", {
+    countryCode: user.countryCode,
+    phone: user.phone,
+    isPhoneVerified: true,
+  });
+
+  const legacyFreeSubscription = await UserSubscription.findOne({
+    user: { $in: [...legacyFreeUserIds, userId] },
+    pricePaid: 0,
+    category: { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] },
+  });
+
+  if (legacyFreeSubscription) {
+    return {
+      eligible: false,
+      reason: "The Free listing plan can only be used once across the entire platform",
+    };
+  }
+
+  return {
+    eligible: true,
+    reason: "",
+  };
 };

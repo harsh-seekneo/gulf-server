@@ -68,6 +68,7 @@ const walletTransactionSchema = new mongoose.Schema(
       type: String,
       enum: [
         "ADVERTISEMENT_REFUND",
+        "LISTING_REFUND",
         "PAYMENT",
         "WITHDRAWAL_REQUEST",
         "WITHDRAWAL_REJECTED",

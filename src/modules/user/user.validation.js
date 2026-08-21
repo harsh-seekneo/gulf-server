@@ -121,3 +121,18 @@ export const updateUserCurrentLocationSchema = Joi.object({
     "string.max": "City cannot exceed 80 characters",
   }),
 });
+
+export const deleteMyAccountSchema = Joi.object({
+  password: Joi.string().required().messages({
+    "any.required": "Current password is required",
+    "string.empty": "Current password is required",
+  }),
+  confirmationText: Joi.string().trim().valid("DELETE MY ACCOUNT").required().messages({
+    "any.only": "Please type DELETE MY ACCOUNT to confirm account deletion",
+    "any.required": "Delete confirmation is required",
+    "string.empty": "Delete confirmation is required",
+  }),
+  reason: Joi.string().trim().max(500).allow("", null).default("").messages({
+    "string.max": "Delete reason cannot exceed 500 characters",
+  }),
+});

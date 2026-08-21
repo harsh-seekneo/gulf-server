@@ -14,6 +14,21 @@ import {
   USER_ACCOUNT_TYPES,
 } from "../../../constant/user.constants.js";
 import { deleteFile } from "../../utils/storage.service.js";
+import Advertisement from "../advertisement/advertisement.model.js";
+import Dealer from "../dealer/dealer.model.js";
+import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import Lead from "../leads/lead.model.js";
+import Notification from "../notifications/notification.model.js";
+import NotificationToken from "../notifications/notificationToken.model.js";
+import { PaymentIntent } from "../payment/payment.model.js";
+import SavedVehicle from "../savedVehicle/savedVehicle.model.js";
+import UserSubscription from "../userSubscription/userSubscription.model.js";
+import VehicleListing, { ViewLog } from "../vehicleListing/vehicleListing.model.js";
+import {
+  Wallet,
+  WalletTransaction,
+  WalletWithdrawalRequest,
+} from "../wallet/wallet.model.js";
 
 const PROFILE_SERVICE_COUNTRIES = [
   {
@@ -316,6 +331,11 @@ export const updateUserCurrentLocationService = async ({
 export const getUserStatisticsService = async () => {
   const [result] = await User.aggregate([
     {
+      $match: {
+        "accountDeletion.isDeleted": { $ne: true },
+      },
+    },
+    {
       $facet: {
         statistics: [
           {
@@ -518,7 +538,9 @@ export const getUsersService = async (query = {}) => {
   const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
   const skip = (page - 1) * limit;
 
-  const match = {};
+  const match = {
+    "accountDeletion.isDeleted": { $ne: true },
+  };
 
   if (search.trim()) {
     const regex = new RegExp(escapeRegex(search.trim()), "i");
@@ -689,7 +711,463 @@ export const getUserByIdService = async (query = {}) => {
     throw ApiError(404, "User account not found");
   }
 
+  if (user.accountDeletion?.isDeleted) {
+    throw ApiError(410, "This account has been deleted");
+  }
+
   return serializeUser(user);
+};
+
+const groupByStatus = async (Model, filter, statusField = "status", options = {}) => {
+  const pipeline = [
+    { $match: filter },
+    {
+      $group: {
+        _id: `$${statusField}`,
+        count: { $sum: 1 },
+      },
+    },
+  ];
+  const aggregate = Model.aggregate(pipeline);
+
+  if (options.session) {
+    aggregate.session(options.session);
+  }
+
+  const rows = await aggregate;
+
+  return rows.reduce((result, row) => {
+    result[row._id || "UNKNOWN"] = row.count;
+    return result;
+  }, {});
+};
+
+const pickListingSnapshot = (listing) => ({
+  id: String(listing._id),
+  listingId: listing.listingId,
+  title: listing.vehicleInfo?.title || "",
+  status: listing.status,
+  isActive: listing.isActive,
+  isSold: listing.isSold,
+  category: listing.category ? String(listing.category) : null,
+  price: listing.pricing?.price ?? null,
+  mediaKeys: [
+    listing.media?.featuredImage?.key,
+    ...(listing.media?.images || []).map((item) => item?.key),
+    ...(listing.media?.secondaryImages || []).map((item) => item?.key),
+    listing.media?.video?.key,
+    listing.media?.brochure?.key,
+  ].filter(Boolean),
+  createdAt: listing.createdAt,
+  updatedAt: listing.updatedAt,
+});
+
+const pickAdvertisementSnapshot = (advertisement) => ({
+  id: String(advertisement._id),
+  advertisementId: advertisement.advertisementId,
+  name: advertisement.name,
+  category: advertisement.category,
+  status: advertisement.status,
+  paymentStatus: advertisement.paymentStatus,
+  paymentMethod: advertisement.paymentMethod,
+  totalAmount: advertisement.totalAmount,
+  walletAmountUsed: advertisement.walletAmountUsed,
+  onlineAmountPaid: advertisement.onlineAmountPaid,
+  startsAt: advertisement.startsAt,
+  endsAt: advertisement.endsAt,
+  creativeKeys: [
+    advertisement.creatives?.desktop?.key,
+    advertisement.creatives?.tablet?.key,
+    advertisement.creatives?.mobile?.key,
+  ].filter(Boolean),
+  createdAt: advertisement.createdAt,
+  updatedAt: advertisement.updatedAt,
+});
+
+const extractDealerFileKeys = (dealer) => [
+  dealer?.branding?.logoKey,
+  dealer?.branding?.coverBannerKey,
+  ...(dealer?.documents || []).map((document) => document?.key),
+].filter(Boolean);
+
+const deleteStoredFilesSafely = async (keys = []) => {
+  const uniqueKeys = [...new Set(keys.filter(Boolean))];
+
+  await Promise.all(
+    uniqueKeys.map(async (key) => {
+      try {
+        await deleteFile(key);
+      } catch (error) {
+        console.error("[deleteMyAccountService file cleanup]", error);
+      }
+    }),
+  );
+};
+
+const buildAccountDeletionPreview = async ({ userId, session = null }) => {
+  const queryOptions = session ? { session } : {};
+  const userObjectId = new mongoose.Types.ObjectId(userId);
+  const dealer = await Dealer.findOne({ user: userObjectId }).session(session).lean();
+  const dealerId = dealer?._id || null;
+  const listingFilter = { owner: userObjectId };
+  const advertisementFilter = { createdByUser: userObjectId };
+  const leadFilter = {
+    $or: [
+      { buyerId: userObjectId },
+      { sellerId: userObjectId },
+      ...(dealerId ? [{ dealerId }] : []),
+    ],
+  };
+
+  const [
+    wallet,
+    pendingWithdrawalCount,
+    listingStatusCounts,
+    advertisementStatusCounts,
+    listingCount,
+    advertisementCount,
+    savedVehicleCount,
+    leadCount,
+    notificationCount,
+    userSubscriptionStatusCounts,
+    dealerSubscriptionStatusCounts,
+    paymentIntentCount,
+    walletTransactionCount,
+    withdrawalRequestCount,
+  ] = await Promise.all([
+    Wallet.findOne({ user: userObjectId }).session(session).lean(),
+    WalletWithdrawalRequest.countDocuments({
+      user: userObjectId,
+      status: { $in: ["PENDING", "APPROVED"] },
+    }).session(session),
+    groupByStatus(VehicleListing, listingFilter, "status", queryOptions),
+    groupByStatus(Advertisement, advertisementFilter, "status", queryOptions),
+    VehicleListing.countDocuments(listingFilter).session(session),
+    Advertisement.countDocuments(advertisementFilter).session(session),
+    SavedVehicle.countDocuments({ user: userObjectId }).session(session),
+    Lead.countDocuments(leadFilter).session(session),
+    Notification.countDocuments({ recipientUser: userObjectId }).session(session),
+    groupByStatus(UserSubscription, { user: userObjectId }, "status", queryOptions),
+    dealerId
+      ? groupByStatus(DealerSubscription, { dealer: dealerId }, "status", queryOptions)
+      : Promise.resolve({}),
+    PaymentIntent.countDocuments({ user: userObjectId }).session(session),
+    WalletTransaction.countDocuments({ user: userObjectId }).session(session),
+    WalletWithdrawalRequest.countDocuments({ user: userObjectId }).session(session),
+  ]);
+
+  const availableBalance = Number(wallet?.balance || 0);
+  const holdBalance = Number(wallet?.holdBalance || 0);
+  const walletBlockers = [];
+
+  if (availableBalance > 0) {
+    walletBlockers.push({
+      code: "WALLET_BALANCE",
+      message: `Please withdraw your wallet balance of ${wallet.currency || "AED"} ${availableBalance.toFixed(3)} before deleting your account.`,
+    });
+  }
+
+  if (holdBalance > 0) {
+    walletBlockers.push({
+      code: "WALLET_HOLD_BALANCE",
+      message: `Please wait until your held wallet amount of ${wallet.currency || "AED"} ${holdBalance.toFixed(3)} is settled before deleting your account.`,
+    });
+  }
+
+  if (pendingWithdrawalCount > 0) {
+    walletBlockers.push({
+      code: "PENDING_WITHDRAWAL",
+      message: "Please wait until your pending withdrawal request is completed before deleting your account.",
+    });
+  }
+
+  return {
+    canDelete: walletBlockers.length === 0,
+    wallet: {
+      currency: wallet?.currency || "AED",
+      balance: availableBalance,
+      holdBalance,
+      pendingWithdrawalCount,
+    },
+    blockers: walletBlockers,
+    impact: {
+      listings: {
+        total: listingCount,
+        byStatus: listingStatusCounts,
+      },
+      advertisements: {
+        total: advertisementCount,
+        byStatus: advertisementStatusCounts,
+      },
+      savedVehicles: savedVehicleCount,
+      leads: leadCount,
+      notifications: notificationCount,
+      dealerProfile: dealer
+        ? {
+            exists: true,
+            id: String(dealer._id),
+            status: dealer.status,
+            isPublished: Boolean(dealer.isPublished),
+            businessName: dealer.business?.name || "",
+          }
+        : {
+            exists: false,
+          },
+      userSubscriptions: userSubscriptionStatusCounts,
+      dealerSubscriptions: dealerSubscriptionStatusCounts,
+      financialRecords: {
+        paymentIntents: paymentIntentCount,
+        walletTransactions: walletTransactionCount,
+        withdrawalRequests: withdrawalRequestCount,
+      },
+    },
+  };
+};
+
+export const getMyAccountDeletionPreviewService = async (userId) => {
+  const user = await User.findById(userId).select("accountDeletion isActive");
+
+  if (!user) {
+    throw ApiError(404, "User account not found");
+  }
+
+  if (user.accountDeletion?.isDeleted) {
+    throw ApiError(410, "This account has already been deleted");
+  }
+
+  return buildAccountDeletionPreview({ userId });
+};
+
+export const deleteMyAccountService = async ({ userId, password, reason = "" }) => {
+  const session = await mongoose.startSession();
+  let fileKeysToDelete = [];
+
+  try {
+    session.startTransaction();
+
+    const user = await User.findById(userId)
+      .select(
+        "+password fullName email countryCode countryIso phone profileImage accountType dealerProfile nationality preferredLanguage locationCity currentCountryIso currentCountryCode currentCity isEmailVerified isPhoneVerified lastLoginAt createdAt accountDeletion",
+      )
+      .session(session);
+
+    if (!user) {
+      throw ApiError(404, "User account not found");
+    }
+
+    if (user.accountDeletion?.isDeleted) {
+      await session.commitTransaction();
+      return {
+        alreadyDeleted: true,
+        preview: user.accountDeletion.snapshot?.preview || null,
+      };
+    }
+
+    const isPasswordValid = await user.comparePassword(password);
+
+    if (!isPasswordValid) {
+      throw ApiError(401, "Current password is incorrect");
+    }
+
+    const preview = await buildAccountDeletionPreview({ userId, session });
+
+    if (!preview.canDelete) {
+      throw ApiError(409, "Please clear your wallet before deleting your account", {
+        preview,
+      });
+    }
+
+    const userObjectId = new mongoose.Types.ObjectId(userId);
+    const dealer = await Dealer.findOne({ user: userObjectId }).session(session).lean();
+    const dealerId = dealer?._id || null;
+    const listingFilter = { owner: userObjectId };
+    const advertisementFilter = { createdByUser: userObjectId };
+    const listings = await VehicleListing.find(listingFilter)
+      .select("+isDeleted")
+      .session(session)
+      .lean();
+    const advertisements = await Advertisement.find(advertisementFilter)
+      .select("+isDeleted")
+      .session(session)
+      .lean();
+    const listingIds = listings.map((listing) => listing._id);
+    const deletedAt = new Date();
+
+    fileKeysToDelete = [
+      user.profileImage?.key,
+      ...listings.flatMap((listing) => pickListingSnapshot(listing).mediaKeys),
+      ...advertisements.flatMap((advertisement) => pickAdvertisementSnapshot(advertisement).creativeKeys),
+      ...extractDealerFileKeys(dealer),
+    ].filter(Boolean);
+
+    const snapshot = {
+      generatedAt: deletedAt,
+      user: {
+        id: String(user._id),
+        userId: user.userId,
+        fullName: user.fullName,
+        email: user.email,
+        countryCode: user.countryCode,
+        countryIso: user.countryIso,
+        phone: user.phone,
+        accountType: user.accountType,
+        profileImage: user.profileImage,
+        dealerProfile: user.dealerProfile,
+        nationality: user.nationality,
+        preferredLanguage: user.preferredLanguage,
+        locationCity: user.locationCity,
+        currentCountryIso: user.currentCountryIso,
+        currentCountryCode: user.currentCountryCode,
+        currentCity: user.currentCity,
+        isEmailVerified: user.isEmailVerified,
+        isPhoneVerified: user.isPhoneVerified,
+        lastLoginAt: user.lastLoginAt,
+        createdAt: user.createdAt,
+      },
+      preview,
+      listings: listings.map(pickListingSnapshot),
+      advertisements: advertisements.map(pickAdvertisementSnapshot),
+      dealer: dealer
+        ? {
+            id: String(dealer._id),
+            status: dealer.status,
+            isPublished: dealer.isPublished,
+            business: dealer.business,
+            branding: dealer.branding,
+            documents: dealer.documents,
+            location: dealer.location,
+            selectedPlan: dealer.selectedPlan,
+            subscription: dealer.subscription,
+            addOnSubscriptions: dealer.addOnSubscriptions,
+            createdAt: dealer.createdAt,
+            updatedAt: dealer.updatedAt,
+          }
+        : null,
+    };
+
+    const [
+      listingCleanup,
+      advertisementCleanup,
+      savedVehicleCleanup,
+      leadCleanup,
+      viewLogCleanup,
+      notificationCleanup,
+      tokenCleanup,
+      userSubscriptionCleanup,
+      dealerSubscriptionCleanup,
+      dealerCleanup,
+    ] = await Promise.all([
+      VehicleListing.deleteMany(listingFilter).session(session),
+      Advertisement.deleteMany(advertisementFilter).session(session),
+      SavedVehicle.deleteMany({
+        $or: [
+          { user: userObjectId },
+          ...(listingIds.length ? [{ listing: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      Lead.deleteMany({
+        $or: [
+          { buyerId: userObjectId },
+          { sellerId: userObjectId },
+          ...(dealerId ? [{ dealerId }] : []),
+          ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      ViewLog.deleteMany({
+        $or: [
+          { userId: userObjectId },
+          ...(dealerId ? [{ dealerId }] : []),
+          ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      Notification.deleteMany({ recipientUser: userObjectId }).session(session),
+      NotificationToken.deleteMany({ user: userObjectId }).session(session),
+      UserSubscription.updateMany(
+        { user: userObjectId, status: { $in: ["ACTIVE", "EXHAUSTED"] } },
+        { $set: { status: "CANCELLED" } },
+      ).session(session),
+      dealerId
+        ? DealerSubscription.updateMany(
+            { dealer: dealerId, status: { $in: ["ACTIVE", "EXPIRED"] } },
+            { $set: { status: "CANCELLED" } },
+          ).session(session)
+        : Promise.resolve({ modifiedCount: 0 }),
+      dealerId
+        ? Dealer.updateOne(
+            { _id: dealerId },
+            {
+              $set: {
+                status: "BLOCKED",
+                isPublished: false,
+                "business.email": "",
+                "business.phone": "",
+                "business.whatsapp": "",
+              },
+            },
+          ).session(session)
+        : Promise.resolve({ modifiedCount: 0 }),
+    ]);
+
+    const cleanupSummary = {
+      listingsDeleted: listingCleanup.deletedCount || 0,
+      advertisementsDeleted: advertisementCleanup.deletedCount || 0,
+      savedVehiclesDeleted: savedVehicleCleanup.deletedCount || 0,
+      leadsDeleted: leadCleanup.deletedCount || 0,
+      viewLogsDeleted: viewLogCleanup.deletedCount || 0,
+      notificationsDeleted: notificationCleanup.deletedCount || 0,
+      notificationTokensDeleted: tokenCleanup.deletedCount || 0,
+      userSubscriptionsCancelled: userSubscriptionCleanup.modifiedCount || 0,
+      dealerSubscriptionsCancelled: dealerSubscriptionCleanup.modifiedCount || 0,
+      dealerProfilesDeactivated: dealerCleanup.modifiedCount || 0,
+      completedAt: deletedAt,
+    };
+
+    user.accountDeletion = {
+      isDeleted: true,
+      requestedAt: deletedAt,
+      confirmedAt: deletedAt,
+      deletedAt,
+      reason: reason || "",
+      originalEmail: user.email,
+      originalPhone: user.phone,
+      originalCountryCode: user.countryCode,
+      originalCountryIso: user.countryIso,
+      snapshot,
+      cleanupSummary,
+    };
+    user.isActive = false;
+    user.blockedAt = deletedAt;
+    user.blockReason = "Account deleted by user";
+    user.fullName = "Deleted User";
+    user.email = `deleted+${String(user._id)}@gulfincart.deleted`;
+    user.phone = `deleted-${String(user._id)}`;
+    user.profileImage = { url: "", key: "" };
+    user.isEmailVerified = false;
+    user.isPhoneVerified = false;
+    user.emailVerificationTokenHash = null;
+    user.emailVerificationExpiresAt = null;
+    user.phoneOtpHash = null;
+    user.phoneOtpExpiresAt = null;
+    user.passwordResetOtpHash = null;
+    user.passwordResetOtpExpiresAt = null;
+    user.passwordResetTokenHash = null;
+    user.passwordResetTokenExpiresAt = null;
+
+    await user.save({ session });
+    await session.commitTransaction();
+    await deleteStoredFilesSafely(fileKeysToDelete);
+
+    return {
+      deleted: true,
+      deletedAt,
+      cleanupSummary,
+    };
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
 };
 
 export const blockUserService = async (payload = {}) => {
@@ -710,6 +1188,10 @@ export const blockUserService = async (payload = {}) => {
 
   if (!user) {
     throw ApiError(404, "User account not found");
+  }
+
+  if (user.accountDeletion?.isDeleted) {
+    throw ApiError(410, "This account has been deleted");
   }
 
   const isBlocked =

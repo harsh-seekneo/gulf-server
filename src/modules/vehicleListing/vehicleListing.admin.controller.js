@@ -3,6 +3,8 @@ import asyncHandler from "../../utils/asyncHandler.js";
 import { createListingByAdminService } from "./vehicleListing.admin.service.js";
 
 import {
+  getReportOverviewService,
+  getListingReportsService,
   getListingOverviewService,
   getAllListingsService,
   getPendingApprovalListingsService,
@@ -10,7 +12,29 @@ import {
   approveListingService,
   rejectListingService,
   toggleListingBlockService,
+  updateListingReportStatusService,
 } from "./vehicleListing.admin.service.js";
+
+export const getReportOverview = asyncHandler(async (req, res) => {
+  const overview = await getReportOverviewService();
+
+  return ApiResponse(res, 200, overview, "Report overview fetched successfully");
+});
+
+export const getListingReports = asyncHandler(async (req, res) => {
+  const result = await getListingReportsService(req.validated.query);
+
+  return ApiResponse(res, 200, result, "Reports fetched successfully");
+});
+
+export const updateListingReportStatus = asyncHandler(async (req, res) => {
+  const { reportId } = req.validated.params;
+  const { status } = req.validated.body;
+
+  const report = await updateListingReportStatusService(reportId, status);
+
+  return ApiResponse(res, 200, report, "Report updated successfully");
+});
 
 export const getListingOverview = asyncHandler(async (req, res) => {
   const overview = await getListingOverviewService();

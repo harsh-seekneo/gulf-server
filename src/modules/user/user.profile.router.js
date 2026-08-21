@@ -8,11 +8,14 @@ import {
   uploadSingleFile,
 } from "../../middlewares/fileStorage.middleware.js";
 import {
+  deleteMyAccount,
+  getMyAccountDeletionPreview,
   getCurrentUser,
   updateCurrentUserLocation,
   updateCurrentUser,
 } from "./user.controller.js";
 import {
+  deleteMyAccountSchema,
   updateUserCurrentLocationSchema,
   updateUserProfileSchema,
 } from "./user.validation.js";
@@ -22,6 +25,14 @@ const router = express.Router();
 router.use(authenticateUser);
 
 router.get("/me", getCurrentUser);
+
+router.get("/me/delete-preview", getMyAccountDeletionPreview);
+
+router.post(
+  "/me/delete",
+  validateRequest(deleteMyAccountSchema, "body"),
+  deleteMyAccount,
+);
 
 router.patch(
   "/me/current-location",

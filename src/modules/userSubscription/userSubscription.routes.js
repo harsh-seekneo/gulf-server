@@ -2,6 +2,7 @@ import { Router } from "express";
 
 import {
   checkActiveSubscription,
+  getFreeListingEligibility,
   getMySubscriptions,
   getUsableSubscriptionsList,
   purchasePlan,
@@ -22,6 +23,8 @@ router.use(authenticateUser);
 router.post("/purchase", validateRequest(purchasePlanSchema), purchasePlan);
 
 router.get("/me", getMySubscriptions);
+
+router.get("/me/free-listing-eligibility", getFreeListingEligibility);
 
 router.get(
   "/me/active",

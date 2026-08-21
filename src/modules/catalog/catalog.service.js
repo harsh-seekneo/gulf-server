@@ -4,6 +4,7 @@ import CatalogModel from "./models/catalogModel.model.js";
 import Variant from "./models/variant.model.js";
 
 import ApiError from "../../utils/ApiError.js";
+import { deleteFile } from "../../utils/fileStorage.js";
 
 const CATALOG_MENU_GROUPS = [
   {
@@ -681,6 +682,9 @@ export const updateBrandService = async (brandId, payload) => {
 
   const finalCategory =
     payload.category !== undefined ? payload.category : brand.category;
+  const isCategoryChanging =
+    payload.category !== undefined &&
+    String(payload.category) !== String(brand.category);
 
   await findCategoryOrFail(finalCategory);
 
@@ -694,7 +698,7 @@ export const updateBrandService = async (brandId, payload) => {
     brand.name = payload.name.trim();
   }
 
-  if (payload.category !== undefined) {
+  if (isCategoryChanging) {
     const linkedModelExists = await CatalogModel.exists({
       brand: brandId,
       isDeleted: false,
@@ -710,11 +714,23 @@ export const updateBrandService = async (brandId, payload) => {
     brand.category = payload.category;
   }
 
-  if (payload.brandLogo !== undefined) {
-    brand.brandLogo = payload.brandLogo;
+  const oldLogoKey = brand.brandLogo?.key;
+
+  if (payload.newBrandLogo) {
+    brand.brandLogo = payload.newBrandLogo;
+  } else if (payload.removeImage) {
+    brand.brandLogo = null;
   }
 
   await brand.save();
+
+  if ((payload.newBrandLogo || payload.removeImage) && oldLogoKey) {
+    try {
+      await deleteFile(oldLogoKey);
+    } catch (error) {
+      console.error("[updateBrandService: delete old logo]", error);
+    }
+  }
 
   return Brand.findById(brand._id)
     .populate("category", "name status categoryImage")

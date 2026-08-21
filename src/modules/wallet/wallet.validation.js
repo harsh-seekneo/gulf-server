@@ -14,6 +14,7 @@ export const walletTransactionQuerySchema = Joi.object({
   type: Joi.string()
     .valid(
       "ADVERTISEMENT_REFUND",
+      "LISTING_REFUND",
       "PAYMENT",
       "WITHDRAWAL_REQUEST",
       "WITHDRAWAL_REJECTED",

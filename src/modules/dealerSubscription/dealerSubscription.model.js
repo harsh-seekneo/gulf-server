@@ -38,7 +38,7 @@ const dealerSubscriptionSchema = new mongoose.Schema(
     // Subscription start date
     startDate: {
       type: Date,
-      required: true,
+      default: null,
     },
 
     // Subscription expiry date
@@ -52,6 +52,36 @@ const dealerSubscriptionSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 0,
+    },
+
+    durationDaysSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    launchOfferEnabledSnapshot: {
+      type: Boolean,
+      default: false,
+    },
+
+    launchOfferFreeMonthsSnapshot: {
+      type: Number,
+      default: 0,
+    },
+
+    launchOfferFirstPurchaseOnlySnapshot: {
+      type: Boolean,
+      default: true,
+    },
+
+    launchOfferApplied: {
+      type: Boolean,
+      default: false,
+    },
+
+    activatedAt: {
+      type: Date,
+      default: null,
     },
 
     paymentMethod: {
@@ -88,7 +118,7 @@ const dealerSubscriptionSchema = new mongoose.Schema(
     // Subscription status
     status: {
       type: String,
-      enum: ["ACTIVE", "EXPIRED", "CANCELLED"],
+      enum: ["PENDING_ACTIVATION", "ACTIVE", "EXPIRED", "CANCELLED"],
       default: "ACTIVE",
       index: true,
     },

@@ -14,14 +14,19 @@ import {
 
 import {
   listingIdParamSchema,
+  reportIdParamSchema,
   listingListQuerySchema,
   rejectListingSchema,
   blockListingSchema,
   pendingApprovalQuerySchema,
+  reportListQuerySchema,
+  updateReportStatusSchema,
   createListingByAdminSchema
 } from "./vehicleListing.admin.validation.js";
 
 import {
+  getReportOverview,
+  getListingReports,
   getListingOverview,
   getAllListings,
   getPendingApprovalListings,
@@ -30,6 +35,7 @@ import {
   rejectListing,
   toggleListingBlock,
   createListingByAdmin,
+  updateListingReportStatus,
 } from "./vehicleListing.admin.controller.js";
 
 const parseJsonFields = (req, res, next) => {
@@ -53,6 +59,22 @@ const router = Router();
 router.use(authenticateAdmin);
 
 const allowListingWrite = authorizeAdminRoles("SUPER_ADMIN", "ADMIN");
+
+router.get("/reports/overview", getReportOverview);
+
+router.get(
+  "/reports",
+  validateRequest(reportListQuerySchema, "query"),
+  getListingReports
+);
+
+router.patch(
+  "/reports/:reportId/status",
+  allowListingWrite,
+  validateRequest(reportIdParamSchema, "params"),
+  validateRequest(updateReportStatusSchema, "body"),
+  updateListingReportStatus
+);
 
 router.get("/overview", getListingOverview);
 

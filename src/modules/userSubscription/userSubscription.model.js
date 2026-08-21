@@ -32,6 +32,12 @@ const userSubscriptionSchema = new mongoose.Schema(
       default: false,
     },
 
+    promotionTypeSnapshot: {
+      type: String,
+      enum: ["NONE", "FEATURED_LISTING", "BUMP_TO_TOP", "HOMEPAGE_FEATURED"],
+      default: "NONE",
+    },
+
     // Snapshot of the plan's details at time of purchase.
     // Prevents admin edits to the live plan from silently
     // changing what a user already paid for.
@@ -123,9 +129,30 @@ const userSubscriptionSchema = new mongoose.Schema(
       default: 0,
     },
 
+    validityDaysSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    activatedAt: {
+      type: Date,
+      default: null,
+    },
+
+    expiresAt: {
+      type: Date,
+      default: null,
+    },
+
+    firstApprovedListing: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "VehicleListing",
+      default: null,
+    },
+
     status: {
       type: String,
-      enum: ["ACTIVE", "EXHAUSTED", "CANCELLED"],
+      enum: ["PENDING_ACTIVATION", "ACTIVE", "EXHAUSTED", "CANCELLED"],
       default: "ACTIVE",
     },
 

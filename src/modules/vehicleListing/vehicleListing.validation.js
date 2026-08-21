@@ -85,11 +85,16 @@ export const step2Schema = Joi.object({
 
 // Step 3 — Plan selection
 export const step3Schema = Joi.object({
-  subscriptionId: objectId.required().messages({
-    "any.required": "Please select a plan to continue",
-  }),
+  subscriptionId: objectId,
+  listingPlanPurchaseId: objectId,
+  planId: objectId,
   addOnSubscriptionIds: Joi.array().items(objectId).default([]),
-});
+  addOnPlanIds: Joi.array().items(objectId).default([]),
+})
+  .or("subscriptionId", "listingPlanPurchaseId", "planId")
+  .messages({
+    "object.missing": "Please select a plan to continue",
+  });
 
 // Step 4 — Vehicle Info
 // Category-aware: fields common to every category are validated
@@ -207,6 +212,8 @@ export const step8Schema = Joi.object({
   }),
   city: Joi.string().trim().required().messages({ "any.required": "City/Area is required" }),
   area: Joi.string().trim().allow("", null),
+  latitude: Joi.number().min(-90).max(90).allow(null),
+  longitude: Joi.number().min(-180).max(180).allow(null),
   showPhoneNumber: Joi.boolean().default(true),
   showWhatsappNumber: Joi.boolean().default(true),
 });

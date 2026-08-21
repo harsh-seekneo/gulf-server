@@ -3,17 +3,20 @@ import asyncHandler from "../../utils/asyncHandler.js";
 
 import {
   getMySubscriptionsService,
+  getFreeListingEligibilityService,
   getUsableSubscriptionService,
   getUsableSubscriptionsListService,
   purchasePlanService,
 } from "./userSubscription.service.js";
 
 export const purchasePlan = asyncHandler(async (req, res) => {
-  const { planId, useWalletBalance } = req.validated.body;
+  const { planId, listingId, useWalletBalance, addOnPlanIds } = req.validated.body;
   const userId = req.user._id;
 
   const subscription = await purchasePlanService(userId, planId, {
+    listingId,
     useWalletBalance,
+    addOnPlanIds,
   });
 
   return ApiResponse(
@@ -68,5 +71,17 @@ export const getUsableSubscriptionsList = asyncHandler(async (req, res) => {
     200,
     subscriptions,
     "Usable subscriptions fetched successfully"
+  );
+});
+
+export const getFreeListingEligibility = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const eligibility = await getFreeListingEligibilityService(userId);
+
+  return ApiResponse(
+    res,
+    200,
+    eligibility,
+    "Free listing eligibility fetched successfully"
   );
 });

@@ -2,6 +2,8 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import {
   blockUserService,
+  deleteMyAccountService,
+  getMyAccountDeletionPreviewService,
   getUserProfileService,
   getUserByIdService,
   getUsersService,
@@ -39,6 +41,30 @@ export const updateCurrentUserLocation = asyncHandler(async (req, res) => {
   });
 
   return ApiResponse(res, 200, { user }, "Current location updated successfully");
+});
+
+export const getMyAccountDeletionPreview = asyncHandler(async (req, res) => {
+  const preview = await getMyAccountDeletionPreviewService(req.user._id);
+
+  return ApiResponse(res, 200, { preview }, "Account deletion preview fetched successfully");
+});
+
+export const deleteMyAccount = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await deleteMyAccountService({
+    userId: req.user._id,
+    password: payload.password,
+    reason: payload.reason,
+  });
+
+  res.clearCookie("userRefreshToken", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+    path: "/",
+  });
+
+  return ApiResponse(res, 200, result, "Account deleted successfully");
 });
 
 export const getUsers = asyncHandler(async (req, res) => {

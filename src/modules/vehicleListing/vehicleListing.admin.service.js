@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
 import VehicleListing from "./vehicleListing.model.js";
+import ListingReport from "./listingReport.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import ApiError from "../../utils/ApiError.js";
 import Category from "../catalog/models/category.model.js";
@@ -12,6 +13,7 @@ import {
   notifySafely,
   sendListingReviewNotification,
 } from "../notifications/notification.service.js";
+import { creditWalletService } from "../wallet/wallet.service.js";
 
 const populateListingRefs = (query) => {
   return query
@@ -35,6 +37,66 @@ const getListingDurationDays = (listing) => {
   return Number.isFinite(durationDays) && durationDays > 0
     ? durationDays
     : null;
+};
+
+const activateBulkPackageForApprovedListing = async (listing, approvedAt) => {
+  if (!listing.isBulkListing || !listing.subscriptionUsed) {
+    return null;
+  }
+
+  const subscription = await UserSubscription.findById(listing.subscriptionUsed);
+
+  if (!subscription || subscription.status !== "ACTIVE") {
+    throw ApiError(400, "Bulk package is no longer active");
+  }
+
+  if (subscription.expiresAt && new Date(subscription.expiresAt) <= approvedAt) {
+    throw ApiError(400, "Bulk package has expired");
+  }
+
+  const maxListings = subscription.activeListingCountSnapshot;
+
+  if (
+    maxListings !== null &&
+    maxListings !== undefined &&
+    subscription.listingsUsed >= maxListings
+  ) {
+    throw ApiError(403, "Bulk package has no remaining listing slots");
+  }
+
+  if (!subscription.activatedAt) {
+    const validityDays =
+      subscription.validityDaysSnapshot || getListingDurationDays(listing) || 30;
+
+    subscription.activatedAt = approvedAt;
+    subscription.expiresAt = new Date(
+      approvedAt.getTime() + validityDays * 24 * 60 * 60 * 1000
+    );
+    subscription.firstApprovedListing = listing._id;
+  }
+
+  subscription.listingsUsed += 1;
+
+  if (
+    maxListings !== null &&
+    maxListings !== undefined &&
+    subscription.listingsUsed >= maxListings
+  ) {
+    subscription.status = "EXHAUSTED";
+  }
+
+  await subscription.save();
+  return subscription;
+};
+
+const getRefundableListingAmount = (listing) => {
+  const planAmount = Number(listing.planLimitsSnapshot?.priceSnapshot || 0);
+  const addOnAmount = (listing.addOns || []).reduce(
+    (sum, addOn) => sum + Number(addOn.priceSnapshot || 0),
+    0
+  );
+
+  return Number((planAmount + addOnAmount).toFixed(3));
 };
 
 /*
@@ -184,9 +246,13 @@ export const approveListingService = async (listingId, adminId) => {
     throw ApiError(400, "Only listings pending review can be approved");
   }
 
+  const approvedAt = new Date();
+
+  await activateBulkPackageForApprovedListing(listing, approvedAt);
+
   listing.status = "PUBLISHED";
   
-  listing.publishedAt = new Date();
+  listing.publishedAt = approvedAt;
   const durationDays = getListingDurationDays(listing);
   listing.expiresAt = durationDays
     ? new Date(
@@ -194,7 +260,7 @@ export const approveListingService = async (listingId, adminId) => {
       )
     : listing.expiresAt;
   listing.reviewedBy = adminId;
-  listing.reviewedAt = new Date();
+  listing.reviewedAt = approvedAt;
   listing.rejectionReason = null;
   listing.rejectionReasonCategory = null;
 
@@ -217,6 +283,135 @@ export const approveListingService = async (listingId, adminId) => {
   );
 
   return reviewedListing;
+};
+
+const criticalReportConditions = [
+  { reason: /fraud|scam|harass|abuse|misrepresentation|fake/i },
+  { message: /fraud|scam|harass|abuse|threat|unsafe|fake/i },
+];
+
+const populateReportRefs = (query) =>
+  query
+    .populate("reporter", "fullName email phone countryCode accountType dealerProfile")
+    .populate({
+      path: "listing",
+      select:
+        "listingId vehicleInfo owner createdByAdmin status isBlocked isActive createdAt",
+      populate: {
+        path: "owner",
+        select: "fullName email phone countryCode accountType dealerProfile",
+      },
+    });
+
+const serializeReport = (report) => {
+  const plainReport = report.toObject ? report.toObject() : report;
+  const listing = plainReport.listing || null;
+  const owner = listing?.owner || null;
+  const isCritical = criticalReportConditions.some((condition) => {
+    const [field, regex] = Object.entries(condition)[0];
+    return regex.test(plainReport[field] || "");
+  });
+
+  return {
+    ...plainReport,
+    isCritical,
+    listingSummary: listing
+      ? {
+          id: listing._id,
+          listingId: listing.listingId,
+          title: listing.vehicleInfo?.title || "Untitled listing",
+          companyName:
+            listing.vehicleInfo?.companyName ||
+            owner?.dealerProfile?.businessName ||
+            owner?.fullName ||
+            "Platform",
+          ownerName: owner?.fullName || "",
+          status: listing.status,
+          isBlocked: listing.isBlocked,
+          isActive: listing.isActive,
+        }
+      : null,
+  };
+};
+
+export const getReportOverviewService = async () => {
+  const [totalComplaints, pending, resolved, dismissed, critical] = await Promise.all([
+    ListingReport.countDocuments(),
+    ListingReport.countDocuments({ status: "OPEN" }),
+    ListingReport.countDocuments({ status: "REVIEWED" }),
+    ListingReport.countDocuments({ status: "DISMISSED" }),
+    ListingReport.countDocuments({ $or: criticalReportConditions }),
+  ]);
+
+  return {
+    totalComplaints,
+    pending,
+    resolved,
+    dismissed,
+    critical,
+  };
+};
+
+export const getListingReportsService = async (query) => {
+  const page = Number(query.page) || 1;
+  const limit = Number(query.limit) || 10;
+  const skip = (page - 1) * limit;
+  const filter = {};
+
+  if (query.filter === "PENDING") {
+    filter.status = "OPEN";
+  } else if (query.filter === "RESOLVED") {
+    filter.status = "REVIEWED";
+  } else if (query.filter === "CRITICAL") {
+    filter.$or = criticalReportConditions;
+  }
+
+  if (query.search) {
+    const searchRegex = { $regex: query.search, $options: "i" };
+    const searchConditions = [
+      { reason: searchRegex },
+      { message: searchRegex },
+      { contactEmail: searchRegex },
+    ];
+
+    if (filter.$or) {
+      filter.$and = [{ $or: filter.$or }, { $or: searchConditions }];
+      delete filter.$or;
+    } else {
+      filter.$or = searchConditions;
+    }
+  }
+
+  const [items, totalItems] = await Promise.all([
+    populateReportRefs(
+      ListingReport.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)
+    ),
+    ListingReport.countDocuments(filter),
+  ]);
+
+  return {
+    items: items.map(serializeReport),
+    pagination: {
+      page,
+      limit,
+      totalItems,
+      totalPages: Math.ceil(totalItems / limit),
+    },
+  };
+};
+
+export const updateListingReportStatusService = async (reportId, status) => {
+  const report = await ListingReport.findById(reportId);
+
+  if (!report) {
+    throw ApiError(404, "Report not found");
+  }
+
+  report.status = status;
+  await report.save();
+
+  const updatedReport = await populateReportRefs(ListingReport.findById(report._id));
+  return serializeReport(updatedReport);
 };
 
 /*
@@ -249,7 +444,7 @@ export const rejectListingService = async (
       throw ApiError(400, "Only listings pending review can be rejected");
     }
 
-    if (listing.subscriptionUsed) {
+    if (listing.subscriptionUsed && !listing.isBulkListing) {
       const subscription = await UserSubscription.findById(
         listing.subscriptionUsed
       ).session(session);
@@ -270,10 +465,42 @@ export const rejectListingService = async (
         addOn.subscriptionId
       ).session(session);
 
-      if (addOnSubscription && addOnSubscription.status === "EXHAUSTED") {
-        addOnSubscription.status = "ACTIVE";
+      if (addOnSubscription) {
+        if (addOnSubscription.listingsUsed > 0) {
+          addOnSubscription.listingsUsed -= 1;
+        }
+
+        if (addOnSubscription.status === "EXHAUSTED") {
+          addOnSubscription.status = "ACTIVE";
+        }
+
         await addOnSubscription.save({ session });
       }
+    }
+
+    const refundAmount = getRefundableListingAmount(listing);
+
+    if (listing.owner && refundAmount > 0) {
+      await creditWalletService({
+        userId: listing.owner,
+        amount: refundAmount,
+        type: "LISTING_REFUND",
+        referenceModel: "VehicleListing",
+        referenceId: listing._id,
+        description: `Refund for rejected listing ${listing.listingId}`,
+        metadata: {
+          listingId: listing.listingId,
+          planName: listing.planLimitsSnapshot?.planNameSnapshot || "",
+          planAmount: listing.planLimitsSnapshot?.priceSnapshot || 0,
+          addOns: (listing.addOns || []).map((addOn) => ({
+            planName: addOn.planNameSnapshot,
+            amount: addOn.priceSnapshot,
+            promotionType: addOn.promotionTypeSnapshot,
+          })),
+        },
+        adminId,
+        session,
+      });
     }
 
     listing.status = "REJECTED";
@@ -281,6 +508,27 @@ export const rejectListingService = async (
     listing.rejectionReason = rejectionReason;
     listing.reviewedBy = adminId;
     listing.reviewedAt = new Date();
+    listing.promotions = {
+      isFeatured: false,
+      isBumpedToTop: false,
+      featured: {
+        isActive: false,
+        source: "",
+        planId: null,
+        subscriptionId: null,
+        activatedAt: null,
+        expiresAt: null,
+      },
+      bumpToTop: {
+        isActive: false,
+        source: "",
+        planId: null,
+        subscriptionId: null,
+        activatedAt: null,
+        expiresAt: null,
+      },
+    };
+    listing.bumpToTop = { isActive: false, subscriptionId: null, activatedAt: null };
 
     await listing.save({ session });
 

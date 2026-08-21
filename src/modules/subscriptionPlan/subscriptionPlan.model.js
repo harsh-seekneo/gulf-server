@@ -1,6 +1,67 @@
 // [SERVER] /Users/personal/Desktop/Gulf-server/gulf-server/src/modules/subscriptionPlan/subscriptionPlan.model.js
 import mongoose from "mongoose";
 
+const PLAN_TYPES = [
+  "INDIVIDUAL_LISTING",
+  "BULK_LISTING",
+  "BUSINESS_SHOWCASE",
+  "ADVERTISEMENT",
+];
+
+const PRICING_GROUPS = [
+  "CARS_MOTORBIKES",
+  "COMMERCIAL_VEHICLES",
+  "HEAVY_EQUIPMENT",
+  "BULK_LISTING",
+  "BUSINESS_SHOWCASE",
+  "ADVERTISEMENT",
+];
+
+const APPLICABLE_CATEGORIES = [
+  "CARS",
+  "MOTORBIKES",
+  "BUGGY",
+  "SPECIAL_NUMBERS",
+  "COMMERCIAL_VEHICLES",
+  "HEAVY_EQUIPMENT",
+  "CARAVAN",
+];
+
+const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
+
+const derivePlanType = (category) => {
+  if (category === "BULK_LISTING") return "BULK_LISTING";
+  if (category === "BUSINESS_PAGE") return "BUSINESS_SHOWCASE";
+  if (category === "ADVERTISEMENT") return "ADVERTISEMENT";
+  return "INDIVIDUAL_LISTING";
+};
+
+const derivePricingGroup = (category) => {
+  if (category === "COMMERCIAL_VEHICLES") return "COMMERCIAL_VEHICLES";
+  if (category === "HEAVY_EQUIPMENT") return "HEAVY_EQUIPMENT";
+  if (category === "BULK_LISTING") return "BULK_LISTING";
+  if (category === "BUSINESS_PAGE") return "BUSINESS_SHOWCASE";
+  if (category === "ADVERTISEMENT") return "ADVERTISEMENT";
+  return "CARS_MOTORBIKES";
+};
+
+const deriveApplicableCategories = (category) => {
+  if (category === "COMMERCIAL_VEHICLES") return ["COMMERCIAL_VEHICLES"];
+  if (category === "HEAVY_EQUIPMENT") return ["HEAVY_EQUIPMENT", "CARAVAN"];
+  if (category === "BULK_LISTING") {
+    return ["CARS", "MOTORBIKES", "COMMERCIAL_VEHICLES"];
+  }
+  if (category === "BUSINESS_PAGE" || category === "ADVERTISEMENT") return [];
+  return ["CARS", "MOTORBIKES", "BUGGY", "SPECIAL_NUMBERS"];
+};
+
+const canHaveActiveListingCount = (plan) =>
+  (!plan.isAddOn && ["BULK_LISTING", "BUSINESS_PAGE"].includes(plan.category)) ||
+  (plan.isAddOn && plan.category === "BULK_LISTING" && plan.promotionType === "BUMP_TO_TOP");
+
+const canHaveAdSpaces = (plan) =>
+  !plan.isAddOn && ["BUSINESS_PAGE", "ADVERTISEMENT"].includes(plan.category);
+
 const pricingTierSchema = new mongoose.Schema(
   {
     durationDays: {
@@ -11,6 +72,30 @@ const pricingTierSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 0,
+    },
+    basePrice: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+    vatEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    vatPercentage: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    vatAmount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    finalPrice: {
+      type: Number,
+      min: 0,
+      default: null,
     },
   },
   { _id: false }
@@ -44,9 +129,35 @@ const subscriptionPlanSchema = new mongoose.Schema(
       required: true,
     },
 
+    planType: {
+      type: String,
+      enum: PLAN_TYPES,
+      default: null,
+      index: true,
+    },
+
+    pricingGroup: {
+      type: String,
+      enum: PRICING_GROUPS,
+      default: null,
+      index: true,
+    },
+
+    applicableCategories: {
+      type: [String],
+      enum: APPLICABLE_CATEGORIES,
+      default: [],
+    },
+
     isAddOn: {
       type: Boolean,
       default: false,
+    },
+
+    promotionType: {
+      type: String,
+      enum: ["NONE", "FEATURED_LISTING", "BUMP_TO_TOP", "HOMEPAGE_FEATURED"],
+      default: "NONE",
     },
 
     listingDuration: {
@@ -65,6 +176,16 @@ const subscriptionPlanSchema = new mongoose.Schema(
     },
 
     activeListingCount: {
+      type: Number,
+      default: null,
+    },
+
+    listingLimit: {
+      type: Number,
+      default: null,
+    },
+
+    minimumActiveVehicles: {
       type: Number,
       default: null,
     },
@@ -122,6 +243,73 @@ const subscriptionPlanSchema = new mongoose.Schema(
       default: [],
     },
 
+    businessFeatures: {
+      dedicatedBusinessPage: { type: Boolean, default: false },
+      logoCoverBusinessDetails: { type: Boolean, default: false },
+      addressMapBusinessHours: { type: Boolean, default: false },
+      dealerIdentityBadge: { type: Boolean, default: false },
+      clickableCompanyName: { type: Boolean, default: false },
+      websiteLink: { type: Boolean, default: false },
+      socialMediaLinks: { type: Boolean, default: false },
+    },
+
+    basePrice: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+
+    vatEnabled: {
+      type: Boolean,
+      default: false,
+    },
+
+    vatPercentage: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    vatAmount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    finalPrice: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+
+    isMostPopular: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+
+    displayOrder: {
+      type: Number,
+      default: 0,
+      index: true,
+    },
+
+    launchOfferEnabled: {
+      type: Boolean,
+      default: false,
+    },
+
+    launchOfferFreeMonths: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    launchOfferFirstPurchaseOnly: {
+      type: Boolean,
+      default: true,
+    },
+
     pricingTiers: {
       type: [pricingTierSchema],
       required: true,
@@ -146,6 +334,7 @@ subscriptionPlanSchema.index(
   { planNameNormalized: 1, category: 1 },
   { unique: true }
 );
+subscriptionPlanSchema.index({ planType: 1, pricingGroup: 1, status: 1, displayOrder: 1 });
 
 subscriptionPlanSchema.pre("validate", function () {
   if (this.planName) {
@@ -154,6 +343,73 @@ subscriptionPlanSchema.pre("validate", function () {
       .toLowerCase()
       .replace(/\s+/g, "");
   }
+
+  this.planType = this.planType || derivePlanType(this.category);
+  this.pricingGroup = this.pricingGroup || derivePricingGroup(this.category);
+
+  if (!Array.isArray(this.applicableCategories) || this.applicableCategories.length === 0) {
+    this.applicableCategories = deriveApplicableCategories(this.category);
+  }
+
+  if (this.listingLimit === null || this.listingLimit === undefined) {
+    this.listingLimit = this.activeListingCount ?? null;
+  }
+
+  if (!canHaveActiveListingCount(this)) {
+    this.activeListingCount = null;
+    this.listingLimit = null;
+    this.minimumActiveVehicles = null;
+  } else if (this.listingLimit === null || this.listingLimit === undefined) {
+    this.listingLimit = this.activeListingCount ?? null;
+  }
+
+  if (this.category !== "BULK_LISTING" || this.isAddOn) {
+    this.minimumActiveVehicles = null;
+  }
+
+  if (!canHaveAdSpaces(this)) {
+    this.homepageBanner = null;
+    this.largeAdsSpace = null;
+    this.smallAdsSpace = null;
+  }
+
+  const firstTier = this.pricingTiers?.[0];
+  const providedBasePrice = this.basePrice ?? firstTier?.basePrice ?? firstTier?.price ?? 0;
+  const basePrice = roundMoney(providedBasePrice);
+  const isFreePlan = basePrice <= 0;
+  const vatEnabled = isFreePlan ? false : Boolean(this.vatEnabled);
+  const vatPercentage = vatEnabled ? Number(this.vatPercentage || 0) : 0;
+  const vatAmount = vatEnabled ? roundMoney(basePrice * (vatPercentage / 100)) : 0;
+  const finalPrice = roundMoney(basePrice + vatAmount);
+
+  this.basePrice = basePrice;
+  this.vatEnabled = vatEnabled;
+  this.vatPercentage = vatPercentage;
+  this.vatAmount = vatAmount;
+  this.finalPrice = finalPrice;
+
+  this.pricingTiers = (this.pricingTiers || []).map((tier, index) => {
+    const tierObject = tier.toObject?.() || tier;
+    const tierBasePrice = roundMoney(tier.basePrice ?? tier.price ?? (index === 0 ? basePrice : 0));
+    const tierVatEnabled = tierBasePrice <= 0 ? false : Boolean(tier.vatEnabled ?? vatEnabled);
+    const tierVatPercentage = tierVatEnabled
+      ? Number(tier.vatPercentage ?? vatPercentage ?? 0)
+      : 0;
+    const tierVatAmount = tierVatEnabled
+      ? roundMoney(tierBasePrice * (tierVatPercentage / 100))
+      : 0;
+    const tierFinalPrice = roundMoney(tierBasePrice + tierVatAmount);
+
+    return {
+      ...tierObject,
+      price: tierFinalPrice,
+      basePrice: tierBasePrice,
+      vatEnabled: tierVatEnabled,
+      vatPercentage: tierVatPercentage,
+      vatAmount: tierVatAmount,
+      finalPrice: tierFinalPrice,
+    };
+  });
 });
 const SubscriptionPlan = mongoose.model(
   "SubscriptionPlan",

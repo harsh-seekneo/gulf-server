@@ -8,6 +8,18 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "repair:wallet-transactions": "node src/scripts/repairWalletTransactionIds.js",
+    "seed:admin": "node src/scripts/seedAdmin.js",
+    "seed:subscriptions": "node src/scripts/seedSubscriptionPlans.js",
+    "seed:listing-addons": "node src/scripts/seedListingAddOnPlans.js",
+    "seed:catalog": "node src/scripts/seedCatalogMasterData.js",
+    "seed:buggy-caravan-catalog": "node src/scripts/seedBuggyCaravanCatalogData.js",
+    "seed:master-data": "npm run seed:subscriptions && npm run seed:catalog && npm run seed:admin",
+    "seed:admin:dry": "node src/scripts/seedAdmin.js --dry-run",
+    "seed:subscriptions:dry": "node src/scripts/seedSubscriptionPlans.js --dry-run",
+    "seed:listing-addons:dry": "node src/scripts/seedListingAddOnPlans.js --dry-run",
+    "seed:catalog:dry": "node src/scripts/seedCatalogMasterData.js --dry-run",
+    "seed:buggy-caravan-catalog:dry": "node src/scripts/seedBuggyCaravanCatalogData.js --dry-run",
+    "seed:master-data:dry": "npm run seed:subscriptions:dry && npm run seed:catalog:dry && npm run seed:admin:dry",
     "notifications:jobs": "node src/modules/notifications/jobs/runNotificationJobs.js"
   },
   "dependencies": {

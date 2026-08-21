@@ -17,6 +17,12 @@ export const listingIdParamSchema = Joi.object({
   }),
 });
 
+export const reportIdParamSchema = Joi.object({
+  reportId: objectId.required().messages({
+    "any.required": "Report id is required",
+  }),
+});
+
 export const listingListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
@@ -64,6 +70,22 @@ export const blockListingSchema = Joi.object({
 
 export const pendingApprovalQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(20).default(5),
+});
+
+export const reportListQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(10),
+  filter: Joi.string()
+    .valid("ALL", "PENDING", "RESOLVED", "CRITICAL")
+    .default("ALL"),
+  search: Joi.string().trim().allow(""),
+});
+
+export const updateReportStatusSchema = Joi.object({
+  status: Joi.string().valid("REVIEWED", "DISMISSED").required().messages({
+    "any.required": "Report status is required",
+    "any.only": "Invalid report status",
+  }),
 });
 
 export const createListingByAdminSchema = Joi.object({

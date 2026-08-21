@@ -5,9 +5,11 @@ import ApiError from "../../utils/ApiError.js";
 import Advertisement from "../advertisement/advertisement.model.js";
 import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import User from "../user/user.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
+import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import {
   captureWalletPaymentHoldService,
   getOrCreateWalletService,
@@ -91,6 +93,69 @@ const getPaymentMethodFromIntent = (paymentIntent) =>
       ? "WALLET"
       : "CARD";
 
+const parseDurationDays = (duration) => {
+  const days = Number(String(duration || "").match(/\d+/)?.[0]);
+  return Number.isFinite(days) && days > 0 ? days : null;
+};
+
+const addMonths = (date, months = 0) => {
+  const next = new Date(date);
+  next.setMonth(next.getMonth() + Number(months || 0));
+  return next;
+};
+
+const getBusinessPlanActivationWindow = ({
+  approvedAt,
+  durationDays,
+  launchOfferEnabled,
+  launchOfferFreeMonths,
+  launchOfferFirstPurchaseOnly,
+  previousPurchaseCount,
+}) => {
+  const startDate = new Date(approvedAt);
+  const baseDays = Number(durationDays || 30);
+  let endDate = new Date(startDate);
+  endDate.setDate(endDate.getDate() + baseDays);
+
+  const launchOfferApplied =
+    Boolean(launchOfferEnabled) &&
+    Number(launchOfferFreeMonths || 0) > 0 &&
+    (!launchOfferFirstPurchaseOnly || previousPurchaseCount === 0);
+
+  if (launchOfferApplied) {
+    endDate = addMonths(endDate, launchOfferFreeMonths);
+  }
+
+  return { startDate, endDate, launchOfferApplied };
+};
+
+const isIndividualListingPlan = (plan) =>
+  !plan?.isAddOn &&
+  (plan.planType === "INDIVIDUAL_LISTING" ||
+    ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"].includes(plan.category));
+
+const isFreeIndividualListingPlan = (plan) =>
+  isIndividualListingPlan(plan) && getPlanPriceSnapshot(plan).finalPrice <= 0;
+
+const getPlanPriceSnapshot = (plan) => {
+  const tier = plan.pricingTiers?.[0] || {};
+  const basePrice = roundMoney(plan.basePrice ?? tier.basePrice ?? tier.price ?? 0);
+  const vatEnabled = basePrice > 0 && Boolean(plan.vatEnabled ?? tier.vatEnabled);
+  const vatPercentage = vatEnabled ? Number(plan.vatPercentage ?? tier.vatPercentage ?? 0) : 0;
+  const vatAmount = vatEnabled
+    ? roundMoney(plan.vatAmount ?? tier.vatAmount ?? basePrice * (vatPercentage / 100))
+    : 0;
+  const finalPrice = roundMoney(plan.finalPrice ?? tier.finalPrice ?? tier.price ?? basePrice + vatAmount);
+
+  return {
+    basePrice,
+    vatEnabled,
+    vatPercentage,
+    vatAmount,
+    finalPrice,
+  };
+};
+
 const buildUserSubscriptionPayload = ({
   userId,
   plan,
@@ -102,11 +167,13 @@ const buildUserSubscriptionPayload = ({
   plan: plan._id,
   category: plan.category,
   isAddOn: plan.isAddOn,
+  promotionTypeSnapshot: plan.promotionType || "NONE",
   planNameSnapshot: plan.planName,
   listingDurationSnapshot: plan.listingDuration,
   maxPhotosSnapshot: plan.maxPhotos,
   maxVideosSnapshot: plan.maxVideos,
   activeListingCountSnapshot: plan.activeListingCount,
+  validityDaysSnapshot: parseDurationDays(plan.listingDuration),
   homepageBannerSnapshot: plan.homepageBanner,
   largeAdsSpaceSnapshot: plan.largeAdsSpace,
   smallAdsSpaceSnapshot: plan.smallAdsSpace,
@@ -127,6 +194,51 @@ const buildUserSubscriptionPayload = ({
     (price <= 0 ? "FREE_PLAN" : ""),
   status: "ACTIVE",
 });
+
+const buildListingPlanPurchasePayload = ({
+  userId,
+  listingId,
+  plan,
+  user = null,
+  paymentIntent = null,
+  walletTransaction = null,
+}) => {
+  const price = getPlanPriceSnapshot(plan);
+
+  return {
+    user: userId,
+    listing: listingId,
+    plan: plan._id,
+    category: plan.category,
+    planNameSnapshot: plan.planName,
+    listingDurationSnapshot: plan.listingDuration,
+    maxPhotosSnapshot: plan.maxPhotos,
+    maxVideosSnapshot: plan.maxVideos,
+    visibilitySnapshot: plan.visibility,
+    hasFeaturedListingSnapshot: Boolean(plan.hasFeaturedListing),
+    hasAutomaticListingRefreshSnapshot: Boolean(plan.hasAutomaticListingRefresh),
+    hasWhatsappPhoneEnquiriesSnapshot: plan.hasWhatsappPhoneEnquiries !== false,
+    requiresAdminApprovalSnapshot: plan.requiresAdminApproval !== false,
+    basePrice: price.basePrice,
+    vatEnabled: price.vatEnabled,
+    vatPercentage: price.vatPercentage,
+    vatAmount: price.vatAmount,
+    finalPrice: price.finalPrice,
+    isFreePlan: price.finalPrice <= 0,
+    userCountryCodeSnapshot: user?.countryCode || "",
+    userPhoneSnapshot: user?.phone || "",
+    paymentMethod: paymentIntent ? getPaymentMethodFromIntent(paymentIntent) : "CARD",
+    walletAmountUsed: paymentIntent?.walletAmount || 0,
+    onlineAmountPaid: paymentIntent?.onlineAmount || price.finalPrice,
+    walletTransaction: walletTransaction?._id || null,
+    paymentIntent: paymentIntent?._id || null,
+    paymentReference:
+      paymentIntent?.providerChargeId ||
+      walletTransaction?.transactionId ||
+      (price.finalPrice <= 0 ? "FREE_LISTING_PLAN" : ""),
+    status: "PAID",
+  };
+};
 
 const assertChargeMatchesIntent = ({ charge, paymentIntent }) => {
   const chargeAmount = roundMoney(charge.amount);
@@ -434,7 +546,7 @@ const assertUserCanPurchasePlan = async ({ userId, plan, session = null }) => {
     throw ApiError(400, "This plan is not currently available for purchase");
   }
 
-  const isFreePlan = roundMoney(plan.pricingTiers?.[0]?.price ?? 0) === 0;
+  const isFreePlan = roundMoney(getPlanPriceSnapshot(plan).finalPrice) === 0;
 
   if (isFreePlan) {
     const user = await User.findById(userId).select("isEmailVerified").session(session);
@@ -460,6 +572,7 @@ const assertUserCanPurchasePlan = async ({ userId, plan, session = null }) => {
     user: userId,
     plan: plan._id,
     status: "ACTIVE",
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
   }).session(session);
 
   if (existingActiveSubscription) {
@@ -467,6 +580,258 @@ const assertUserCanPurchasePlan = async ({ userId, plan, session = null }) => {
       409,
       "You already have an active subscription for this plan. Wait until it's used up before purchasing again.",
     );
+  }
+};
+
+const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null }) => {
+  if (!isFreeIndividualListingPlan(plan)) {
+    return null;
+  }
+
+  const user = await User.findById(userId)
+    .select("countryCode phone isPhoneVerified")
+    .session(session);
+
+  if (!user) {
+    throw ApiError(404, "User not found");
+  }
+
+  if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
+    throw ApiError(403, "Please verify your phone number before using the Free listing plan");
+  }
+
+  const previousFreeListingPurchase = await ListingPlanPurchase.findOne({
+    isFreePlan: true,
+    status: "PAID",
+    $or: [
+      { user: userId },
+      {
+        userCountryCodeSnapshot: user.countryCode,
+        userPhoneSnapshot: user.phone,
+      },
+    ],
+  }).session(session);
+
+  if (previousFreeListingPurchase) {
+    throw ApiError(
+      409,
+      "The Free listing plan can only be used once across the entire platform",
+    );
+  }
+
+  const legacyFreeUserIds = await User.distinct("_id", {
+    countryCode: user.countryCode,
+    phone: user.phone,
+    isPhoneVerified: true,
+  }).session(session);
+
+  const legacyFreeSubscription = await UserSubscription.findOne({
+    user: { $in: [...legacyFreeUserIds, userId] },
+    pricePaid: 0,
+    category: { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] },
+  }).session(session);
+
+  if (legacyFreeSubscription) {
+    throw ApiError(
+      409,
+      "The Free listing plan can only be used once across the entire platform",
+    );
+  }
+
+  return user;
+};
+
+const assertListingPlanCanBePurchased = async ({
+  userId,
+  plan,
+  listingId,
+  session = null,
+}) => {
+  if (!plan) {
+    throw ApiError(404, "Subscription plan not found");
+  }
+
+  if (plan.status !== "ACTIVE") {
+    throw ApiError(400, "This plan is not currently available for purchase");
+  }
+
+  if (!isIndividualListingPlan(plan)) {
+    throw ApiError(400, "This plan is not an individual listing package");
+  }
+
+  await assertGlobalFreeListingEligibility({ userId, plan, session });
+
+  if (!listingId || !mongoose.Types.ObjectId.isValid(listingId)) {
+    throw ApiError(400, "Listing id is required for individual listing plan purchase");
+  }
+
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    owner: userId,
+    isDeleted: false,
+  }).session(session);
+
+  if (!listing) {
+    throw ApiError(404, "Listing not found for this plan purchase");
+  }
+
+  if (listing.status !== "DRAFT") {
+    throw ApiError(400, "This listing has already been submitted");
+  }
+
+  if (String(listing.planLimitsSnapshot?.planId || "") !== String(plan._id)) {
+    throw ApiError(400, "Please select this plan on the listing before payment");
+  }
+
+  const existingPurchase = await ListingPlanPurchase.findOne({
+    listing: listing._id,
+    status: "PAID",
+  }).session(session);
+
+  if (existingPurchase) {
+    throw ApiError(409, "This listing plan has already been purchased");
+  }
+
+  return listing;
+};
+
+const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null }) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const lockedIntent = await PaymentIntent.findById(paymentIntent._id).session(session);
+
+    if (!lockedIntent) {
+      throw ApiError(404, "Payment intent not found");
+    }
+
+    if (lockedIntent.status === PAYMENT_STATUSES.CAPTURED) {
+      const existing = await ListingPlanPurchase.findOne({
+        paymentIntent: lockedIntent._id,
+      }).session(session);
+
+      await session.commitTransaction();
+      return { paymentIntent: lockedIntent, listingPlanPurchase: existing };
+    }
+
+    const plan = await SubscriptionPlan.findById(lockedIntent.metadata?.planId).session(session);
+    const listing = await assertListingPlanCanBePurchased({
+      userId: lockedIntent.user,
+      plan,
+      listingId: lockedIntent.targetId,
+      session,
+    });
+
+    if (charge) {
+      lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
+      lockedIntent.providerResponse = charge;
+    }
+
+    const isSuccessful =
+      lockedIntent.provider === PAYMENT_PROVIDERS.INTERNAL_WALLET ||
+      SUCCESSFUL_TAP_STATUSES.has(charge?.status);
+
+    if (!isSuccessful) {
+      if (FAILED_TAP_STATUSES.has(charge?.status)) {
+        await releaseHeldWalletIfNeeded({ paymentIntent: lockedIntent, session });
+        lockedIntent.status = PAYMENT_STATUSES.FAILED;
+        lockedIntent.failureReason =
+          charge?.response?.message || charge?.status || "Payment failed";
+        await lockedIntent.save({ session });
+        await session.commitTransaction();
+        return { paymentIntent: lockedIntent, listingPlanPurchase: null };
+      }
+
+      lockedIntent.status = PAYMENT_STATUSES.REQUIRES_ACTION;
+      await lockedIntent.save({ session });
+      await session.commitTransaction();
+      return { paymentIntent: lockedIntent, listingPlanPurchase: null };
+    }
+
+    let walletPayment = null;
+
+    if (lockedIntent.walletAmount > 0 && !lockedIntent.walletTransaction) {
+      walletPayment = await captureWalletPaymentHoldService({
+        userId: lockedIntent.user,
+        amount: lockedIntent.walletAmount,
+        type: "PAYMENT",
+        referenceModel: "ListingPlanPurchase",
+        referenceId: null,
+        description: `Listing plan payment for ${plan.planName}`,
+        metadata: {
+          paymentIntent: lockedIntent.publicId,
+          tapChargeId: charge?.id || "",
+          listingId: String(listing._id),
+          planId: String(plan._id),
+          planName: plan.planName,
+          category: plan.category,
+          totalAmount: lockedIntent.amount,
+          walletAmountUsed: lockedIntent.walletAmount,
+          onlineAmountPaid: lockedIntent.onlineAmount,
+          paymentMethod: getPaymentMethodFromIntent(lockedIntent),
+        },
+        session,
+      });
+
+      lockedIntent.walletTransaction = walletPayment?.transaction?._id || null;
+    }
+
+    const [listingPlanPurchase] = await ListingPlanPurchase.create(
+      [
+        buildListingPlanPurchasePayload({
+          userId: lockedIntent.user,
+          listingId: listing._id,
+          plan,
+          paymentIntent: lockedIntent,
+          walletTransaction: walletPayment?.transaction || null,
+        }),
+      ],
+      { session },
+    );
+
+    if (walletPayment?.transaction) {
+      walletPayment.transaction.referenceId = listingPlanPurchase._id;
+      await walletPayment.transaction.save({ session });
+    }
+
+    listing.listingPlanPurchase = listingPlanPurchase._id;
+    listing.subscriptionUsed = null;
+    await listing.save({ session });
+
+    lockedIntent.targetModel = "ListingPlanPurchase";
+    lockedIntent.targetId = listingPlanPurchase._id;
+    lockedIntent.status = PAYMENT_STATUSES.CAPTURED;
+    lockedIntent.providerStatus =
+      lockedIntent.provider === PAYMENT_PROVIDERS.INTERNAL_WALLET
+        ? "CAPTURED"
+        : charge?.status || "CAPTURED";
+    lockedIntent.paidAt = new Date();
+    lockedIntent.failureReason = "";
+    await lockedIntent.save({ session });
+
+    await session.commitTransaction();
+
+    await notifySafely(
+      () =>
+        sendPaymentStatusNotification({
+          userId: lockedIntent.user,
+          status: "SUCCESSFUL",
+          purpose: lockedIntent.purpose,
+          targetId: listing._id,
+          amount: lockedIntent.amount,
+          link: "/profile/my-listings",
+        }),
+      "notification:payments:listing-plan-success",
+    );
+
+    return { paymentIntent: lockedIntent, listingPlanPurchase };
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
   }
 };
 
@@ -497,6 +862,17 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
       plan,
       session,
     });
+    const bundledAddOnPlanIds = Array.isArray(lockedIntent.metadata?.addOnPlanIds)
+      ? lockedIntent.metadata.addOnPlanIds
+      : [];
+    const bundledAddOnPlans = bundledAddOnPlanIds.length
+      ? await SubscriptionPlan.find({
+          _id: { $in: bundledAddOnPlanIds },
+          category: plan.category,
+          status: "ACTIVE",
+          isAddOn: true,
+        }).session(session)
+      : [];
 
     if (charge) {
       lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
@@ -556,13 +932,28 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
         buildUserSubscriptionPayload({
           userId: lockedIntent.user,
           plan,
-          price: lockedIntent.amount,
+          price: Number(lockedIntent.metadata?.coreAmount ?? lockedIntent.amount),
           paymentIntent: lockedIntent,
           walletTransaction: walletPayment?.transaction || null,
         }),
       ],
       { session },
     );
+
+    if (bundledAddOnPlans.length) {
+      await UserSubscription.create(
+        bundledAddOnPlans.map((addOnPlan) =>
+          buildUserSubscriptionPayload({
+            userId: lockedIntent.user,
+            plan: addOnPlan,
+            price: getPlanPriceSnapshot(addOnPlan).finalPrice,
+            paymentIntent: lockedIntent,
+            walletTransaction: null,
+          }),
+        ),
+        { session },
+      );
+    }
 
     if (walletPayment?.transaction) {
       walletPayment.transaction.referenceId = subscription._id;
@@ -675,6 +1066,8 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       throw ApiError(400, "No plan selected");
     }
 
+    const planDoc = await SubscriptionPlan.findById(dealer.selectedPlan.plan).session(session);
+
     if (charge) {
       lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
       lockedIntent.providerResponse = charge;
@@ -732,9 +1125,20 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       lockedIntent.walletTransaction = walletPayment?.transaction?._id || null;
     }
 
-    const startDate = new Date();
-    const endDate = new Date(startDate);
-    endDate.setDate(endDate.getDate() + dealer.selectedPlan.durationDays);
+    const previousBusinessPurchaseCount = await DealerSubscription.countDocuments({
+      dealer: dealer._id,
+    }).session(session);
+    const immediateActivation = wasApprovedDealer;
+    const activationWindow = immediateActivation
+      ? getBusinessPlanActivationWindow({
+          approvedAt: new Date(),
+          durationDays: dealer.selectedPlan.durationDays,
+          launchOfferEnabled: planDoc?.launchOfferEnabled,
+          launchOfferFreeMonths: planDoc?.launchOfferFreeMonths,
+          launchOfferFirstPurchaseOnly: planDoc?.launchOfferFirstPurchaseOnly,
+          previousPurchaseCount: previousBusinessPurchaseCount,
+        })
+      : { startDate: null, endDate: null, launchOfferApplied: false };
 
     const [subscription] = await DealerSubscription.create(
       [
@@ -743,16 +1147,23 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           dealer: dealer._id,
           plan: dealer.selectedPlan.plan,
           planNameSnapshot: dealer.selectedPlan.planNameSnapshot,
-          startDate,
-          endDate,
+          startDate: activationWindow.startDate,
+          endDate: activationWindow.endDate,
           amount: dealer.selectedPlan.amount,
+          durationDaysSnapshot: dealer.selectedPlan.durationDays,
+          launchOfferEnabledSnapshot: Boolean(planDoc?.launchOfferEnabled),
+          launchOfferFreeMonthsSnapshot: Number(planDoc?.launchOfferFreeMonths || 0),
+          launchOfferFirstPurchaseOnlySnapshot:
+            planDoc?.launchOfferFirstPurchaseOnly !== false,
+          launchOfferApplied: activationWindow.launchOfferApplied,
+          activatedAt: activationWindow.startDate,
           paymentMethod: getPaymentMethodFromIntent(lockedIntent),
           walletAmountUsed: lockedIntent.walletAmount,
           onlineAmountPaid: lockedIntent.onlineAmount,
           paymentReference:
             charge?.id || walletPayment?.transaction?.transactionId || lockedIntent.publicId,
           paymentIntent: lockedIntent._id,
-          status: "ACTIVE",
+          status: immediateActivation ? "ACTIVE" : "PENDING_ACTIVATION",
         },
       ],
       { session },
@@ -763,13 +1174,12 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       await walletPayment.transaction.save({ session });
     }
 
-    const planDoc = await SubscriptionPlan.findById(dealer.selectedPlan.plan).session(session);
-
     const existingBulkSubscription = await UserSubscription.findOne({
       user: lockedIntent.user,
       plan: dealer.selectedPlan.plan,
       category: "BULK_LISTING",
       status: "ACTIVE",
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
     }).session(session);
 
     if (!existingBulkSubscription && planDoc) {
@@ -784,7 +1194,11 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
               walletTransaction: walletPayment?.transaction || null,
             }),
             category: "BULK_LISTING",
+            activatedAt: activationWindow.startDate,
+            expiresAt: activationWindow.endDate,
+            validityDaysSnapshot: dealer.selectedPlan.durationDays,
             paymentReference: `DEALER-${subscription.subId}`,
+            status: immediateActivation ? "ACTIVE" : "PENDING_ACTIVATION",
           },
         ],
         { session },
@@ -1210,12 +1624,96 @@ const createAndStartPaymentIntent = async ({
 export const initiateUserSubscriptionPaymentService = async ({
   userId,
   planId,
+  listingId = null,
   useWalletBalance = false,
+  addOnPlanIds = [],
 }) => {
   const plan = await SubscriptionPlan.findById(planId);
+
+  if (isIndividualListingPlan(plan)) {
+    const listing = await assertListingPlanCanBePurchased({ userId, plan, listingId });
+    const price = getPlanPriceSnapshot(plan);
+    const addOns = Array.isArray(listing.addOns) ? listing.addOns : [];
+    const addOnAmount = roundMoney(
+      addOns.reduce((sum, addOn) => sum + Number(addOn.priceSnapshot || 0), 0)
+    );
+    const amount = roundMoney(price.finalPrice + addOnAmount);
+    const addOnPlanIds = addOns
+      .map((addOn) => addOn.planId)
+      .filter(Boolean)
+      .map((planId) => String(planId));
+
+    if (amount <= 0) {
+      await assertGlobalFreeListingEligibility({ userId, plan });
+      return { listingPlanPurchase: null, payment: null, requiresSubmit: true };
+    }
+
+    const user = await User.findById(userId).select("fullName name email phone countryCode");
+
+    if (!user) {
+      throw ApiError(404, "User not found");
+    }
+
+    const wallet = useWalletBalance ? await getOrCreateWalletService(userId) : null;
+    const walletAmount = wallet
+      ? roundMoney(Math.min(amount, Number(wallet.balance || 0)))
+      : 0;
+
+    const result = await createAndStartPaymentIntent({
+      purpose: PAYMENT_PURPOSES.LISTING_PLAN_PURCHASE,
+      userId,
+      targetModel: "VehicleListing",
+      targetId: listing._id,
+      amount,
+      walletAmount,
+      metadata: {
+        listingId: String(listing._id),
+        planId: String(plan._id),
+        planName: plan.planName,
+        category: plan.category,
+        planType: plan.planType || "INDIVIDUAL_LISTING",
+        addOnPlanIds,
+        addOnAmount,
+      },
+      user,
+      description:
+        addOnAmount > 0
+          ? `Listing plan ${plan.planName} with add-ons`
+          : `Listing plan ${plan.planName}`,
+      onWalletOnlyCapture: async (paymentIntent) => {
+        const finalized = await finalizeListingPlanPurchasePayment({ paymentIntent });
+        return finalized;
+      },
+    });
+
+    return {
+      listingPlanPurchase: result.listingPlanPurchase || null,
+      payment: result.paymentIntent
+        ? sanitizePaymentIntent(result.paymentIntent)
+        : null,
+    };
+  }
+
   await assertUserCanPurchasePlan({ userId, plan });
 
-  const amount = roundMoney(plan.pricingTiers?.[0]?.price ?? 0);
+  const corePrice = roundMoney(getPlanPriceSnapshot(plan).finalPrice);
+  const bundledAddOnPlans =
+    plan.category === "BULK_LISTING" && !plan.isAddOn && addOnPlanIds.length
+      ? await SubscriptionPlan.find({
+          _id: { $in: addOnPlanIds },
+          category: "BULK_LISTING",
+          status: "ACTIVE",
+          isAddOn: true,
+          promotionType: "BUMP_TO_TOP",
+        })
+      : [];
+  const addOnAmount = roundMoney(
+    bundledAddOnPlans.reduce(
+      (sum, addOnPlan) => sum + getPlanPriceSnapshot(addOnPlan).finalPrice,
+      0,
+    ),
+  );
+  const amount = roundMoney(corePrice + addOnAmount);
 
   if (amount <= 0) {
     const session = await mongoose.startSession();
@@ -1271,6 +1769,9 @@ export const initiateUserSubscriptionPaymentService = async ({
       planName: plan.planName,
       category: plan.category,
       isAddOn: plan.isAddOn,
+      coreAmount: corePrice,
+      addOnPlanIds: bundledAddOnPlans.map((addOnPlan) => String(addOnPlan._id)),
+      addOnAmount,
     },
     user,
     description: `Plan purchase ${plan.planName}`,
@@ -1397,6 +1898,19 @@ export const processTapReturnService = async (tapChargeId) => {
     };
   }
 
+  if (paymentIntent.purpose === PAYMENT_PURPOSES.LISTING_PLAN_PURCHASE) {
+    const result = await finalizeListingPlanPurchasePayment({
+      paymentIntent,
+      charge,
+    });
+
+    return {
+      ...sanitizePaymentIntent(result.paymentIntent),
+      listingPlanPurchaseId: result.listingPlanPurchase?._id || null,
+      listingId: result.listingPlanPurchase?.listing || null,
+    };
+  }
+
   if (paymentIntent.purpose === PAYMENT_PURPOSES.DEALER_SUBSCRIPTION) {
     const result = await finalizeDealerSubscriptionPayment({
       paymentIntent,
@@ -1457,6 +1971,8 @@ export const processTapWebhookService = async ({ payload, headers }) => {
       await finalizeAdvertisementPayment({ paymentIntent, charge });
     } else if (paymentIntent.purpose === PAYMENT_PURPOSES.USER_SUBSCRIPTION) {
       await finalizeUserSubscriptionPayment({ paymentIntent, charge });
+    } else if (paymentIntent.purpose === PAYMENT_PURPOSES.LISTING_PLAN_PURCHASE) {
+      await finalizeListingPlanPurchasePayment({ paymentIntent, charge });
     } else if (paymentIntent.purpose === PAYMENT_PURPOSES.DEALER_SUBSCRIPTION) {
       await finalizeDealerSubscriptionPayment({ paymentIntent, charge });
     } else {

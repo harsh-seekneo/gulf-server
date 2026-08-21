@@ -3,8 +3,60 @@ import mongoose from "mongoose";
 import SubscriptionPlan from "./subscriptionPlan.model.js";
 import ApiError from "../../utils/ApiError.js";
 
+const ACTIVE_LISTING_ALLOWED_CATEGORIES = ["BULK_LISTING", "BUSINESS_PAGE"];
+const AD_SPACE_ALLOWED_CATEGORIES = ["BUSINESS_PAGE", "ADVERTISEMENT"];
+
+const hasProvidedValue = (payload, key) =>
+  Object.prototype.hasOwnProperty.call(payload, key) &&
+  payload[key] !== null &&
+  payload[key] !== undefined &&
+  payload[key] !== "";
+
+const assertPlanFieldRules = ({ existingPlan = null, payload }) => {
+  const category = payload.category || existingPlan?.category;
+  const isAddOn =
+    Object.prototype.hasOwnProperty.call(payload, "isAddOn")
+      ? Boolean(payload.isAddOn)
+      : Boolean(existingPlan?.isAddOn);
+  const promotionType = payload.promotionType || existingPlan?.promotionType;
+  const allowsActiveListingCount =
+    (!isAddOn && ACTIVE_LISTING_ALLOWED_CATEGORIES.includes(category)) ||
+    (isAddOn && category === "BULK_LISTING" && promotionType === "BUMP_TO_TOP");
+
+  if (!allowsActiveListingCount && hasProvidedValue(payload, "activeListingCount")) {
+    throw ApiError(
+      400,
+      "Active listing count is only allowed for Bulk Listing and Business Showcase core plans"
+    );
+  }
+
+  if (!allowsActiveListingCount && hasProvidedValue(payload, "listingLimit")) {
+    throw ApiError(
+      400,
+      "Listing limit is only allowed for Bulk Listing and Business Showcase core plans"
+    );
+  }
+
+  if ((category !== "BULK_LISTING" || isAddOn) && hasProvidedValue(payload, "minimumActiveVehicles")) {
+    throw ApiError(400, "Minimum active vehicles is only allowed for Bulk Listing plans");
+  }
+
+  const allowsAdSpace = !isAddOn && AD_SPACE_ALLOWED_CATEGORIES.includes(category);
+
+  for (const key of ["homepageBanner", "largeAdsSpace", "smallAdsSpace"]) {
+    if (!allowsAdSpace && hasProvidedValue(payload, key)) {
+      throw ApiError(
+        400,
+        `${key} is only allowed for Business Showcase and Advertisement core plans`
+      );
+    }
+  }
+};
+
 export const createSubscriptionPlanService = async (payload) => {
   try {
+    assertPlanFieldRules({ payload });
+
     const existingPlan = await SubscriptionPlan.findOne({
       planNameNormalized: payload.planName.trim().toLowerCase().replace(/\s+/g, ""),
       category: payload.category,
@@ -30,6 +82,7 @@ export const createSubscriptionPlanService = async (payload) => {
 export const getPlansByCategoryService = async (category) => {
   try {
     const plans = await SubscriptionPlan.find({ category }).sort({
+      displayOrder: 1,
       createdAt: 1,
     });
 
@@ -67,6 +120,8 @@ export const updateSubscriptionPlanService = async (planId, updates) => {
       throw ApiError(404, "Subscription plan not found");
     }
 
+    assertPlanFieldRules({ existingPlan: plan, payload: updates });
+
     Object.assign(plan, updates);
 
     await plan.save();
@@ -96,6 +151,7 @@ export const bulkUpdateSubscriptionPlansService = async (plans) => {
       }
 
       const { id, ...updates } = item;
+      assertPlanFieldRules({ existingPlan: plan, payload: updates });
       Object.assign(plan, updates);
       await plan.save({ session });
 
@@ -172,7 +228,7 @@ export const getPublicPlansByCategoryService = async (category) => {
     const plans = await SubscriptionPlan.find({
       category,
       status: "ACTIVE",
-    }).sort({ createdAt: 1 });
+    }).sort({ displayOrder: 1, createdAt: 1 });
 
     return plans;
   } catch (error) {

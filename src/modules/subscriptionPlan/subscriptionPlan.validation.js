@@ -10,6 +10,32 @@ const categoryValues = [
   "ADVERTISEMENT",
 ];
 
+const planTypeValues = [
+  "INDIVIDUAL_LISTING",
+  "BULK_LISTING",
+  "BUSINESS_SHOWCASE",
+  "ADVERTISEMENT",
+];
+
+const pricingGroupValues = [
+  "CARS_MOTORBIKES",
+  "COMMERCIAL_VEHICLES",
+  "HEAVY_EQUIPMENT",
+  "BULK_LISTING",
+  "BUSINESS_SHOWCASE",
+  "ADVERTISEMENT",
+];
+
+const applicableCategoryValues = [
+  "CARS",
+  "MOTORBIKES",
+  "BUGGY",
+  "SPECIAL_NUMBERS",
+  "COMMERCIAL_VEHICLES",
+  "HEAVY_EQUIPMENT",
+  "CARAVAN",
+];
+
 const pricingTierSchema = Joi.object({
   durationDays: Joi.number().integer().positive().required().messages({
     "number.base": "Duration days must be a number",
@@ -17,12 +43,55 @@ const pricingTierSchema = Joi.object({
     "any.required": "Duration days is required",
   }),
 
-  price: Joi.number().min(0).required().messages({
+  price: Joi.number().min(0).messages({
     "number.base": "Price must be a number",
     "number.min": "Price cannot be negative",
-    "any.required": "Price is required",
   }),
+
+  basePrice: Joi.number().min(0),
+  vatEnabled: Joi.boolean(),
+  vatPercentage: Joi.number().min(0),
+  vatAmount: Joi.number().min(0),
+  finalPrice: Joi.number().min(0),
+}).or("price", "basePrice", "finalPrice");
+
+const promotionTypeSchema = Joi.string().valid(
+  "NONE",
+  "FEATURED_LISTING",
+  "BUMP_TO_TOP",
+  "HOMEPAGE_FEATURED",
+);
+
+const businessFeaturesSchema = Joi.object({
+  dedicatedBusinessPage: Joi.boolean(),
+  logoCoverBusinessDetails: Joi.boolean(),
+  addressMapBusinessHours: Joi.boolean(),
+  dealerIdentityBadge: Joi.boolean(),
+  clickableCompanyName: Joi.boolean(),
+  websiteLink: Joi.boolean(),
+  socialMediaLinks: Joi.boolean(),
 });
+
+const phaseOnePlanFields = {
+  planType: Joi.string().valid(...planTypeValues),
+  pricingGroup: Joi.string().valid(...pricingGroupValues),
+  applicableCategories: Joi.array()
+    .items(Joi.string().valid(...applicableCategoryValues))
+    .unique(),
+  listingLimit: Joi.number().integer().min(0).allow(null),
+  minimumActiveVehicles: Joi.number().integer().min(0).allow(null),
+  businessFeatures: businessFeaturesSchema,
+  basePrice: Joi.number().min(0),
+  vatEnabled: Joi.boolean(),
+  vatPercentage: Joi.number().min(0),
+  vatAmount: Joi.number().min(0),
+  finalPrice: Joi.number().min(0),
+  isMostPopular: Joi.boolean(),
+  displayOrder: Joi.number().integer().min(0),
+  launchOfferEnabled: Joi.boolean(),
+  launchOfferFreeMonths: Joi.number().integer().min(0),
+  launchOfferFirstPurchaseOnly: Joi.boolean(),
+};
 
 export const createSubscriptionPlanSchema = Joi.object({
   planName: Joi.string().trim().min(2).max(100).required().messages({
@@ -40,6 +109,10 @@ export const createSubscriptionPlanSchema = Joi.object({
     }),
 
   isAddOn: Joi.boolean().default(false),
+
+  promotionType: promotionTypeSchema.default("NONE"),
+
+  ...phaseOnePlanFields,
 
   listingDuration: Joi.string().trim().allow(null, ""),
 
@@ -67,6 +140,7 @@ export const createSubscriptionPlanSchema = Joi.object({
 
 export const updateSubscriptionPlanSchema = Joi.object({
   planName: Joi.string().trim().min(2).max(100),
+  ...phaseOnePlanFields,
   listingDuration: Joi.string().trim().allow(null, ""),
   maxPhotos: Joi.number().integer().min(0).allow(null),
   maxVideos: Joi.number().integer().min(0).allow(null),
@@ -75,6 +149,7 @@ export const updateSubscriptionPlanSchema = Joi.object({
   largeAdsSpace: Joi.number().integer().min(0).allow(null),
   smallAdsSpace: Joi.number().integer().min(0).allow(null),
   features: Joi.array().items(Joi.string().trim().min(1).max(200)),
+  promotionType: promotionTypeSchema,
   pricingTiers: Joi.array().items(pricingTierSchema).min(1),
   status: Joi.string().valid("ACTIVE", "INACTIVE"),
 }).min(1);
@@ -89,6 +164,7 @@ export const bulkUpdateSubscriptionPlansSchema = Joi.object({
           "any.required": "Plan id is required",
         }),
         planName: Joi.string().trim().min(2).max(100),
+        ...phaseOnePlanFields,
         listingDuration: Joi.string().trim().allow(null, ""),
         maxPhotos: Joi.number().integer().min(0).allow(null),
         maxVideos: Joi.number().integer().min(0).allow(null),
@@ -97,6 +173,7 @@ export const bulkUpdateSubscriptionPlansSchema = Joi.object({
         largeAdsSpace: Joi.number().integer().min(0).allow(null),
         smallAdsSpace: Joi.number().integer().min(0).allow(null),
         features: Joi.array().items(Joi.string().trim().min(1).max(200)),
+        promotionType: promotionTypeSchema,
         status: Joi.string().valid("ACTIVE", "INACTIVE"),
         pricingTiers: Joi.array().items(pricingTierSchema).min(1).required(),
       })

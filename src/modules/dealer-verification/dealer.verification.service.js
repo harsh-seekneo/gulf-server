@@ -1,5 +1,7 @@
 import Dealer from "../dealer/dealer.model.js";
+import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import User from "../user/user.model.js";
+import UserSubscription from "../userSubscription/userSubscription.model.js";
 import ApiError from "../../utils/ApiError.js";
 import {
   sendDealerApprovalEmail,
@@ -10,6 +12,101 @@ import {
   notifySafely,
   sendDealerVerificationNotification,
 } from "../notifications/notification.service.js";
+
+const addMonths = (date, months = 0) => {
+  const next = new Date(date);
+  next.setMonth(next.getMonth() + Number(months || 0));
+  return next;
+};
+
+const diffDays = (startDate, endDate) =>
+  Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
+
+const getBusinessPlanActivationWindow = ({
+  approvedAt,
+  durationDays,
+  launchOfferEnabled,
+  launchOfferFreeMonths,
+  launchOfferFirstPurchaseOnly,
+  previousPurchaseCount,
+}) => {
+  const startDate = new Date(approvedAt);
+  const baseDays = Number(durationDays || 30);
+  let endDate = new Date(startDate);
+  endDate.setDate(endDate.getDate() + baseDays);
+
+  const launchOfferApplied =
+    Boolean(launchOfferEnabled) &&
+    Number(launchOfferFreeMonths || 0) > 0 &&
+    (!launchOfferFirstPurchaseOnly || previousPurchaseCount === 0);
+
+  if (launchOfferApplied) {
+    endDate = addMonths(endDate, launchOfferFreeMonths);
+  }
+
+  return { startDate, endDate, launchOfferApplied };
+};
+
+const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
+  if (!dealer.subscription) {
+    return null;
+  }
+
+  const subscription = await DealerSubscription.findById(dealer.subscription);
+
+  if (!subscription) {
+    return null;
+  }
+
+  if (subscription.status === "ACTIVE" && subscription.startDate && subscription.endDate) {
+    return subscription;
+  }
+
+  if (!["PENDING_ACTIVATION", "ACTIVE"].includes(subscription.status)) {
+    throw new ApiError(400, "Business subscription cannot be activated");
+  }
+
+  const previousPurchaseCount = await DealerSubscription.countDocuments({
+    dealer: dealer._id,
+    _id: { $ne: subscription._id },
+  });
+
+  const activationWindow = getBusinessPlanActivationWindow({
+    approvedAt,
+    durationDays: subscription.durationDaysSnapshot || dealer.selectedPlan?.durationDays,
+    launchOfferEnabled: subscription.launchOfferEnabledSnapshot,
+    launchOfferFreeMonths: subscription.launchOfferFreeMonthsSnapshot,
+    launchOfferFirstPurchaseOnly: subscription.launchOfferFirstPurchaseOnlySnapshot,
+    previousPurchaseCount,
+  });
+
+  subscription.startDate = activationWindow.startDate;
+  subscription.endDate = activationWindow.endDate;
+  subscription.activatedAt = activationWindow.startDate;
+  subscription.launchOfferApplied = activationWindow.launchOfferApplied;
+  subscription.status = "ACTIVE";
+
+  await subscription.save();
+
+  if (dealer.business?.businessSubscriptionRef) {
+    const businessListingSubscription = await UserSubscription.findById(
+      dealer.business.businessSubscriptionRef
+    );
+
+    if (businessListingSubscription) {
+      businessListingSubscription.activatedAt = activationWindow.startDate;
+      businessListingSubscription.expiresAt = activationWindow.endDate;
+      businessListingSubscription.validityDaysSnapshot = diffDays(
+        activationWindow.startDate,
+        activationWindow.endDate
+      );
+      businessListingSubscription.status = "ACTIVE";
+      await businessListingSubscription.save();
+    }
+  }
+
+  return subscription;
+};
 
 
 /*
@@ -85,6 +182,12 @@ export const updateReviewStatus = async (
 
 
 
+  const reviewedAt = new Date();
+
+  if (status === "APPROVED") {
+    await activateBusinessSubscriptionForApproval(dealer, reviewedAt);
+  }
+
   dealer.status = status;
 
 
@@ -92,7 +195,7 @@ export const updateReviewStatus = async (
 
     reviewedBy: adminUserId,
 
-    reviewedAt: new Date(),
+    reviewedAt,
 
     reason:
       reason ??

@@ -141,6 +141,8 @@ const locationSchema = new Schema(
     governorate: { type: String, trim: true, default: null },
     city: { type: String, trim: true, default: null },
     area: { type: String, trim: true, default: null },
+    latitude: { type: Number, min: -90, max: 90, default: null },
+    longitude: { type: Number, min: -180, max: 180, default: null },
     showPhoneNumber: { type: Boolean, default: true },
     showWhatsappNumber: { type: Boolean, default: true },
   },
@@ -160,20 +162,60 @@ const pricingSchema = new Schema(
 // against THIS snapshot, never a live subscription lookup.
 const planLimitsSnapshotSchema = new Schema(
   {
+    planId: { type: Schema.Types.ObjectId, ref: "SubscriptionPlan", default: null },
     planNameSnapshot: { type: String, default: null },
     listingDurationSnapshot: { type: String, default: null },
     maxPhotosSnapshot: { type: Number, default: null },
     maxVideosSnapshot: { type: Number, default: null },
     priceSnapshot: { type: Number, default: null },
+    basePriceSnapshot: { type: Number, default: null },
+    vatEnabledSnapshot: { type: Boolean, default: false },
+    vatPercentageSnapshot: { type: Number, default: 0 },
+    vatAmountSnapshot: { type: Number, default: 0 },
+    finalPriceSnapshot: { type: Number, default: null },
+    hasFeaturedListingSnapshot: { type: Boolean, default: false },
+    promotionTypeSnapshot: {
+      type: String,
+      enum: ["NONE", "FEATURED_LISTING", "BUMP_TO_TOP", "HOMEPAGE_FEATURED"],
+      default: "NONE",
+    },
   },
   { _id: false }
 );
 
 const addOnSchema = new Schema(
   {
-    subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", required: true },
+    subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
+    planId: { type: Schema.Types.ObjectId, ref: "SubscriptionPlan", default: null },
     planNameSnapshot: { type: String, required: true },
     priceSnapshot: { type: Number, required: true },
+    promotionTypeSnapshot: {
+      type: String,
+      enum: ["NONE", "FEATURED_LISTING", "BUMP_TO_TOP", "HOMEPAGE_FEATURED"],
+      default: "NONE",
+    },
+  },
+  { _id: false }
+);
+
+const promotionDetailSchema = new Schema(
+  {
+    isActive: { type: Boolean, default: false },
+    source: { type: String, enum: ["", "PLAN", "ADD_ON"], default: "" },
+    planId: { type: Schema.Types.ObjectId, ref: "SubscriptionPlan", default: null },
+    subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
+    activatedAt: { type: Date, default: null },
+    expiresAt: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
+const promotionsSchema = new Schema(
+  {
+    isFeatured: { type: Boolean, default: false },
+    isBumpedToTop: { type: Boolean, default: false },
+    featured: { type: promotionDetailSchema, default: () => ({}) },
+    bumpToTop: { type: promotionDetailSchema, default: () => ({}) },
   },
   { _id: false }
 );
@@ -272,6 +314,11 @@ const vehicleListingSchema = new Schema(
 
     // Step 3
     subscriptionUsed: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
+    listingPlanPurchase: {
+      type: Schema.Types.ObjectId,
+      ref: "ListingPlanPurchase",
+      default: null,
+    },
     planLimitsSnapshot: { type: planLimitsSnapshotSchema, default: null },
     addOns: { type: [addOnSchema], default: [] },
 
@@ -280,6 +327,7 @@ const vehicleListingSchema = new Schema(
       subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
       activatedAt: { type: Date, default: null },
     },
+    promotions: { type: promotionsSchema, default: () => ({}) },
 
     // Step 4
     vehicleInfo: { type: vehicleInfoSchema, default: () => ({}) },
@@ -355,6 +403,7 @@ vehicleListingSchema.index({ "vehicleInfo.transmission": 1, status: 1 });
 vehicleListingSchema.index({ "pricing.price": 1, status: 1 });
 vehicleListingSchema.index({ "vehicleInfo.manufacturingYear": 1, status: 1 });
 vehicleListingSchema.index({ "vehicleInfo.mileage": 1, status: 1 });
+vehicleListingSchema.index({ "promotions.isFeatured": 1, "promotions.isBumpedToTop": 1, status: 1 });
 vehicleListingSchema.index(
   { "vehicleInfo.vinNumber": 1 },
   {

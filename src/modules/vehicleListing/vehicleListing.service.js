@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 
 import UserSubscription from "../userSubscription/userSubscription.model.js";
+import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
+import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import Category from "../catalog/models/category.model.js";
 import Brand from "../catalog/models/brand.model.js";
 import CatalogModel from "../catalog/models/catalogModel.model.js";
@@ -173,6 +175,145 @@ const getSearchText = (query) =>
   humanizeSlug(query.dealer) ||
   "";
 
+const mapListingCategoryToSubscriptionCategory = (category = {}) => {
+  const formType = String(category.vehicleFormType || "").toUpperCase();
+
+  if (["HEAVY_EQUIPMENT", "CARAVAN"].includes(formType)) {
+    return "HEAVY_EQUIPMENT";
+  }
+
+  if (formType === "COMMERCIAL") {
+    return "COMMERCIAL_VEHICLES";
+  }
+
+  if (["CAR", "MOTORBIKE", "BUGGY", "SPECIAL_NUMBER"].includes(formType)) {
+    return "CARS_BIKES";
+  }
+
+  const normalized = [
+    category.name,
+    category.parentCategory,
+    category.vehicleFormType,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  if (/caravan|carvaan/.test(normalized)) return "HEAVY_EQUIPMENT";
+  if (/heavy|equipment/.test(normalized)) return "HEAVY_EQUIPMENT";
+  if (/commercial/.test(normalized)) return "COMMERCIAL_VEHICLES";
+
+  return "CARS_BIKES";
+};
+
+const getSubscriptionPlanPriceSnapshot = (plan) => {
+  const tier = plan?.pricingTiers?.[0] || {};
+  const basePrice = Number(plan?.basePrice ?? tier.basePrice ?? tier.price ?? 0);
+  const vatEnabled = basePrice > 0 && Boolean(plan?.vatEnabled ?? tier.vatEnabled);
+  const vatPercentage = vatEnabled ? Number(plan?.vatPercentage ?? tier.vatPercentage ?? 0) : 0;
+  const vatAmount = vatEnabled
+    ? Number(plan?.vatAmount ?? tier.vatAmount ?? basePrice * (vatPercentage / 100))
+    : 0;
+  const finalPrice = Number(
+    plan?.finalPrice ?? tier.finalPrice ?? tier.price ?? basePrice + vatAmount
+  );
+
+  return {
+    basePrice,
+    vatEnabled,
+    vatPercentage,
+    vatAmount,
+    finalPrice,
+  };
+};
+
+const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
+  const user = await User.findById(userId)
+    .select("countryCode phone isPhoneVerified")
+    .session(session);
+
+  if (!user) {
+    throw ApiError(404, "User not found");
+  }
+
+  if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
+    throw ApiError(403, "Please verify your phone number before using the Free listing plan");
+  }
+
+  const previousFreeListingPurchase = await ListingPlanPurchase.findOne({
+    isFreePlan: true,
+    status: "PAID",
+    $or: [
+      { user: userId },
+      {
+        userCountryCodeSnapshot: user.countryCode,
+        userPhoneSnapshot: user.phone,
+      },
+    ],
+  }).session(session);
+
+  if (previousFreeListingPurchase) {
+    throw ApiError(
+      409,
+      "The Free listing plan can only be used once across the entire platform",
+    );
+  }
+
+  const legacyFreeUserIds = await User.distinct("_id", {
+    countryCode: user.countryCode,
+    phone: user.phone,
+    isPhoneVerified: true,
+  }).session(session);
+
+  const legacyFreeSubscription = await UserSubscription.findOne({
+    user: { $in: [...legacyFreeUserIds, userId] },
+    pricePaid: 0,
+    category: { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] },
+  }).session(session);
+
+  if (legacyFreeSubscription) {
+    throw ApiError(
+      409,
+      "The Free listing plan can only be used once across the entire platform",
+    );
+  }
+
+  return user;
+};
+
+const buildFreeListingPlanPurchasePayload = ({ userId, listing, plan, user }) => {
+  const price = getSubscriptionPlanPriceSnapshot(plan);
+
+  return {
+    user: userId,
+    listing: listing._id,
+    plan: plan._id,
+    category: plan.category,
+    planNameSnapshot: plan.planName,
+    listingDurationSnapshot: plan.listingDuration,
+    maxPhotosSnapshot: plan.maxPhotos,
+    maxVideosSnapshot: plan.maxVideos,
+    visibilitySnapshot: plan.visibility,
+    hasFeaturedListingSnapshot: Boolean(plan.hasFeaturedListing),
+    hasAutomaticListingRefreshSnapshot: Boolean(plan.hasAutomaticListingRefresh),
+    hasWhatsappPhoneEnquiriesSnapshot: plan.hasWhatsappPhoneEnquiries !== false,
+    requiresAdminApprovalSnapshot: plan.requiresAdminApproval !== false,
+    basePrice: price.basePrice,
+    vatEnabled: price.vatEnabled,
+    vatPercentage: price.vatPercentage,
+    vatAmount: price.vatAmount,
+    finalPrice: price.finalPrice,
+    isFreePlan: true,
+    userCountryCodeSnapshot: user.countryCode || "",
+    userPhoneSnapshot: user.phone || "",
+    paymentMethod: "CARD",
+    walletAmountUsed: 0,
+    onlineAmountPaid: 0,
+    paymentReference: "FREE_LISTING_PLAN_SUBMIT",
+    status: "PAID",
+  };
+};
+
 const resolveCategoryKey = (value = "") => {
   const normalized = normalizeToken(value);
   return SEARCH_CATEGORY_CONFIG[normalized] ? normalized : categoryAliases[normalized] || "";
@@ -239,6 +380,12 @@ const getSortForSearch = (sort) => {
 
 const featuredAddOnRegex = /(featured|homepage)/i;
 const bumpAddOnRegex = /bump/i;
+const PROMOTION_TYPES = Object.freeze({
+  NONE: "NONE",
+  FEATURED_LISTING: "FEATURED_LISTING",
+  BUMP_TO_TOP: "BUMP_TO_TOP",
+  HOMEPAGE_FEATURED: "HOMEPAGE_FEATURED",
+});
 const VIEW_DEDUPE_WINDOW_MS = 60 * 60 * 1000;
 
 const toObjectId = (value) => {
@@ -251,6 +398,172 @@ const toObjectId = (value) => {
 const sameObjectId = (left, right) => {
   if (!left || !right) return false;
   return String(left) === String(right);
+};
+
+const inferPromotionType = (name = "", explicitType = PROMOTION_TYPES.NONE) => {
+  if (explicitType && explicitType !== PROMOTION_TYPES.NONE) {
+    return explicitType;
+  }
+
+  if (bumpAddOnRegex.test(name)) {
+    return PROMOTION_TYPES.BUMP_TO_TOP;
+  }
+
+  if (/homepage/i.test(name)) {
+    return PROMOTION_TYPES.HOMEPAGE_FEATURED;
+  }
+
+  if (/featured/i.test(name)) {
+    return PROMOTION_TYPES.FEATURED_LISTING;
+  }
+
+  return PROMOTION_TYPES.NONE;
+};
+
+const isFeaturedPromotionType = (type) =>
+  [PROMOTION_TYPES.FEATURED_LISTING, PROMOTION_TYPES.HOMEPAGE_FEATURED].includes(type);
+
+const emptyPromotionDetail = () => ({
+  isActive: false,
+  source: "",
+  planId: null,
+  subscriptionId: null,
+  activatedAt: null,
+  expiresAt: null,
+});
+
+const buildPlanPromotionDetail = (listing) => ({
+  isActive: true,
+  source: "PLAN",
+  planId: listing.planLimitsSnapshot?.planId || null,
+  subscriptionId: listing.subscriptionUsed || null,
+  activatedAt: listing.submittedAt || listing.createdAt || new Date(),
+  expiresAt: null,
+});
+
+const buildAddOnPromotionDetail = (listing, addOn) => ({
+  isActive: true,
+  source: "ADD_ON",
+  planId: addOn.planId || null,
+  subscriptionId: addOn.subscriptionId || null,
+  activatedAt: listing.submittedAt || listing.createdAt || new Date(),
+  expiresAt: null,
+});
+
+const syncListingPromotions = (listing) => {
+  const addOns = Array.isArray(listing.addOns) ? listing.addOns : [];
+  const featuredAddOn = addOns.find((addOn) =>
+    isFeaturedPromotionType(
+      inferPromotionType(addOn.planNameSnapshot, addOn.promotionTypeSnapshot)
+    )
+  );
+  const bumpAddOn = addOns.find(
+    (addOn) =>
+      inferPromotionType(addOn.planNameSnapshot, addOn.promotionTypeSnapshot) ===
+      PROMOTION_TYPES.BUMP_TO_TOP
+  );
+
+  const planPromotionType = inferPromotionType(
+    listing.planLimitsSnapshot?.planNameSnapshot,
+    listing.planLimitsSnapshot?.promotionTypeSnapshot
+  );
+  const hasPlanFeatured =
+    Boolean(listing.planLimitsSnapshot?.hasFeaturedListingSnapshot) ||
+    isFeaturedPromotionType(planPromotionType);
+  const legacyBumpActive = Boolean(listing.bumpToTop?.isActive);
+  const bumpActive = legacyBumpActive || (!listing.isBulkListing && Boolean(bumpAddOn));
+
+  listing.promotions = {
+    isFeatured: Boolean(hasPlanFeatured || featuredAddOn),
+    isBumpedToTop: bumpActive,
+    featured: hasPlanFeatured
+      ? buildPlanPromotionDetail(listing)
+      : featuredAddOn
+        ? buildAddOnPromotionDetail(listing, featuredAddOn)
+        : emptyPromotionDetail(),
+    bumpToTop: bumpActive
+      ? legacyBumpActive
+        ? {
+            isActive: true,
+            source: "ADD_ON",
+            planId: bumpAddOn?.planId || null,
+            subscriptionId: listing.bumpToTop?.subscriptionId || bumpAddOn?.subscriptionId || null,
+            activatedAt: listing.bumpToTop?.activatedAt || listing.submittedAt || new Date(),
+            expiresAt: null,
+          }
+        : buildAddOnPromotionDetail(listing, bumpAddOn)
+      : emptyPromotionDetail(),
+  };
+
+  return listing;
+};
+
+const consumeListingAddOns = async ({ listing, userId, session }) => {
+  for (const addOn of listing.addOns || []) {
+    if (!addOn.subscriptionId) {
+      continue;
+    }
+
+    const addOnSubscription = await UserSubscription.findOne({
+      _id: addOn.subscriptionId,
+      user: userId,
+      status: "ACTIVE",
+      isAddOn: true,
+    }).session(session);
+
+    if (!addOnSubscription) {
+      throw ApiError(400, `Add-on plan is no longer active: ${addOn.planNameSnapshot}`);
+    }
+
+    const maxUses = addOnSubscription.activeListingCountSnapshot;
+    const hasQuota =
+      maxUses === null || maxUses === undefined || addOnSubscription.listingsUsed < maxUses;
+
+    if (!hasQuota) {
+      throw ApiError(
+        403,
+        `${addOn.planNameSnapshot} has already been used on its allowed number of listings`
+      );
+    }
+
+    addOnSubscription.listingsUsed += 1;
+
+    if (maxUses === null || maxUses === undefined || addOnSubscription.listingsUsed >= maxUses) {
+      addOnSubscription.status = "EXHAUSTED";
+    }
+
+    await addOnSubscription.save({ session });
+  }
+};
+
+const addNumericExpressionRange = (filter, fields, min, max) => {
+  const normalizedFields = Array.isArray(fields) ? fields : [fields];
+  const comparisons = [];
+
+  if (min !== undefined) comparisons.push(["$gte", Number(min)]);
+  if (max !== undefined) comparisons.push(["$lte", Number(max)]);
+  if (!comparisons.length) return;
+
+  filter.$and = [
+    ...(filter.$and || []),
+    ...comparisons.map(([operator, value]) => ({
+      $or: normalizedFields.map((field) => ({
+        $expr: {
+          [operator]: [
+            {
+              $convert: {
+                input: `$${field}`,
+                to: "double",
+                onError: null,
+                onNull: null,
+              },
+            },
+            value,
+          ],
+        },
+      })),
+    })),
+  ];
 };
 
 const getVisitorKey = ({ userId, ip } = {}) => {
@@ -321,8 +634,10 @@ export const mapPublicListing = (listing) => {
     image: featuredImage,
     views: listing.viewCount || 0,
     isSaved: Boolean(listing.isSaved),
-    isFeatured: Boolean(listing.isFeatured),
-    isBumpedToTop: Boolean(listing.isBumpedToTop || listing.bumpToTop?.isActive),
+    isFeatured: Boolean(listing.promotions?.isFeatured || listing.isFeatured),
+    isBumpedToTop: Boolean(
+      listing.promotions?.isBumpedToTop || listing.isBumpedToTop || listing.bumpToTop?.isActive
+    ),
     publishedAt: listing.publishedAt || listing.createdAt,
   };
 };
@@ -747,9 +1062,15 @@ const getFeaturedListingsSortStages = () => [
   },
   {
     $addFields: {
-      isFeatured: { $gt: [{ $size: "$featuredAddOns" }, 0] },
+      isFeatured: {
+        $or: [
+          { $eq: ["$promotions.isFeatured", true] },
+          { $gt: [{ $size: "$featuredAddOns" }, 0] },
+        ],
+      },
       isBumpedToTop: {
         $or: [
+          { $eq: ["$promotions.isBumpedToTop", true] },
           { $eq: ["$bumpToTop.isActive", true] },
           { $gt: [{ $size: "$bumpAddOns" }, 0] },
         ],
@@ -1000,6 +1321,12 @@ export const searchPublicListingsService = async (query, userId = null) => {
   addRangeFilter(filter, "vehicleInfo.manufacturingYear", query.minYear, query.maxYear);
   addRangeFilter(filter, "vehicleInfo.mileage", query.minMileage, query.maxMileage);
   addRangeFilter(filter, "specs.horsepower", query.minHp, query.maxHp);
+  addNumericExpressionRange(
+    filter,
+    ["specs.grossVehicleWeight", "specs.weight"],
+    query.minGvw,
+    query.maxGvw,
+  );
 
   if (
     query.minHp === undefined &&
@@ -2642,10 +2969,13 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
         }
       }
 
+      await consumeListingAddOns({ listing, userId, session });
+
       listing.status = "PENDING_REVIEW";
       listing.rejectionReason = null;
       listing.rejectionReasonCategory = null;
       listing.submittedAt = new Date();
+      syncListingPromotions(listing);
 
       await listing.save({ session });
 
@@ -2674,7 +3004,7 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
 export const saveListingPlanStepService = async (
   listingId,
   userId,
-  { subscriptionId, addOnSubscriptionIds = [] }
+  { subscriptionId, listingPlanPurchaseId, planId, addOnSubscriptionIds = [], addOnPlanIds = [] }
 ) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
 
@@ -2688,59 +3018,266 @@ export const saveListingPlanStepService = async (
 
   const category = await Category.findById(listing.category);
 
-  const subscription = await UserSubscription.findOne({
-    _id: subscriptionId,
-    user: userId,
-    status: "ACTIVE",
-  });
-
-  if (!subscription) {
-    throw ApiError(404, "Selected plan is not active or not found");
+  if (!category) {
+    throw ApiError(400, "Selected category is not available");
   }
 
-  const hasQuota =
-    subscription.activeListingCountSnapshot === null ||
-    subscription.activeListingCountSnapshot === undefined ||
-    subscription.listingsUsed < subscription.activeListingCountSnapshot;
+  const expectedSubscriptionCategory = mapListingCategoryToSubscriptionCategory(category);
 
-  if (!hasQuota) {
-    throw ApiError(403, "Selected plan has no remaining listing quota");
-  }
+  const getPlanPriceSnapshot = (plan) => {
+    const tier = plan.pricingTiers?.[0] || {};
+    const basePrice = Number(plan.basePrice ?? tier.basePrice ?? tier.price ?? 0);
+    const vatEnabled = basePrice > 0 && Boolean(plan.vatEnabled ?? tier.vatEnabled);
+    const vatPercentage = vatEnabled ? Number(plan.vatPercentage ?? tier.vatPercentage ?? 0) : 0;
+    const vatAmount = vatEnabled
+      ? Number(plan.vatAmount ?? tier.vatAmount ?? basePrice * (vatPercentage / 100))
+      : 0;
+    const finalPrice = Number(
+      plan.finalPrice ?? tier.finalPrice ?? tier.price ?? basePrice + vatAmount
+    );
 
-  const addOnDocs = [];
+    return {
+      basePrice,
+      vatEnabled,
+      vatPercentage,
+      vatAmount,
+      finalPrice,
+    };
+  };
 
-  for (const addOnId of addOnSubscriptionIds) {
-    const addOnSubscription = await UserSubscription.findOne({
-      _id: addOnId,
-      user: userId,
-      status: "ACTIVE",
-      isAddOn: true,
-    });
+  const buildPlanSnapshot = (plan) => {
+    const price = getPlanPriceSnapshot(plan);
 
-    if (!addOnSubscription) {
-      throw ApiError(404, `Add-on plan not found or inactive: ${addOnId}`);
-    }
+    return {
+      planId: plan._id,
+      planNameSnapshot: plan.planName,
+      listingDurationSnapshot: plan.listingDuration,
+      maxPhotosSnapshot: plan.maxPhotos,
+      maxVideosSnapshot: plan.maxVideos,
+      priceSnapshot: price.finalPrice,
+      basePriceSnapshot: price.basePrice,
+      vatEnabledSnapshot: price.vatEnabled,
+      vatPercentageSnapshot: price.vatPercentage,
+      vatAmountSnapshot: price.vatAmount,
+      finalPriceSnapshot: price.finalPrice,
+      hasFeaturedListingSnapshot: Boolean(plan.hasFeaturedListing),
+      promotionTypeSnapshot: plan.promotionType || PROMOTION_TYPES.NONE,
+    };
+  };
 
-    addOnDocs.push({
-      subscriptionId: addOnSubscription._id,
-      planNameSnapshot: addOnSubscription.planNameSnapshot,
-      priceSnapshot: addOnSubscription.pricePaid,
-    });
-  }
-
-  listing.subscriptionUsed = subscription._id;
-  listing.planLimitsSnapshot = {
+  const buildSubscriptionSnapshot = (subscription) => ({
+    planId: subscription.plan || null,
     planNameSnapshot: subscription.planNameSnapshot,
     listingDurationSnapshot: subscription.listingDurationSnapshot,
     maxPhotosSnapshot: subscription.maxPhotosSnapshot,
     maxVideosSnapshot: subscription.maxVideosSnapshot,
     priceSnapshot: subscription.pricePaid,
-  };
-  listing.addOns = addOnDocs;
+    finalPriceSnapshot: subscription.pricePaid,
+    hasFeaturedListingSnapshot: Boolean(
+      subscription.featuresSnapshot?.some((feature) => featuredAddOnRegex.test(feature))
+    ),
+    promotionTypeSnapshot: subscription.promotionTypeSnapshot || PROMOTION_TYPES.NONE,
+  });
+
+  if (listingPlanPurchaseId) {
+    const purchase = await ListingPlanPurchase.findOne({
+      _id: listingPlanPurchaseId,
+      user: userId,
+      listing: listing._id,
+      category: expectedSubscriptionCategory,
+      status: "PAID",
+    }).populate("plan");
+
+    if (!purchase) {
+      throw ApiError(404, "Selected listing plan payment was not completed");
+    }
+
+    const addOnDocs = [];
+
+    for (const addOnId of addOnSubscriptionIds) {
+      const addOnSubscription = await UserSubscription.findOne({
+        _id: addOnId,
+        user: userId,
+        category: expectedSubscriptionCategory,
+        status: "ACTIVE",
+        isAddOn: true,
+      });
+
+      if (!addOnSubscription) {
+        throw ApiError(404, `Add-on plan not found or inactive: ${addOnId}`);
+      }
+
+      addOnDocs.push({
+        subscriptionId: addOnSubscription._id,
+        planId: addOnSubscription.plan || null,
+        planNameSnapshot: addOnSubscription.planNameSnapshot,
+        priceSnapshot: addOnSubscription.pricePaid,
+        promotionTypeSnapshot: inferPromotionType(
+          addOnSubscription.planNameSnapshot,
+          addOnSubscription.promotionTypeSnapshot
+        ),
+      });
+    }
+
+    for (const addOnPlanId of addOnPlanIds) {
+      const addOnPlan = await SubscriptionPlan.findOne({
+        _id: addOnPlanId,
+        category: expectedSubscriptionCategory,
+        status: "ACTIVE",
+        isAddOn: true,
+      });
+
+      if (!addOnPlan) {
+        throw ApiError(404, `Add-on plan not found or inactive: ${addOnPlanId}`);
+      }
+
+      addOnDocs.push({
+        planId: addOnPlan._id,
+        planNameSnapshot: addOnPlan.planName,
+        priceSnapshot: getPlanPriceSnapshot(addOnPlan).finalPrice,
+        promotionTypeSnapshot: inferPromotionType(addOnPlan.planName, addOnPlan.promotionType),
+      });
+    }
+
+    listing.subscriptionUsed = null;
+    listing.listingPlanPurchase = purchase._id;
+    listing.planLimitsSnapshot = {
+      planId: purchase.plan?._id || purchase.plan || null,
+      planNameSnapshot: purchase.planNameSnapshot,
+      listingDurationSnapshot: purchase.listingDurationSnapshot,
+      maxPhotosSnapshot: purchase.maxPhotosSnapshot,
+      maxVideosSnapshot: purchase.maxVideosSnapshot,
+      priceSnapshot: purchase.finalPrice,
+      basePriceSnapshot: purchase.basePrice,
+      vatEnabledSnapshot: Boolean(purchase.vatEnabled),
+      vatPercentageSnapshot: purchase.vatPercentage,
+      vatAmountSnapshot: purchase.vatAmount,
+      finalPriceSnapshot: purchase.finalPrice,
+      hasFeaturedListingSnapshot: Boolean(purchase.hasFeaturedListingSnapshot),
+      promotionTypeSnapshot: inferPromotionType(
+        purchase.planNameSnapshot,
+        purchase.plan?.promotionType
+      ),
+    };
+    listing.addOns = addOnDocs;
+  } else if (subscriptionId) {
+    const subscription = await UserSubscription.findOne({
+      _id: subscriptionId,
+      user: userId,
+      category: expectedSubscriptionCategory,
+      status: "ACTIVE",
+      isAddOn: { $ne: true },
+    });
+
+    if (!subscription) {
+      throw ApiError(404, "Selected plan is not active or not found");
+    }
+
+    const hasQuota =
+      subscription.activeListingCountSnapshot === null ||
+      subscription.activeListingCountSnapshot === undefined ||
+      subscription.listingsUsed < subscription.activeListingCountSnapshot;
+
+    if (!hasQuota) {
+      throw ApiError(403, "Selected plan has no remaining listing quota");
+    }
+
+    const addOnDocs = [];
+
+    for (const addOnId of addOnSubscriptionIds) {
+      const addOnSubscription = await UserSubscription.findOne({
+        _id: addOnId,
+        user: userId,
+        category: expectedSubscriptionCategory,
+        status: "ACTIVE",
+        isAddOn: true,
+      });
+
+      if (!addOnSubscription) {
+        throw ApiError(404, `Add-on plan not found or inactive: ${addOnId}`);
+      }
+
+      addOnDocs.push({
+        subscriptionId: addOnSubscription._id,
+        planId: addOnSubscription.plan || null,
+        planNameSnapshot: addOnSubscription.planNameSnapshot,
+        priceSnapshot: addOnSubscription.pricePaid,
+        promotionTypeSnapshot: inferPromotionType(
+          addOnSubscription.planNameSnapshot,
+          addOnSubscription.promotionTypeSnapshot
+        ),
+      });
+    }
+
+    for (const addOnPlanId of addOnPlanIds) {
+      const addOnPlan = await SubscriptionPlan.findOne({
+        _id: addOnPlanId,
+        category: expectedSubscriptionCategory,
+        status: "ACTIVE",
+        isAddOn: true,
+      });
+
+      if (!addOnPlan) {
+        throw ApiError(404, `Add-on plan not found or inactive: ${addOnPlanId}`);
+      }
+
+      addOnDocs.push({
+        planId: addOnPlan._id,
+        planNameSnapshot: addOnPlan.planName,
+        priceSnapshot: getPlanPriceSnapshot(addOnPlan).finalPrice,
+        promotionTypeSnapshot: inferPromotionType(addOnPlan.planName, addOnPlan.promotionType),
+      });
+    }
+
+    listing.subscriptionUsed = subscription._id;
+    listing.listingPlanPurchase = null;
+    listing.planLimitsSnapshot = buildSubscriptionSnapshot(subscription);
+    listing.addOns = addOnDocs;
+  } else {
+    const selectedPlan = await SubscriptionPlan.findOne({
+      _id: planId,
+      category: expectedSubscriptionCategory,
+      status: "ACTIVE",
+      isAddOn: { $ne: true },
+    });
+
+    if (!selectedPlan) {
+      throw ApiError(404, "Selected plan is not active or not found");
+    }
+
+    const addOnDocs = [];
+
+    for (const addOnPlanId of addOnPlanIds) {
+      const addOnPlan = await SubscriptionPlan.findOne({
+        _id: addOnPlanId,
+        category: selectedPlan.category,
+        status: "ACTIVE",
+        isAddOn: true,
+      });
+
+      if (!addOnPlan) {
+        throw ApiError(404, `Add-on plan not found or inactive: ${addOnPlanId}`);
+      }
+
+      addOnDocs.push({
+        planId: addOnPlan._id,
+        planNameSnapshot: addOnPlan.planName,
+        priceSnapshot: getPlanPriceSnapshot(addOnPlan).finalPrice,
+        promotionTypeSnapshot: inferPromotionType(addOnPlan.planName, addOnPlan.promotionType),
+      });
+    }
+
+    listing.subscriptionUsed = null;
+    listing.listingPlanPurchase = null;
+    listing.planLimitsSnapshot = buildPlanSnapshot(selectedPlan);
+    listing.addOns = addOnDocs;
+  }
 
   if (listing.currentStep <= 3) {
     listing.currentStep = 4;
   }
+
+  syncListingPromotions(listing);
 
   await listing.save();
 
@@ -2817,16 +3354,64 @@ export const saveListingMediaStepService = async (
     listing.currentStep = 8;
   }
 
-  // --- INSERT HERE ---
   if (wasRejected) {
+    const session = await mongoose.startSession();
+
+    try {
+      session.startTransaction();
+
+      if (listing.subscriptionUsed) {
+        const subscription = await UserSubscription.findById(listing.subscriptionUsed).session(
+          session
+        );
+
+        if (subscription) {
+          const maxListings = subscription.activeListingCountSnapshot;
+          const hasQuota =
+            maxListings === null ||
+            maxListings === undefined ||
+            subscription.listingsUsed < maxListings;
+
+          if (!hasQuota) {
+            throw ApiError(
+              403,
+              "Your plan has no remaining listing quota to resubmit this vehicle. Please upgrade your plan or free up a slot."
+            );
+          }
+
+          subscription.listingsUsed += 1;
+
+          if (
+            maxListings !== null &&
+            maxListings !== undefined &&
+            subscription.listingsUsed >= maxListings
+          ) {
+            subscription.status = "EXHAUSTED";
+          }
+
+          await subscription.save({ session });
+        }
+      }
+
+      await consumeListingAddOns({ listing, userId, session });
+
     listing.status = "PENDING_REVIEW";
     listing.rejectionReason = null;
     listing.rejectionReasonCategory = null;
     listing.submittedAt = new Date();
-  }
-  // --------------------
+      syncListingPromotions(listing);
 
-  await listing.save();
+      await listing.save({ session });
+      await session.commitTransaction();
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      session.endSession();
+    }
+  } else {
+    await listing.save();
+  }
   
 
   return VehicleListing.findById(listing._id)
@@ -2882,7 +3467,10 @@ export const submitListingService = async (listingId, userId) => {
     const requiredChecks = [
       [listing.category, "Category is required"],
       [listing.listingType, "Listing type is required"],
-      [listing.subscriptionUsed, "A plan must be selected"],
+      [
+        listing.subscriptionUsed || listing.listingPlanPurchase || listing.planLimitsSnapshot?.planId,
+        "A plan must be selected",
+      ],
       [listing.vehicleInfo?.title, "Vehicle title is required"],
       ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
       [listing.pricing?.price, "Price is required"],
@@ -2896,53 +3484,100 @@ export const submitListingService = async (listingId, userId) => {
       }
     }
 
-    const subscription = await UserSubscription.findOne({
-      _id: listing.subscriptionUsed,
-      user: userId,
-    }).session(session);
-
-    if (!subscription || subscription.status !== "ACTIVE") {
-      throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
-    }
-
-    const hasQuota =
-      subscription.activeListingCountSnapshot === null ||
-      subscription.activeListingCountSnapshot === undefined ||
-      subscription.listingsUsed < subscription.activeListingCountSnapshot;
-
-    if (!hasQuota) {
-      throw ApiError(403, "Selected plan has no remaining listing quota");
-    }
-
-    subscription.listingsUsed += 1;
-
-    if (
-      subscription.activeListingCountSnapshot !== null &&
-      subscription.activeListingCountSnapshot !== undefined &&
-      subscription.listingsUsed >= subscription.activeListingCountSnapshot
-    ) {
-      subscription.status = "EXHAUSTED";
-      exhaustedSubscriptionId = subscription._id;
-    }
-
-    await subscription.save({ session });
-
-    for (const addOn of listing.addOns) {
-      const addOnSubscription = await UserSubscription.findOne({
-        _id: addOn.subscriptionId,
+    if (listing.listingPlanPurchase) {
+      const listingPlanPurchase = await ListingPlanPurchase.findOne({
+        _id: listing.listingPlanPurchase,
         user: userId,
-        status: "ACTIVE",
+        listing: listing._id,
+        status: "PAID",
       }).session(session);
 
-      if (addOnSubscription) {
-        addOnSubscription.status = "EXHAUSTED";
-        await addOnSubscription.save({ session });
+      if (!listingPlanPurchase) {
+        throw ApiError(400, "Selected listing plan payment was not completed");
+      }
+    } else if (listing.subscriptionUsed) {
+      const subscription = await UserSubscription.findOne({
+        _id: listing.subscriptionUsed,
+        user: userId,
+      }).session(session);
+
+      if (!subscription || subscription.status !== "ACTIVE") {
+        throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
+      }
+
+      const hasQuota =
+        subscription.activeListingCountSnapshot === null ||
+        subscription.activeListingCountSnapshot === undefined ||
+        subscription.listingsUsed < subscription.activeListingCountSnapshot;
+
+      if (!hasQuota) {
+        throw ApiError(403, "Selected plan has no remaining listing quota");
+      }
+
+      subscription.listingsUsed += 1;
+
+      if (
+        subscription.activeListingCountSnapshot !== null &&
+        subscription.activeListingCountSnapshot !== undefined &&
+        subscription.listingsUsed >= subscription.activeListingCountSnapshot
+      ) {
+        subscription.status = "EXHAUSTED";
+        exhaustedSubscriptionId = subscription._id;
+      }
+
+      await subscription.save({ session });
+    } else {
+      const selectedPlan = await SubscriptionPlan.findOne({
+        _id: listing.planLimitsSnapshot?.planId,
+        status: "ACTIVE",
+        isAddOn: { $ne: true },
+      }).session(session);
+
+      if (!selectedPlan) {
+        throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
+      }
+
+      const price = getSubscriptionPlanPriceSnapshot(selectedPlan);
+
+      if (price.finalPrice > 0) {
+        throw ApiError(400, "Selected listing plan payment was not completed");
+      }
+
+      const user = await assertFreeListingAvailableForSubmit({ userId, session });
+
+      try {
+        const [listingPlanPurchase] = await ListingPlanPurchase.create(
+          [
+            buildFreeListingPlanPurchasePayload({
+              userId,
+              listing,
+              plan: selectedPlan,
+              user,
+            }),
+          ],
+          { session },
+        );
+
+        listing.listingPlanPurchase = listingPlanPurchase._id;
+        listing.subscriptionUsed = null;
+      } catch (error) {
+        if (error?.code === 11000) {
+          throw ApiError(
+            409,
+            "The Free listing plan can only be used once across the entire platform",
+          );
+        }
+
+        throw error;
       }
     }
+
+    await consumeListingAddOns({ listing, userId, session });
 
     listing.status = "PENDING_REVIEW";
     listing.submittedAt = new Date();
     listing.currentStep = 11;
+    syncListingPromotions(listing);
 
     await listing.save({ session });
 
@@ -2994,7 +3629,7 @@ export const deleteDraftListingService = async (listingId, userId) => {
     throw ApiError(400, "This listing cannot be deleted");
   }
 
-  if (listing.status === "PENDING_REVIEW" && listing.subscriptionUsed) {
+  if (listing.status === "PENDING_REVIEW" && listing.subscriptionUsed && !listing.isBulkListing) {
     const subscription = await UserSubscription.findById(listing.subscriptionUsed);
 
     if (subscription && subscription.listingsUsed > 0) {
@@ -3086,37 +3721,64 @@ export const toggleListingSoldService = async (listingId, userId) => {
 */
 
 const getBulkQuotaInfo = async (userId, subscriptionId) => {
-  const subscription = await UserSubscription.findOne({
+  let subscription = await UserSubscription.findOne({
     _id: subscriptionId,
     user: userId,
-    status: "ACTIVE",
+    status: { $in: ["ACTIVE", "EXHAUSTED"] },
   });
+  let pendingPlan = null;
 
   if (!subscription) {
-    throw ApiError(404, "Selected bulk plan is not active or not found");
+    pendingPlan = await SubscriptionPlan.findOne({
+      _id: subscriptionId,
+      category: "BULK_LISTING",
+      status: "ACTIVE",
+      isAddOn: { $ne: true },
+    });
+
+    if (!pendingPlan) {
+      throw ApiError(404, "Selected bulk plan is not active or not found");
+    }
   }
 
-  const draftCount = await VehicleListing.countDocuments({
+  const isExpired = subscription?.expiresAt && new Date(subscription.expiresAt) <= new Date();
+
+  const reservedCount = await VehicleListing.countDocuments({
     owner: userId,
     subscriptionUsed: subscriptionId,
     isBulkListing: true,
-    status: "DRAFT",
+    status: { $in: ["DRAFT", "PENDING_REVIEW"] },
     isDeleted: false,
   });
 
-  const maxListings = subscription.activeListingCountSnapshot;
-  const alreadyUsed = subscription.listingsUsed;
+  const maxListings = subscription
+    ? subscription.activeListingCountSnapshot
+    : pendingPlan.activeListingCount;
+  const alreadyUsed = subscription ? subscription.listingsUsed : 0;
 
   const remaining =
-    maxListings === null || maxListings === undefined
-      ? null
-      : Math.max(maxListings - alreadyUsed - draftCount, 0);
+    isExpired || subscription?.status === "EXHAUSTED"
+      ? 0
+      : maxListings === null || maxListings === undefined
+        ? null
+        : Math.max(maxListings - alreadyUsed - reservedCount, 0);
 
-  return { subscription, maxListings, alreadyUsed, draftCount, remaining };
+  return {
+    subscription,
+    pendingPlan,
+    maxListings,
+    alreadyUsed,
+    draftCount: reservedCount,
+    reservedCount,
+    remaining,
+    activatedAt: subscription?.activatedAt || null,
+    expiresAt: subscription?.expiresAt || null,
+  };
 };
 
 export const createBulkDraftListingService = async (userId, subscriptionId) => {
-  const { subscription, remaining } = await getBulkQuotaInfo(userId, subscriptionId);
+  const { subscription, pendingPlan, remaining } = await getBulkQuotaInfo(userId, subscriptionId);
+  const planSource = subscription || pendingPlan;
 
   if (remaining !== null && remaining <= 0) {
     throw ApiError(
@@ -3138,13 +3800,15 @@ export const createBulkDraftListingService = async (userId, subscriptionId) => {
     status: "DRAFT",
     currentStep: 4,
     isBulkListing: true,
-    subscriptionUsed: subscription._id,
+    subscriptionUsed: subscription?._id || pendingPlan._id,
     planLimitsSnapshot: {
-      planNameSnapshot: subscription.planNameSnapshot,
-      listingDurationSnapshot: subscription.listingDurationSnapshot,
-      maxPhotosSnapshot: subscription.maxPhotosSnapshot,
-      maxVideosSnapshot: subscription.maxVideosSnapshot,
-      priceSnapshot: subscription.pricePaid,
+      planId: subscription?.plan || pendingPlan._id,
+      planNameSnapshot: planSource.planNameSnapshot || planSource.planName,
+      listingDurationSnapshot: planSource.listingDurationSnapshot || planSource.listingDuration,
+      maxPhotosSnapshot: planSource.maxPhotosSnapshot ?? planSource.maxPhotos,
+      maxVideosSnapshot: planSource.maxVideosSnapshot ?? planSource.maxVideos,
+      priceSnapshot: subscription?.pricePaid ?? getSubscriptionPlanPriceSnapshot(pendingPlan).finalPrice,
+      promotionTypeSnapshot: planSource.promotionTypeSnapshot || planSource.promotionType || PROMOTION_TYPES.NONE,
     },
   });
 
@@ -3170,7 +3834,10 @@ export const getBulkSessionListingsService = async (userId, subscriptionId) => {
     maxListings: quotaInfo.maxListings,
     alreadyUsed: quotaInfo.alreadyUsed,
     draftCount: quotaInfo.draftCount,
+    reservedCount: quotaInfo.reservedCount,
     remaining: quotaInfo.remaining,
+    activatedAt: quotaInfo.activatedAt,
+    expiresAt: quotaInfo.expiresAt,
   };
 };
 
@@ -3189,9 +3856,15 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
       throw ApiError(400, "Selected plan is no longer active");
     }
 
+    if (subscription.expiresAt && new Date(subscription.expiresAt) <= new Date()) {
+      throw ApiError(400, "Selected bulk package has expired");
+    }
+
+    const sessionIds = [subscription._id, subscription.plan].filter(Boolean);
+
     const drafts = await VehicleListing.find({
       owner: userId,
-      subscriptionUsed: subscriptionId,
+      subscriptionUsed: { $in: sessionIds },
       isBulkListing: true,
       status: "DRAFT",
       isDeleted: false,
@@ -3202,12 +3875,19 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
     }
 
     const maxListings = subscription.activeListingCountSnapshot;
-    const projectedUsage = subscription.listingsUsed + drafts.length;
+    const pendingCount = await VehicleListing.countDocuments({
+      owner: userId,
+      subscriptionUsed: { $in: sessionIds },
+      isBulkListing: true,
+      status: "PENDING_REVIEW",
+      isDeleted: false,
+    }).session(session);
+    const projectedUsage = subscription.listingsUsed + pendingCount + drafts.length;
 
     if (maxListings !== null && maxListings !== undefined && projectedUsage > maxListings) {
       throw ApiError(
         403,
-        `Your plan allows ${maxListings} listings. You currently have ${subscription.listingsUsed} used and ${drafts.length} drafts, which exceeds the limit.`
+        `Your plan allows ${maxListings} listings. You currently have ${subscription.listingsUsed} approved, ${pendingCount} pending and ${drafts.length} drafts, which exceeds the limit.`
       );
     }
 
@@ -3229,23 +3909,13 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
       }
 
       draft.status = "PENDING_REVIEW";
+      draft.subscriptionUsed = subscription._id;
       draft.submittedAt = new Date();
       draft.currentStep = 11;
+      syncListingPromotions(draft);
 
       await draft.save({ session });
     }
-
-    subscription.listingsUsed = projectedUsage;
-
-    if (
-      maxListings !== null &&
-      maxListings !== undefined &&
-      subscription.listingsUsed >= maxListings
-    ) {
-      subscription.status = "EXHAUSTED";
-    }
-
-    await subscription.save({ session });
 
     await session.commitTransaction();
 
@@ -3268,8 +3938,9 @@ export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptio
     throw ApiError(404, "Listing not found");
   }
 
-  if (listing.bumpToTop?.isActive) {
+  if (listing.bumpToTop?.isActive || listing.promotions?.isBumpedToTop) {
     listing.bumpToTop = { isActive: false, subscriptionId: null, activatedAt: null };
+    syncListingPromotions(listing);
     await listing.save();
     return listing;
   }
@@ -3283,6 +3954,13 @@ export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptio
 
   if (!addOnSubscription) {
     throw ApiError(404, "Bump to Top add-on not found or not active");
+  }
+
+  if (
+    inferPromotionType(addOnSubscription.planNameSnapshot, addOnSubscription.promotionTypeSnapshot) !==
+    PROMOTION_TYPES.BUMP_TO_TOP
+  ) {
+    throw ApiError(400, "Selected add-on is not a Bump to Top add-on");
   }
 
   const maxUses = addOnSubscription.activeListingCountSnapshot;
@@ -3304,6 +3982,7 @@ export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptio
     subscriptionId: addOnSubscription._id,
     activatedAt: new Date(),
   };
+  syncListingPromotions(listing);
 
   await listing.save();
 
@@ -3347,25 +4026,31 @@ export const submitSingleBulkListingService = async (listingId, userId) => {
       throw ApiError(400, "Your plan is no longer active");
     }
 
+    if (subscription.expiresAt && new Date(subscription.expiresAt) <= new Date()) {
+      throw ApiError(400, "Your bulk package has expired");
+    }
+
     const maxListings = subscription.activeListingCountSnapshot;
+    const pendingCount = await VehicleListing.countDocuments({
+      owner: userId,
+      subscriptionUsed: subscription._id,
+      isBulkListing: true,
+      status: "PENDING_REVIEW",
+      isDeleted: false,
+    }).session(session);
     const hasQuota =
-      maxListings === null || maxListings === undefined || subscription.listingsUsed < maxListings;
+      maxListings === null ||
+      maxListings === undefined ||
+      subscription.listingsUsed + pendingCount < maxListings;
 
     if (!hasQuota) {
       throw ApiError(403, "Your plan has no remaining listing quota");
     }
 
-    subscription.listingsUsed += 1;
-
-    if (maxListings !== null && maxListings !== undefined && subscription.listingsUsed >= maxListings) {
-      subscription.status = "EXHAUSTED";
-    }
-
-    await subscription.save({ session });
-
     listing.status = "PENDING_REVIEW";
     listing.submittedAt = new Date();
     listing.currentStep = 11;
+    syncListingPromotions(listing);
 
     await listing.save({ session });
 

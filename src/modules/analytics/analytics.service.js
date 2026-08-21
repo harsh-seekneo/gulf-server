@@ -1,0 +1,434 @@
+import Advertisement from "../advertisement/advertisement.model.js";
+import Category from "../catalog/models/category.model.js";
+import Dealer from "../dealer/dealer.model.js";
+import Lead from "../leads/lead.model.js";
+import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
+import { PaymentIntent } from "../payment/payment.model.js";
+import User from "../user/user.model.js";
+import UserSubscription from "../userSubscription/userSubscription.model.js";
+import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const COUNTRY_LABELS = {
+  AE: "UAE",
+  SA: "KSA",
+  KW: "Kuwait",
+  BH: "Bahrain",
+  QA: "Qatar",
+  OM: "Oman",
+};
+const SUCCESSFUL_PAYMENT_STATUSES = ["CAPTURED"];
+
+const toMoney = (value) => Number(Number(value || 0).toFixed(3));
+const compactNumber = (value) => Number(value || 0);
+
+const formatMonthLabel = (year, month) => `${MONTH_NAMES[month - 1]} ${year}`;
+
+const getDefaultRange = () => {
+  const now = new Date();
+  return {
+    from: new Date(Date.UTC(now.getUTCFullYear(), 0, 1, 0, 0, 0, 0)),
+    to: new Date(Date.UTC(now.getUTCFullYear(), 11, 31, 23, 59, 59, 999)),
+  };
+};
+
+const parseRange = (query = {}) => {
+  const fallback = getDefaultRange();
+  const from = query.from ? new Date(query.from) : fallback.from;
+  const to = query.to ? new Date(query.to) : fallback.to;
+
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    return fallback;
+  }
+
+  to.setHours(23, 59, 59, 999);
+  return { from, to };
+};
+
+const buildMonthBuckets = (from, to) => {
+  const buckets = [];
+  const cursor = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1));
+  const end = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), 1));
+
+  while (cursor <= end) {
+    buckets.push({
+      year: cursor.getUTCFullYear(),
+      month: cursor.getUTCMonth() + 1,
+      label: formatMonthLabel(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1),
+    });
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+
+  return buckets;
+};
+
+const revenueByPurposePipeline = ({ from, to }) => [
+  {
+    $match: {
+      status: { $in: SUCCESSFUL_PAYMENT_STATUSES },
+      paidAt: { $gte: from, $lte: to },
+    },
+  },
+  {
+    $group: {
+      _id: {
+        year: { $year: "$paidAt" },
+        month: { $month: "$paidAt" },
+        purpose: "$purpose",
+      },
+      amount: { $sum: "$amount" },
+      transactions: { $sum: 1 },
+    },
+  },
+];
+
+const mergeMonthlyRevenue = (buckets, groupedRows = []) => {
+  const map = new Map(
+    buckets.map((bucket) => [
+      `${bucket.year}-${bucket.month}`,
+      {
+        ...bucket,
+        adRevenue: 0,
+        subRevenue: 0,
+        total: 0,
+        transactions: 0,
+      },
+    ]),
+  );
+
+  groupedRows.forEach((row) => {
+    const key = `${row._id.year}-${row._id.month}`;
+    const item = map.get(key);
+
+    if (!item) return;
+
+    const amount = toMoney(row.amount);
+    const purpose = String(row._id.purpose || "");
+
+    if (purpose.includes("ADVERTISEMENT")) {
+      item.adRevenue = toMoney(item.adRevenue + amount);
+    } else {
+      item.subRevenue = toMoney(item.subRevenue + amount);
+    }
+
+    item.total = toMoney(item.total + amount);
+    item.transactions += row.transactions || 0;
+  });
+
+  return [...map.values()];
+};
+
+const recentActivitiesPipeline = () => [
+  { $sort: { updatedAt: -1 } },
+  { $limit: 8 },
+  {
+    $project: {
+      name: { $ifNull: ["$business.name", "Dealer"] },
+      action: "Dealer Registered",
+      status: {
+        $switch: {
+          branches: [
+            { case: { $eq: ["$status", "APPROVED"] }, then: "Approved" },
+            { case: { $eq: ["$status", "REJECTED"] }, then: "Rejected" },
+            { case: { $eq: ["$status", "PENDING_VERIFICATION"] }, then: "Pending" },
+          ],
+          default: "$status",
+        },
+      },
+      at: "$updatedAt",
+    },
+  },
+];
+
+export const getAdminAnalyticsOverviewService = async () => {
+  const [
+    users,
+    dealers,
+    listings,
+    advertisements,
+    subscriptions,
+    revenue,
+    recentActivities,
+  ] = await Promise.all([
+    User.aggregate([
+      { $match: { "accountDeletion.isDeleted": { $ne: true } } },
+      { $group: { _id: "$accountType", count: { $sum: 1 } } },
+    ]),
+    Dealer.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
+    VehicleListing.aggregate([
+      { $match: { isDeleted: { $ne: true } } },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    Advertisement.aggregate([
+      { $match: { isDeleted: { $ne: true } } },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    UserSubscription.aggregate([
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    PaymentIntent.aggregate([
+      { $match: { status: { $in: SUCCESSFUL_PAYMENT_STATUSES } } },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: "$amount" },
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+    Dealer.aggregate(recentActivitiesPipeline()),
+  ]);
+
+  const userMap = Object.fromEntries(users.map((row) => [row._id || "BUYER", row.count]));
+  const dealerMap = Object.fromEntries(dealers.map((row) => [row._id, row.count]));
+  const listingMap = Object.fromEntries(listings.map((row) => [row._id, row.count]));
+  const adMap = Object.fromEntries(advertisements.map((row) => [row._id, row.count]));
+  const subMap = Object.fromEntries(subscriptions.map((row) => [row._id, row.count]));
+  const totalRevenue = revenue[0]?.total || 0;
+
+  return {
+    kpis: {
+      totalCustomers: compactNumber(userMap.BUYER + userMap.USER),
+      totalVendors: compactNumber(userMap.DEALER + userMap.VENDOR),
+      totalDealers: compactNumber(dealerMap.APPROVED),
+      activeListings: compactNumber(listingMap.PUBLISHED),
+      pendingListings: compactNumber(listingMap.PENDING_REVIEW),
+      activeAdvertisements: compactNumber((adMap.ACTIVE || 0) + (adMap.APPROVED || 0)),
+      totalRevenue: toMoney(totalRevenue),
+      activeSubscriptions: compactNumber(subMap.ACTIVE),
+    },
+    recentActivities,
+  };
+};
+
+export const getAdminAnalyticsRevenueService = async (query = {}) => {
+  const { from, to } = parseRange(query);
+  const buckets = buildMonthBuckets(from, to);
+
+  const [monthlyGrouped, totals, refunded] = await Promise.all([
+    PaymentIntent.aggregate(revenueByPurposePipeline({ from, to })),
+    PaymentIntent.aggregate([
+      { $match: { status: { $in: SUCCESSFUL_PAYMENT_STATUSES }, paidAt: { $gte: from, $lte: to } } },
+      {
+        $group: {
+          _id: null,
+          totalRevenue: { $sum: "$amount" },
+          todaysRevenue: {
+            $sum: {
+              $cond: [
+                {
+                  $gte: [
+                    "$paidAt",
+                    new Date(new Date().setHours(0, 0, 0, 0)),
+                  ],
+                },
+                "$amount",
+                0,
+              ],
+            },
+          },
+          totalTransactions: { $sum: 1 },
+        },
+      },
+    ]),
+    PaymentIntent.aggregate([
+      { $match: { status: { $in: ["REFUNDED", "CANCELLED"] }, updatedAt: { $gte: from, $lte: to } } },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]),
+  ]);
+
+  const monthly = mergeMonthlyRevenue(buckets, monthlyGrouped);
+  const now = new Date();
+  const currentMonth = monthly.find(
+    (item) => item.year === now.getUTCFullYear() && item.month === now.getUTCMonth() + 1,
+  );
+
+  return {
+    summary: {
+      totalRevenue: toMoney(totals[0]?.totalRevenue),
+      todaysRevenue: toMoney(totals[0]?.todaysRevenue),
+      monthlyRevenue: toMoney(currentMonth?.total || monthly.at(-1)?.total),
+      yearlyRevenue: toMoney(totals[0]?.totalRevenue),
+      refundedAmounts: toMoney(refunded[0]?.total),
+      totalTransactions: compactNumber(totals[0]?.totalTransactions),
+    },
+    monthly,
+  };
+};
+
+const planReportPipeline = ({
+  match = {},
+  revenueField = "$pricePaid",
+  activeStatuses = ["ACTIVE"],
+} = {}) => [
+  { $match: { status: { $ne: "CANCELLED" }, ...match } },
+  {
+    $group: {
+      _id: "$planNameSnapshot",
+      users: { $sum: 1 },
+      active: { $sum: { $cond: [{ $in: ["$status", activeStatuses] }, 1, 0] } },
+      revenue: { $sum: revenueField },
+    },
+  },
+  {
+    $project: {
+      _id: 0,
+      planName: { $ifNull: ["$_id", "Unknown"] },
+      users: 1,
+      renewal: {
+        $cond: [
+          { $gt: ["$users", 0] },
+          { $round: [{ $multiply: [{ $divide: ["$active", "$users"] }, 100] }, 0] },
+          0,
+        ],
+      },
+      revenue: { $round: ["$revenue", 3] },
+    },
+  },
+  { $sort: { users: -1, planName: 1 } },
+];
+
+export const getAdminAnalyticsReportsService = async (query = {}) => {
+  const { from, to } = parseRange(query);
+  const buckets = buildMonthBuckets(from, to);
+
+  const [
+    revenueGrouped,
+    dealers,
+    leads,
+    categories,
+    advertisements,
+    individualPlans,
+    bulkPlans,
+    businessPlans,
+    listingFeedbacks,
+  ] = await Promise.all([
+    PaymentIntent.aggregate(revenueByPurposePipeline({ from, to })),
+    Dealer.aggregate([
+      { $match: { createdAt: { $gte: from, $lte: to } } },
+      {
+        $group: {
+          _id: "$location.country",
+          totalDealers: { $sum: 1 },
+          approved: { $sum: { $cond: [{ $eq: ["$status", "APPROVED"] }, 1, 0] } },
+          pending: { $sum: { $cond: [{ $eq: ["$status", "PENDING_VERIFICATION"] }, 1, 0] } },
+          rejected: { $sum: { $cond: [{ $eq: ["$status", "REJECTED"] }, 1, 0] } },
+          revenue: { $sum: { $ifNull: ["$selectedPlan.amount", 0] } },
+        },
+      },
+      { $sort: { totalDealers: -1 } },
+    ]),
+    Lead.aggregate([
+      { $match: { createdAt: { $gte: from, $lte: to } } },
+      {
+        $group: {
+          _id: { year: { $year: "$createdAt" }, month: { $month: "$createdAt" } },
+          totalLeads: { $sum: 1 },
+          converted: { $sum: { $cond: [{ $eq: ["$status", "closed"] }, 1, 0] } },
+        },
+      },
+    ]),
+    VehicleListing.aggregate([
+      { $match: { isDeleted: { $ne: true }, createdAt: { $gte: from, $lte: to } } },
+      {
+        $group: {
+          _id: "$category",
+          listings: { $sum: 1 },
+          views: { $sum: "$viewCount" },
+          avgPrice: { $avg: "$pricing.price" },
+        },
+      },
+      {
+        $lookup: {
+          from: Category.collection.name,
+          localField: "_id",
+          foreignField: "_id",
+          as: "category",
+        },
+      },
+      { $unwind: { path: "$category", preserveNullAndEmptyArrays: true } },
+      { $sort: { listings: -1 } },
+    ]),
+    Advertisement.aggregate([
+      { $match: { isDeleted: { $ne: true }, createdAt: { $gte: from, $lte: to } } },
+      {
+        $group: {
+          _id: "$category",
+          sales: { $sum: 1 },
+          revenue: { $sum: "$totalAmount" },
+          avgDuration: { $avg: "$durationDays" },
+          renewed: { $sum: { $cond: [{ $eq: ["$status", "ACTIVE"] }, 1, 0] } },
+        },
+      },
+      { $sort: { sales: -1 } },
+    ]),
+    ListingPlanPurchase.aggregate(planReportPipeline({
+      match: { purchasedAt: { $gte: from, $lte: to }, category: { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] } },
+      revenueField: "$finalPrice",
+      activeStatuses: ["PAID"],
+    })),
+    UserSubscription.aggregate(planReportPipeline({
+      match: { purchasedAt: { $gte: from, $lte: to }, category: "BULK_LISTING" },
+    })),
+    UserSubscription.aggregate(planReportPipeline({
+      match: { purchasedAt: { $gte: from, $lte: to }, category: "BUSINESS_PAGE" },
+    })),
+    VehicleListing.aggregate([
+      { $match: { rejectionReasonCategory: { $ne: null }, reviewedAt: { $gte: from, $lte: to } } },
+      { $group: { _id: "$rejectionReasonCategory", count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+    ]),
+  ]);
+
+  const monthlyRevenue = mergeMonthlyRevenue(buckets, revenueGrouped);
+  const leadMap = new Map(
+    leads.map((row) => [`${row._id.year}-${row._id.month}`, row]),
+  );
+  const totalFeedbacks = listingFeedbacks.reduce((sum, item) => sum + item.count, 0);
+
+  return {
+    range: { from, to },
+    tabs: {
+      revenue: monthlyRevenue,
+      dealers: dealers.map((row) => ({
+        country: COUNTRY_LABELS[row._id] || row._id || "Unknown",
+        totalDealers: row.totalDealers,
+        approved: row.approved,
+        pending: row.pending,
+        rejected: row.rejected,
+        revenue: toMoney(row.revenue),
+      })),
+      leads: buckets.map((bucket) => {
+        const row = leadMap.get(`${bucket.year}-${bucket.month}`);
+        return {
+          month: bucket.label,
+          totalLeads: compactNumber(row?.totalLeads),
+          converted: compactNumber(row?.converted),
+        };
+      }),
+      categories: categories.map((row) => ({
+        category: row.category?.name || "Unknown",
+        listings: compactNumber(row.listings),
+        leads: 0,
+        views: compactNumber(row.views),
+        avgPrice: toMoney(row.avgPrice),
+      })),
+      advertisements: advertisements.map((row) => ({
+        package: row._id || "Unknown",
+        sales: compactNumber(row.sales),
+        revenue: toMoney(row.revenue),
+        avgDuration: Math.round(row.avgDuration || 0),
+        renewalRate: row.sales ? Math.round((row.renewed / row.sales) * 100) : 0,
+      })),
+      subscriptions: {
+        individual: individualPlans,
+        bulk: bulkPlans,
+        business: businessPlans,
+      },
+      feedbacks: listingFeedbacks.map((row) => ({
+        reason: row._id.replaceAll("_", " ").toLowerCase(),
+        percentage: totalFeedbacks ? Math.round((row.count / totalFeedbacks) * 100) : 0,
+      })),
+    },
+  };
+};

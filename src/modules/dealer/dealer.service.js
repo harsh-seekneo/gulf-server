@@ -18,6 +18,101 @@ import { initiateDealerSubscriptionPaymentService } from "../payment/payment.ser
 const TRADE_LICENSE_DOCUMENT_NAME = "Trade License Certificate";
 const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
 
+const addMonths = (date, months = 0) => {
+  const next = new Date(date);
+  next.setMonth(next.getMonth() + Number(months || 0));
+  return next;
+};
+
+const diffDays = (startDate, endDate) =>
+  Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
+
+const getBusinessPlanActivationWindow = ({
+  approvedAt,
+  durationDays,
+  launchOfferEnabled,
+  launchOfferFreeMonths,
+  launchOfferFirstPurchaseOnly,
+  previousPurchaseCount,
+}) => {
+  const startDate = new Date(approvedAt);
+  const baseDays = Number(durationDays || 30);
+  let endDate = new Date(startDate);
+  endDate.setDate(endDate.getDate() + baseDays);
+
+  const launchOfferApplied =
+    Boolean(launchOfferEnabled) &&
+    Number(launchOfferFreeMonths || 0) > 0 &&
+    (!launchOfferFirstPurchaseOnly || previousPurchaseCount === 0);
+
+  if (launchOfferApplied) {
+    endDate = addMonths(endDate, launchOfferFreeMonths);
+  }
+
+  return { startDate, endDate, launchOfferApplied };
+};
+
+const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
+  if (!dealer.subscription) {
+    return null;
+  }
+
+  const subscription = await DealerSubscription.findById(dealer.subscription);
+
+  if (!subscription) {
+    return null;
+  }
+
+  if (subscription.status === "ACTIVE" && subscription.startDate && subscription.endDate) {
+    return subscription;
+  }
+
+  if (!["PENDING_ACTIVATION", "ACTIVE"].includes(subscription.status)) {
+    throw new ApiError(400, "Business subscription cannot be activated");
+  }
+
+  const previousPurchaseCount = await DealerSubscription.countDocuments({
+    dealer: dealer._id,
+    _id: { $ne: subscription._id },
+  });
+
+  const activationWindow = getBusinessPlanActivationWindow({
+    approvedAt,
+    durationDays: subscription.durationDaysSnapshot || dealer.selectedPlan?.durationDays,
+    launchOfferEnabled: subscription.launchOfferEnabledSnapshot,
+    launchOfferFreeMonths: subscription.launchOfferFreeMonthsSnapshot,
+    launchOfferFirstPurchaseOnly: subscription.launchOfferFirstPurchaseOnlySnapshot,
+    previousPurchaseCount,
+  });
+
+  subscription.startDate = activationWindow.startDate;
+  subscription.endDate = activationWindow.endDate;
+  subscription.activatedAt = activationWindow.startDate;
+  subscription.launchOfferApplied = activationWindow.launchOfferApplied;
+  subscription.status = "ACTIVE";
+
+  await subscription.save();
+
+  if (dealer.business?.businessSubscriptionRef) {
+    const businessListingSubscription = await UserSubscription.findById(
+      dealer.business.businessSubscriptionRef
+    );
+
+    if (businessListingSubscription) {
+      businessListingSubscription.activatedAt = activationWindow.startDate;
+      businessListingSubscription.expiresAt = activationWindow.endDate;
+      businessListingSubscription.validityDaysSnapshot = diffDays(
+        activationWindow.startDate,
+        activationWindow.endDate
+      );
+      businessListingSubscription.status = "ACTIVE";
+      await businessListingSubscription.save();
+    }
+  }
+
+  return subscription;
+};
+
 const hasTradeLicenseCertificate = (dealer) =>
   Boolean(
     dealer?.business?.tradeLicenseUrl ||
@@ -233,6 +328,8 @@ export const submitPlan = async (
     throw new ApiError(400, "Invalid duration selected");
   }
 
+  const selectedAmount = Number(tier.finalPrice ?? plan.finalPrice ?? tier.price ?? 0);
+
   const dealer = await Dealer.findOne({
     _id: dealerId,
     user: userId,
@@ -263,7 +360,7 @@ export const submitPlan = async (
     plan: plan._id,
     planNameSnapshot: plan.planName,
     durationDays: tier.durationDays,
-    amount: tier.price,
+    amount: selectedAmount,
   };
 
   dealer.currentStep = 7;
@@ -273,7 +370,11 @@ export const submitPlan = async (
   return {
     dealer,
     pricing: {
-      base: tier.price,
+      base: Number(tier.basePrice ?? plan.basePrice ?? tier.price ?? 0),
+      vatEnabled: Boolean(tier.vatEnabled ?? plan.vatEnabled),
+      vatPercentage: Number(tier.vatPercentage ?? plan.vatPercentage ?? 0),
+      vatAmount: Number(tier.vatAmount ?? plan.vatAmount ?? 0),
+      total: selectedAmount,
       durationDays: tier.durationDays,
     },
   };
@@ -614,10 +715,16 @@ export const updateReviewStatus = async (id, status, adminUserId, { reason, note
   const dealer = await Dealer.findById(id);
   if (!dealer) throw new ApiError(404, "Dealer not found");
 
+  const reviewedAt = new Date();
+
+  if (status === "APPROVED") {
+    await activateBusinessSubscriptionForApproval(dealer, reviewedAt);
+  }
+
   dealer.status = status;
   dealer.adminReview = {
     reviewedBy: adminUserId,
-    reviewedAt: new Date(),
+    reviewedAt,
     reason: reason ?? dealer.adminReview?.reason ?? "",
     note: note ?? dealer.adminReview?.note ?? "",
   };
@@ -1005,8 +1112,30 @@ export const getSubscription = async (userId) => {
 
   const today = new Date();
 
-  const startDate = new Date(subscription.startDate);
-  const endDate = new Date(subscription.endDate);
+  const startDate = subscription.startDate ? new Date(subscription.startDate) : null;
+  const endDate = subscription.endDate ? new Date(subscription.endDate) : null;
+
+  if (!startDate || !endDate) {
+    return {
+      _id: subscription._id,
+      plan: subscription.plan,
+      planId: subscription.plan?._id,
+      name: subscription.planNameSnapshot || subscription.plan?.planName,
+      planNameSnapshot: subscription.planNameSnapshot,
+      amount: subscription.amount,
+      startDate,
+      endDate,
+      expiresOn: "Starts after approval",
+      daysTotal: subscription.durationDaysSnapshot || 0,
+      daysUsed: 0,
+      daysRemaining: subscription.durationDaysSnapshot || 0,
+      status: subscription.status,
+      launchOfferApplied: subscription.launchOfferApplied,
+      launchOfferFreeMonths: subscription.launchOfferFreeMonthsSnapshot || 0,
+      features: subscription.plan?.features || [],
+      pricingTiers: subscription.plan?.pricingTiers || [],
+    };
+  }
 
   const totalDays = Math.max(
     1,
@@ -1050,6 +1179,13 @@ export const getSubscription = async (userId) => {
     daysUsed,
 
     daysRemaining,
+
+    status: subscription.status,
+
+    launchOfferApplied: subscription.launchOfferApplied,
+
+    launchOfferFreeMonths:
+      subscription.launchOfferApplied ? subscription.launchOfferFreeMonthsSnapshot || 0 : 0,
 
     features: subscription.plan?.features || [],
 

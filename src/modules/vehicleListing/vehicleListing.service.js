@@ -19,7 +19,6 @@ import {
   sendListingSubmittedNotification,
   sendNotificationToUser,
 } from "../notifications/notification.service.js";
-import mongoose from "mongoose";
 
 
 const SEARCH_CATEGORY_CONFIG = {
@@ -566,28 +565,6 @@ const addNumericExpressionRange = (filter, fields, min, max) => {
       })),
     })),
   ];
-};
-
-const getVisitorKey = ({ userId, ip } = {}) => {
-  if (userId) return "";
-
-  return String(ip || "").trim();
-};
-
-const featuredAddOnRegex = /(featured|homepage)/i;
-const bumpAddOnRegex = /bump/i;
-const VIEW_DEDUPE_WINDOW_MS = 60 * 60 * 1000;
-
-const toObjectId = (value) => {
-  if (!value) return null;
-  if (value instanceof mongoose.Types.ObjectId) return value;
-  if (mongoose.Types.ObjectId.isValid(value)) return new mongoose.Types.ObjectId(value);
-  return null;
-};
-
-const sameObjectId = (left, right) => {
-  if (!left || !right) return false;
-  return String(left) === String(right);
 };
 
 const getVisitorKey = ({ userId, ip } = {}) => {

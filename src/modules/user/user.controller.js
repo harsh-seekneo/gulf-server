@@ -6,6 +6,7 @@ import {
   getMyAccountDeletionPreviewService,
   getUserProfileService,
   getUserByIdService,
+  getDeletedAccountsService,
   getUsersService,
   getUserStatisticsService,
   updateUserCurrentLocationService,
@@ -71,6 +72,12 @@ export const getUsers = asyncHandler(async (req, res) => {
   const result = await getUsersService(req.query);
 
   return ApiResponse(res, 200, result, "Users fetched successfully");
+});
+
+export const getDeletedAccounts = asyncHandler(async (req, res) => {
+  const result = await getDeletedAccountsService(req.query);
+
+  return ApiResponse(res, 200, result, "Deleted accounts fetched successfully");
 });
 
 export const getUserById = asyncHandler(async (req, res) => {

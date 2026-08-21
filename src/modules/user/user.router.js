@@ -1,6 +1,7 @@
 import express from "express";
 import {
   blockUser,
+  getDeletedAccounts,
   getUserById,
   getUsers,
   getUserStatistics,
@@ -14,6 +15,8 @@ router.use(authenticateAdmin);
 router.get("/user-statistics", getUserStatistics);
 
 router.get("/users", getUsers);
+
+router.get("/users/deleted-accounts", getDeletedAccounts);
 
 router.get("/user", getUserById);
 

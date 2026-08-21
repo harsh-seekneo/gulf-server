@@ -21,6 +21,7 @@ import Lead from "../leads/lead.model.js";
 import Notification from "../notifications/notification.model.js";
 import NotificationToken from "../notifications/notificationToken.model.js";
 import { PaymentIntent } from "../payment/payment.model.js";
+import { PAYMENT_STATUSES } from "../payment/payment.constants.js";
 import SavedVehicle from "../savedVehicle/savedVehicle.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import VehicleListing, { ViewLog } from "../vehicleListing/vehicleListing.model.js";
@@ -687,6 +688,143 @@ export const getUsersService = async (query = {}) => {
 
   return {
     users,
+    pagination: {
+      page,
+      limit,
+      totalItems,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPreviousPage: page > 1,
+    },
+  };
+};
+
+const getDeletedAccountPaymentSummary = async (userId) => {
+  const [summary] = await PaymentIntent.aggregate([
+    {
+      $match: {
+        user: new mongoose.Types.ObjectId(userId),
+        status: PAYMENT_STATUSES.CAPTURED,
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        totalPaid: { $sum: "$amount" },
+        walletAmount: { $sum: "$walletAmount" },
+        onlineAmount: { $sum: "$onlineAmount" },
+        paymentCount: { $sum: 1 },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        totalPaid: { $round: ["$totalPaid", 3] },
+        walletAmount: { $round: ["$walletAmount", 3] },
+        onlineAmount: { $round: ["$onlineAmount", 3] },
+        paymentCount: 1,
+      },
+    },
+  ]);
+
+  return {
+    totalPaid: summary?.totalPaid || 0,
+    walletAmount: summary?.walletAmount || 0,
+    onlineAmount: summary?.onlineAmount || 0,
+    paymentCount: summary?.paymentCount || 0,
+  };
+};
+
+const getSnapshotUser = (user) => user.accountDeletion?.snapshot?.user || {};
+const getSnapshotPreview = (user) => user.accountDeletion?.snapshot?.preview || {};
+
+const serializeDeletedAccount = async (user) => {
+  const snapshotUser = getSnapshotUser(user);
+  const preview = getSnapshotPreview(user);
+  const listings = user.accountDeletion?.snapshot?.listings || [];
+  const advertisements = user.accountDeletion?.snapshot?.advertisements || [];
+  const listingImpact = preview.impact?.listings || {};
+  const advertisementImpact = preview.impact?.advertisements || {};
+  const cleanupSummary = user.accountDeletion?.cleanupSummary || {};
+  const paymentSummary = await getDeletedAccountPaymentSummary(user._id);
+  const activeListings =
+    listings.filter((listing) => listing.status === "PUBLISHED" && listing.isActive).length ||
+    listingImpact.byStatus?.PUBLISHED ||
+    0;
+
+  return {
+    _id: user._id,
+    userId: snapshotUser.userId || user.userId,
+    fullName: snapshotUser.fullName || "Deleted User",
+    email: user.accountDeletion?.originalEmail || snapshotUser.email || "",
+    phone: user.accountDeletion?.originalPhone || snapshotUser.phone || "",
+    countryCode:
+      user.accountDeletion?.originalCountryCode || snapshotUser.countryCode || "",
+    countryIso:
+      user.accountDeletion?.originalCountryIso || snapshotUser.countryIso || "",
+    accountType: snapshotUser.accountType || user.accountType,
+    reason: user.accountDeletion?.reason || "No reason provided",
+    deletedAt: user.accountDeletion?.deletedAt,
+    requestedAt: user.accountDeletion?.requestedAt,
+    registeredAt: snapshotUser.createdAt || user.createdAt,
+    totalListings: listingImpact.total ?? listings.length,
+    activeListings,
+    advertisements: advertisementImpact.total ?? advertisements.length,
+    activeAdvertisements:
+      advertisements.filter((ad) => ["APPROVED", "ACTIVE"].includes(ad.status)).length ||
+      advertisementImpact.byStatus?.ACTIVE ||
+      0,
+    paid: paymentSummary,
+    cleanupSummary,
+    preview: {
+      wallet: preview.wallet || null,
+      dealerProfile: preview.impact?.dealerProfile || null,
+      financialRecords: preview.impact?.financialRecords || null,
+      userSubscriptions: preview.impact?.userSubscriptions || {},
+      dealerSubscriptions: preview.impact?.dealerSubscriptions || {},
+    },
+  };
+};
+
+export const getDeletedAccountsService = async (query = {}) => {
+  const { search = "" } = query;
+  const page = Math.max(Number(query.page) || 1, 1);
+  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
+  const skip = (page - 1) * limit;
+
+  const match = {
+    "accountDeletion.isDeleted": true,
+  };
+
+  if (search.trim()) {
+    const regex = new RegExp(escapeRegex(search.trim()), "i");
+
+    match.$or = [
+      { userId: regex },
+      { "accountDeletion.reason": regex },
+      { "accountDeletion.originalEmail": regex },
+      { "accountDeletion.originalPhone": regex },
+      { "accountDeletion.snapshot.user.userId": regex },
+      { "accountDeletion.snapshot.user.fullName": regex },
+      { "accountDeletion.snapshot.user.email": regex },
+      { "accountDeletion.snapshot.user.phone": regex },
+    ];
+  }
+
+  const [users, totalItems] = await Promise.all([
+    User.find(match)
+      .sort({ "accountDeletion.deletedAt": -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    User.countDocuments(match),
+  ]);
+
+  const deletedAccounts = await Promise.all(users.map(serializeDeletedAccount));
+  const totalPages = Math.ceil(totalItems / limit);
+
+  return {
+    deletedAccounts,
     pagination: {
       page,
       limit,

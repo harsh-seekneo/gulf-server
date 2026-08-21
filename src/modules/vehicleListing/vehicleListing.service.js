@@ -3080,6 +3080,50 @@ export const saveListingPlanStepService = async (
     promotionTypeSnapshot: subscription.promotionTypeSnapshot || PROMOTION_TYPES.NONE,
   });
 
+  const buildPaidPurchaseSnapshot = (purchase) => ({
+    planId: purchase.plan?._id || purchase.plan || null,
+    planNameSnapshot: purchase.planNameSnapshot,
+    listingDurationSnapshot: purchase.listingDurationSnapshot,
+    maxPhotosSnapshot: purchase.maxPhotosSnapshot,
+    maxVideosSnapshot: purchase.maxVideosSnapshot,
+    priceSnapshot: purchase.finalPrice,
+    basePriceSnapshot: purchase.basePrice,
+    vatEnabledSnapshot: Boolean(purchase.vatEnabled),
+    vatPercentageSnapshot: purchase.vatPercentage,
+    vatAmountSnapshot: purchase.vatAmount,
+    finalPriceSnapshot: purchase.finalPrice,
+    hasFeaturedListingSnapshot: Boolean(purchase.hasFeaturedListingSnapshot),
+    promotionTypeSnapshot: inferPromotionType(
+      purchase.planNameSnapshot,
+      purchase.plan?.promotionType
+    ),
+  });
+
+  const existingPaidPurchase = await ListingPlanPurchase.findOne({
+    listing: listing._id,
+    user: userId,
+    status: "PAID",
+  }).populate("plan");
+
+  if (existingPaidPurchase) {
+    listing.subscriptionUsed = null;
+    listing.listingPlanPurchase = existingPaidPurchase._id;
+    listing.planLimitsSnapshot = buildPaidPurchaseSnapshot(existingPaidPurchase);
+    syncListingPromotions(listing);
+
+    const isConfirmingPaidPurchase =
+      listingPlanPurchaseId &&
+      String(listingPlanPurchaseId) === String(existingPaidPurchase._id);
+
+    if (!isConfirmingPaidPurchase) {
+      await listing.save();
+      throw ApiError(
+        409,
+        "This listing already has a paid plan. Continue with the purchased plan.",
+      );
+    }
+  }
+
   if (listingPlanPurchaseId) {
     const purchase = await ListingPlanPurchase.findOne({
       _id: listingPlanPurchaseId,
@@ -3460,6 +3504,35 @@ export const submitListingService = async (listingId, userId) => {
       throw ApiError(400, "This listing has already been submitted");
     }
 
+    if (!listing.listingPlanPurchase) {
+      const existingPaidPurchase = await ListingPlanPurchase.findOne({
+        listing: listing._id,
+        user: userId,
+        status: "PAID",
+      }).session(session);
+
+      if (existingPaidPurchase) {
+        listing.subscriptionUsed = null;
+        listing.listingPlanPurchase = existingPaidPurchase._id;
+        listing.planLimitsSnapshot = {
+          planId: existingPaidPurchase.plan || null,
+          planNameSnapshot: existingPaidPurchase.planNameSnapshot,
+          listingDurationSnapshot: existingPaidPurchase.listingDurationSnapshot,
+          maxPhotosSnapshot: existingPaidPurchase.maxPhotosSnapshot,
+          maxVideosSnapshot: existingPaidPurchase.maxVideosSnapshot,
+          priceSnapshot: existingPaidPurchase.finalPrice,
+          basePriceSnapshot: existingPaidPurchase.basePrice,
+          vatEnabledSnapshot: Boolean(existingPaidPurchase.vatEnabled),
+          vatPercentageSnapshot: existingPaidPurchase.vatPercentage,
+          vatAmountSnapshot: existingPaidPurchase.vatAmount,
+          finalPriceSnapshot: existingPaidPurchase.finalPrice,
+          hasFeaturedListingSnapshot: Boolean(existingPaidPurchase.hasFeaturedListingSnapshot),
+          promotionTypeSnapshot: inferPromotionType(existingPaidPurchase.planNameSnapshot),
+        };
+        syncListingPromotions(listing);
+      }
+    }
+
     // Brand/Model aren't a meaningful concept for every category
     // (e.g. a Special Number plate has no manufacturer) — so this
     // check is skipped for categories whose config doesn't require it.
@@ -3485,36 +3558,82 @@ export const submitListingService = async (listingId, userId) => {
       }
     }
 
-    const subscription = await UserSubscription.findOne({
-      _id: listing.subscriptionUsed,
-      user: userId,
-    }).session(session);
+    if (listing.listingPlanPurchase) {
+      const purchase = await ListingPlanPurchase.findOne({
+        _id: listing.listingPlanPurchase,
+        user: userId,
+        listing: listing._id,
+        status: "PAID",
+      }).session(session);
 
-    if (!subscription || subscription.status !== "ACTIVE") {
-      throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
+      if (!purchase) {
+        throw ApiError(400, "Selected listing plan payment was not completed");
+      }
+    } else if (listing.subscriptionUsed) {
+      const subscription = await UserSubscription.findOne({
+        _id: listing.subscriptionUsed,
+        user: userId,
+      }).session(session);
+
+      if (!subscription || subscription.status !== "ACTIVE") {
+        throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
+      }
+
+      const hasQuota =
+        subscription.activeListingCountSnapshot === null ||
+        subscription.activeListingCountSnapshot === undefined ||
+        subscription.listingsUsed < subscription.activeListingCountSnapshot;
+
+      if (!hasQuota) {
+        throw ApiError(403, "Selected plan has no remaining listing quota");
+      }
+
+      subscription.listingsUsed += 1;
+
+      if (
+        subscription.activeListingCountSnapshot !== null &&
+        subscription.activeListingCountSnapshot !== undefined &&
+        subscription.listingsUsed >= subscription.activeListingCountSnapshot
+      ) {
+        subscription.status = "EXHAUSTED";
+        exhaustedSubscriptionId = subscription._id;
+      }
+
+      await subscription.save({ session });
+    } else if (listing.planLimitsSnapshot?.planId) {
+      const selectedPlan = await SubscriptionPlan.findOne({
+        _id: listing.planLimitsSnapshot.planId,
+        status: "ACTIVE",
+      }).session(session);
+
+      if (!selectedPlan) {
+        throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
+      }
+
+      const price = getSubscriptionPlanPriceSnapshot(selectedPlan);
+
+      if (price.finalPrice > 0) {
+        throw ApiError(400, "Selected listing plan payment was not completed");
+      }
+
+      const user = await assertFreeListingAvailableForSubmit({ userId, session });
+      const [freePurchase] = await ListingPlanPurchase.create(
+        [
+          buildFreeListingPlanPurchasePayload({
+            userId,
+            listing,
+            plan: selectedPlan,
+            user,
+          }),
+        ],
+        { session },
+      );
+
+      listing.listingPlanPurchase = freePurchase._id;
+      listing.subscriptionUsed = null;
+    } else {
+      throw ApiError(400, "A plan must be selected");
     }
-
-    const hasQuota =
-      subscription.activeListingCountSnapshot === null ||
-      subscription.activeListingCountSnapshot === undefined ||
-      subscription.listingsUsed < subscription.activeListingCountSnapshot;
-
-    if (!hasQuota) {
-      throw ApiError(403, "Selected plan has no remaining listing quota");
-    }
-
-    subscription.listingsUsed += 1;
-
-    if (
-      subscription.activeListingCountSnapshot !== null &&
-      subscription.activeListingCountSnapshot !== undefined &&
-      subscription.listingsUsed >= subscription.activeListingCountSnapshot
-    ) {
-      subscription.status = "EXHAUSTED";
-      exhaustedSubscriptionId = subscription._id;
-    }
-
-    await subscription.save({ session });
 
     for (const addOn of listing.addOns) {
       const addOnSubscription = await UserSubscription.findOne({

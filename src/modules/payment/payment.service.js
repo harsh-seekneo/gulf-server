@@ -74,6 +74,7 @@ const sanitizePaymentIntent = (intent) => ({
   targetId: intent.targetId,
   paidAt: intent.paidAt,
   failureReason: intent.failureReason,
+  metadata: intent.metadata || {},
 });
 
 const normalizePaymentMethod = (method) => {
@@ -238,6 +239,63 @@ const buildListingPlanPurchasePayload = ({
       (price.finalPrice <= 0 ? "FREE_LISTING_PLAN" : ""),
     status: "PAID",
   };
+};
+
+const inferListingPurchasePromotionType = (purchase) =>
+  /featured/i.test(purchase?.planNameSnapshot || "")
+    ? "FEATURED_LISTING"
+    : "NONE";
+
+const buildListingSnapshotFromPurchase = (purchase) => ({
+  planId: purchase.plan || null,
+  planNameSnapshot: purchase.planNameSnapshot,
+  listingDurationSnapshot: purchase.listingDurationSnapshot,
+  maxPhotosSnapshot: purchase.maxPhotosSnapshot,
+  maxVideosSnapshot: purchase.maxVideosSnapshot,
+  priceSnapshot: purchase.finalPrice,
+  basePriceSnapshot: purchase.basePrice,
+  vatEnabledSnapshot: Boolean(purchase.vatEnabled),
+  vatPercentageSnapshot: purchase.vatPercentage,
+  vatAmountSnapshot: purchase.vatAmount,
+  finalPriceSnapshot: purchase.finalPrice,
+  hasFeaturedListingSnapshot: Boolean(purchase.hasFeaturedListingSnapshot),
+  promotionTypeSnapshot: inferListingPurchasePromotionType(purchase),
+});
+
+const syncListingToPaidPurchase = async ({ listing, purchase, session = null }) => {
+  listing.listingPlanPurchase = purchase._id;
+  listing.subscriptionUsed = null;
+  listing.planLimitsSnapshot = buildListingSnapshotFromPurchase(purchase);
+  listing.promotions = {
+    isFeatured: Boolean(purchase.hasFeaturedListingSnapshot),
+    isBumpedToTop: false,
+    featured: purchase.hasFeaturedListingSnapshot
+      ? {
+          isActive: true,
+          source: "PLAN",
+          planId: purchase.plan || null,
+          subscriptionId: null,
+          activatedAt: purchase.purchasedAt || purchase.createdAt || new Date(),
+          expiresAt: null,
+        }
+      : {
+          isActive: false,
+          source: "",
+          planId: null,
+          subscriptionId: null,
+          activatedAt: null,
+          expiresAt: null,
+        },
+    bumpToTop: {
+      isActive: false,
+      source: "",
+      planId: null,
+      subscriptionId: null,
+      activatedAt: null,
+      expiresAt: null,
+    },
+  };
+  await listing.save({ session });
 };
 
 const assertChargeMatchesIntent = ({ charge, paymentIntent }) => {
@@ -796,9 +854,11 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
       await walletPayment.transaction.save({ session });
     }
 
-    listing.listingPlanPurchase = listingPlanPurchase._id;
-    listing.subscriptionUsed = null;
-    await listing.save({ session });
+    await syncListingToPaidPurchase({
+      listing,
+      purchase: listingPlanPurchase,
+      session,
+    });
 
     lockedIntent.targetModel = "ListingPlanPurchase";
     lockedIntent.targetId = listingPlanPurchase._id;
@@ -1631,6 +1691,44 @@ export const initiateUserSubscriptionPaymentService = async ({
   const plan = await SubscriptionPlan.findById(planId);
 
   if (isIndividualListingPlan(plan)) {
+    if (!listingId || !mongoose.Types.ObjectId.isValid(listingId)) {
+      throw ApiError(400, "Listing id is required for individual listing plan purchase");
+    }
+
+    const existingListing = await VehicleListing.findOne({
+      _id: listingId,
+      owner: userId,
+      isDeleted: false,
+    });
+
+    if (!existingListing) {
+      throw ApiError(404, "Listing not found for this plan purchase");
+    }
+
+    const existingPaidPurchase = await ListingPlanPurchase.findOne({
+      listing: existingListing._id,
+      user: userId,
+      status: "PAID",
+    });
+
+    if (existingPaidPurchase) {
+      if (
+        String(existingListing.listingPlanPurchase || "") !==
+        String(existingPaidPurchase._id)
+      ) {
+        await syncListingToPaidPurchase({
+          listing: existingListing,
+          purchase: existingPaidPurchase,
+        });
+      }
+
+      return {
+        listingPlanPurchase: existingPaidPurchase,
+        payment: null,
+        alreadyPurchased: true,
+      };
+    }
+
     const listing = await assertListingPlanCanBePurchased({ userId, plan, listingId });
     const price = getPlanPriceSnapshot(plan);
     const addOns = Array.isArray(listing.addOns) ? listing.addOns : [];

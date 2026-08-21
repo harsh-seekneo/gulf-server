@@ -6,6 +6,7 @@ import {
   comparePublicListingsService,
   getPublicSellerProfileService,
   getFeaturedDealersService,
+  getHomeCategoryTypeCountsService,
   getRecentViewedListingsService,
   createListingReportService,
   createDraftListingService,
@@ -68,6 +69,12 @@ export const getFeaturedDealers = asyncHandler(async (req, res) => {
   const result = await getFeaturedDealersService(req.validated.query);
 
   return ApiResponse(res, 200, result, "Dealers fetched successfully");
+});
+
+export const getHomeCategoryTypeCounts = asyncHandler(async (req, res) => {
+  const result = await getHomeCategoryTypeCountsService(req.validated.query);
+
+  return ApiResponse(res, 200, result, "Category type counts fetched successfully");
 });
 
 export const comparePublicListings = asyncHandler(async (req, res) => {

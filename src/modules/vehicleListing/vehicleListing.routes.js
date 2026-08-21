@@ -25,6 +25,7 @@ import {
   publicSellerListingsQuerySchema,
   recentViewedListingsQuerySchema,
   featuredDealersQuerySchema,
+  homeCategoryTypeCountsQuerySchema,
   createBulkDraftSchema,
   toggleBumpToTopSchema,
 } from "./vehicleListing.validation.js";
@@ -35,6 +36,7 @@ import {
   comparePublicListings,
   getPublicSellerProfile,
   getFeaturedDealers,
+  getHomeCategoryTypeCounts,
   getRecentViewedListings,
   createDraftListing,
   getListingById,
@@ -73,6 +75,12 @@ router.get(
   "/featured-dealers",
   validateRequest(featuredDealersQuerySchema, "query"),
   getFeaturedDealers
+);
+
+router.get(
+  "/category-type-counts",
+  validateRequest(homeCategoryTypeCountsQuerySchema, "query"),
+  getHomeCategoryTypeCounts
 );
 
 router.post(

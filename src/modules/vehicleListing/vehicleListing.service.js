@@ -48,7 +48,7 @@ const SEARCH_CATEGORY_CONFIG = {
     vehicleFormTypes: ["BUGGY"],
   },
   caravan: {
-    parentCategory: "VEHICLE",
+    parentCategory: "EQUIPMENT",
     names: ["Caravan", "Carvaan", "Caravans"],
     vehicleFormTypes: ["CARAVAN"],
   },
@@ -122,6 +122,242 @@ const createLooseRegex = (value) => {
   const normalized = humanizeSlug(value).replace(/\([^)]*\)/g, "").trim();
   const pattern = escapeRegex(normalized || value).replace(/\s+/g, "[-_\\s]+");
   return new RegExp(pattern, "i");
+};
+
+const createExactLocationRegex = (value) =>
+  new RegExp(`^${escapeRegex(humanizeSlug(value))}$`, "i");
+
+const getSelectedCityFilter = (query = {}) => {
+  const selectedCity = String(query.city || query.selectedCity || "").trim();
+
+  return selectedCity ? { "location.city": createExactLocationRegex(selectedCity) } : null;
+};
+
+const publicListingCardProject = {
+  _id: 0,
+  id: { $toString: "$_id" },
+  listingId: 1,
+  title: {
+    $ifNull: [
+      "$vehicleInfo.title",
+      {
+        $trim: {
+          input: {
+            $concat: [
+              { $ifNull: ["$vehicleInfo.brand.name", ""] },
+              " ",
+              { $ifNull: ["$vehicleInfo.catalogModel.name", ""] },
+            ],
+          },
+        },
+      },
+    ],
+  },
+  brand: { $ifNull: ["$vehicleInfo.brand.name", ""] },
+  model: { $ifNull: ["$vehicleInfo.catalogModel.name", ""] },
+  category: 1,
+  vehicleFormType: { $ifNull: ["$category.vehicleFormType", ""] },
+  listingType: 1,
+  condition: 1,
+  type: {
+    $ifNull: [
+      "$vehicleInfo.bodyType",
+      {
+        $ifNull: [
+          "$vehicleInfo.vehicleType",
+          {
+            $ifNull: [
+              "$vehicleInfo.equipmentType",
+              {
+                $ifNull: [
+                  "$vehicleInfo.bikeType",
+                  {
+                    $ifNull: [
+                      "$vehicleInfo.bikeCategory",
+                      {
+                        $ifNull: [
+                          "$specs.vehicleClass",
+                          { $ifNull: ["$specs.sampleEquipment", ""] },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  year: "$vehicleInfo.manufacturingYear",
+  mileage: "$vehicleInfo.mileage",
+  fuelType: { $ifNull: ["$vehicleInfo.fuelType", ""] },
+  transmission: { $ifNull: ["$vehicleInfo.transmission", ""] },
+  exteriorColor: { $ifNull: ["$vehicleInfo.exteriorColor", ""] },
+  bodyType: { $ifNull: ["$vehicleInfo.bodyType", ""] },
+  engineCapacity: { $ifNull: ["$specs.engineCapacity", ""] },
+  driveType: { $ifNull: ["$specs.driveType", ""] },
+  seats: { $ifNull: ["$specs.seats", "$specs.seatingCapacity"] },
+  seatingCapacity: { $ifNull: ["$specs.seatingCapacity", "$specs.seats"] },
+  sleepingCapacity: { $ifNull: ["$specs.sleepingCapacity", ""] },
+  axleType: { $ifNull: ["$specs.axleType", ""] },
+  weight: { $ifNull: ["$specs.weight", ""] },
+  plateNumber: { $ifNull: ["$vehicleInfo.plateNumber", ""] },
+  plateType: { $ifNull: ["$vehicleInfo.plateType", ""] },
+  plateCategory: { $ifNull: ["$vehicleInfo.plateCategory", ""] },
+  numberPattern: { $ifNull: ["$vehicleInfo.numberPattern", ""] },
+  numberOfDigits: { $ifNull: ["$vehicleInfo.numberOfDigits", ""] },
+  price: "$pricing.price",
+  isNegotiable: "$pricing.isNegotiable",
+  location: {
+    $trim: {
+      input: {
+        $reduce: {
+          input: [
+            { $ifNull: ["$location.city", ""] },
+            { $ifNull: ["$location.country", ""] },
+          ],
+          initialValue: "",
+          in: {
+            $cond: [
+              { $eq: ["$$this", ""] },
+              "$$value",
+              {
+                $cond: [
+                  { $eq: ["$$value", ""] },
+                  "$$this",
+                  { $concat: ["$$value", ", ", "$$this"] },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  },
+  country: { $ifNull: ["$location.country", ""] },
+  sellerType: {
+    $cond: [
+      "$createdByAdmin",
+      "admin",
+      { $cond: [{ $eq: ["$owner.accountType", "DEALER"] }, "dealer", "owner"] },
+    ],
+  },
+  sellerId: {
+    $cond: [
+      "$createdByAdmin",
+      "gulfincart",
+      { $cond: ["$owner._id", { $toString: "$owner._id" }, null] },
+    ],
+  },
+  dealer: {
+    $ifNull: [
+      "$owner.dealerProfile.businessName",
+      {
+        $ifNull: [
+          "$owner.fullName",
+          { $cond: ["$createdByAdmin", "GulfInCart", "Private seller"] },
+        ],
+      },
+    ],
+  },
+  image: {
+    $ifNull: ["$media.featuredImage.url", { $first: "$media.images.url" }],
+  },
+  views: { $ifNull: ["$viewCount", 0] },
+  viewCount: { $ifNull: ["$viewCount", 0] },
+  isSaved: { $toBool: "$isSaved" },
+  isFeatured: {
+    $toBool: { $ifNull: ["$promotions.isFeatured", "$isFeatured"] },
+  },
+  isBumpedToTop: {
+    $toBool: {
+      $ifNull: [
+        "$promotions.isBumpedToTop",
+        { $ifNull: ["$isBumpedToTop", "$bumpToTop.isActive"] },
+      ],
+    },
+  },
+  publishedAt: { $ifNull: ["$publishedAt", "$createdAt"] },
+};
+
+const HOME_CATEGORY_TYPE_COUNT_CONFIG = {
+  cars: {
+    formType: "CAR",
+    fields: ["$vehicleInfo.bodyType"],
+    items: [
+      { type: "suv", patterns: ["\\bsuv\\b"] },
+      { type: "sedan", patterns: ["\\bsedan\\b"] },
+      { type: "hatchback", patterns: ["\\bhatchback\\b"] },
+      { type: "crossover", patterns: ["\\bcrossover\\b"] },
+      { type: "coupe", patterns: ["\\bcoupe\\b"] },
+      { type: "convertible", patterns: ["\\bconvertible\\b"] },
+    ],
+  },
+  bikes: {
+    formType: "MOTORBIKE",
+    fields: ["$vehicleInfo.bikeType", "$vehicleInfo.bikeCategory"],
+    items: [
+      { type: "cruiser", patterns: ["\\bcruiser\\b"] },
+      { type: "sport-bike", patterns: ["\\bsport\\s*bike\\b", "\\bsport\\b"] },
+      { type: "touring", patterns: ["\\btouring\\b"] },
+      { type: "adventure-bike", patterns: ["\\badventure\\s*bike\\b", "\\badventure\\b"] },
+      { type: "scooter", patterns: ["\\bscooter\\b"] },
+      { type: "naked-bike", patterns: ["\\bnaked\\s*bike\\b", "\\bnaked\\b"] },
+    ],
+  },
+  "heavy-equipments": {
+    formType: "HEAVY_EQUIPMENT",
+    fields: ["$vehicleInfo.equipmentType"],
+    items: [
+      { type: "excavator", patterns: ["\\bexcavator\\b"] },
+      { type: "loader", patterns: ["\\bloader\\b", "\\bwheel\\s*loader\\b"] },
+      { type: "bulldozer", patterns: ["\\bbulldozer\\b"] },
+      { type: "backhoe-loader", patterns: ["\\bbackhoe\\s*loader\\b"] },
+      { type: "forklift", patterns: ["\\bforklift\\b"] },
+      { type: "crane", patterns: ["\\bcrane\\b", "\\bmobile\\s*crane\\b"] },
+    ],
+  },
+  "commercial-vehicles": {
+    formType: "COMMERCIAL",
+    fields: ["$vehicleInfo.vehicleType", "$vehicleInfo.bodyType"],
+    items: [
+      { type: "bus", patterns: ["\\bbus(es)?\\b"] },
+      { type: "truck", patterns: ["\\btruck\\b", "\\btipper\\s*truck\\b", "\\bmini\\s*truck\\b"] },
+      { type: "van", patterns: ["\\bvan\\b", "\\bcargo\\s*van\\b"] },
+      { type: "pickup", patterns: ["\\bpickup\\b", "\\bpickup\\s*truck\\b"] },
+      { type: "trailer", patterns: ["\\btrailer\\b"] },
+      { type: "box-body", patterns: ["\\bbox\\s*body\\b", "\\bbox\\s*truck\\b"] },
+    ],
+  },
+};
+
+const buildHomeCategoryTypeAccumulator = (categoryConfig, item) => {
+  const fieldMatches = categoryConfig.fields.flatMap((fieldPath) =>
+    item.patterns.map((pattern) => ({
+      $regexMatch: {
+        input: { $ifNull: [fieldPath, ""] },
+        regex: pattern,
+        options: "i",
+      },
+    })),
+  );
+
+  return {
+    $sum: {
+      $cond: [
+        {
+          $and: [
+            { $eq: ["$category.vehicleFormType", categoryConfig.formType] },
+            { $or: fieldMatches },
+          ],
+        },
+        1,
+        0,
+      ],
+    },
+  };
 };
 
 const getTypeSearchRegexes = (value) => {
@@ -321,12 +557,37 @@ const resolveCategoryKey = (value = "") => {
 };
 
 const getCategoryIdsForSearch = async ({ category, categoryId }) => {
-  if (categoryId) {
-    return [new mongoose.Types.ObjectId(categoryId)];
-  }
-
   const categoryKey = resolveCategoryKey(category);
   const config = SEARCH_CATEGORY_CONFIG[categoryKey];
+
+  if (categoryId && mongoose.Types.ObjectId.isValid(categoryId)) {
+    const categoryObjectId = new mongoose.Types.ObjectId(categoryId);
+
+    if (!config) {
+      return [categoryObjectId];
+    }
+
+    const matchingCategory = await Category.findOne({
+      _id: categoryObjectId,
+      isDeleted: false,
+      status: "ACTIVE",
+      parentCategory: config.parentCategory,
+      $or: [
+        {
+          name: {
+            $in: config.names.map((name) => new RegExp(`^${escapeRegex(name)}$`, "i")),
+          },
+        },
+        ...(config.vehicleFormTypes?.length
+          ? [{ vehicleFormType: { $in: config.vehicleFormTypes } }]
+          : []),
+      ],
+    }).select("_id");
+
+    if (matchingCategory) {
+      return [matchingCategory._id];
+    }
+  }
 
   if (!config) return [];
 
@@ -377,6 +638,58 @@ const getSortForSearch = (sort) => {
   if (sort === "price-high") return { "pricing.price": -1, publishedAt: -1 };
   if (sort === "mileage-low") return { "vehicleInfo.mileage": 1, publishedAt: -1 };
   return { publishedAt: -1, createdAt: -1 };
+};
+
+export const getHomeCategoryTypeCountsService = async (query = {}) => {
+  const match = {
+    isDeleted: false,
+    status: "PUBLISHED",
+    isActive: true,
+    isBlocked: false,
+    ...(getSelectedCityFilter(query) || {}),
+  };
+  const groupStage = { _id: null };
+
+  Object.entries(HOME_CATEGORY_TYPE_COUNT_CONFIG).forEach(([categoryKey, categoryConfig]) => {
+    categoryConfig.items.forEach((item) => {
+      groupStage[`${categoryKey}__${item.type}`] = buildHomeCategoryTypeAccumulator(
+        categoryConfig,
+        item,
+      );
+    });
+  });
+
+  const [rawCounts = {}] = await VehicleListing.aggregate([
+    { $match: match },
+    {
+      $lookup: {
+        from: "categories",
+        let: { categoryId: "$category" },
+        as: "category",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
+          { $project: { vehicleFormType: 1 } },
+        ],
+      },
+    },
+    { $unwind: { path: "$category", preserveNullAndEmptyArrays: false } },
+    { $group: groupStage },
+  ]);
+
+  const counts = {};
+
+  Object.entries(HOME_CATEGORY_TYPE_COUNT_CONFIG).forEach(([categoryKey, categoryConfig]) => {
+    counts[categoryKey] = {};
+
+    categoryConfig.items.forEach((item) => {
+      counts[categoryKey][item.type] = Number(rawCounts[`${categoryKey}__${item.type}`] || 0);
+    });
+  });
+
+  return {
+    city: String(query.city || query.selectedCity || "").trim(),
+    counts,
+  };
 };
 
 const featuredAddOnRegex = /(featured|homepage)/i;
@@ -634,6 +947,7 @@ export const mapPublicListing = (listing) => {
       (listing.createdByAdmin ? "GulfInCart" : "Private seller"),
     image: featuredImage,
     views: listing.viewCount || 0,
+    viewCount: listing.viewCount || 0,
     isSaved: Boolean(listing.isSaved),
     isFeatured: Boolean(listing.promotions?.isFeatured || listing.isFeatured),
     isBumpedToTop: Boolean(
@@ -1102,6 +1416,7 @@ export const searchPublicListingsService = async (query, userId = null) => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 12;
   const skip = (page - 1) * limit;
+  const resolvedCategoryKey = resolveCategoryKey(query.category);
   const categoryIds = await getCategoryIdsForSearch(query);
   const searchText = getSearchText(query);
 
@@ -1111,9 +1426,16 @@ export const searchPublicListingsService = async (query, userId = null) => {
     isActive: true,
     isBlocked: false,
   };
+  const selectedCityFilter = getSelectedCityFilter(query);
+
+  if (selectedCityFilter) {
+    Object.assign(filter, selectedCityFilter);
+  }
 
   if (categoryIds.length) {
     filter.category = { $in: categoryIds };
+  } else if (resolvedCategoryKey) {
+    filter.category = { $in: [] };
   }
 
   const brandValues = parseCsv(query.brand);
@@ -1454,7 +1776,7 @@ export const searchPublicListingsService = async (query, userId = null) => {
     {
       $facet: {
         metadata: [{ $count: "total" }],
-        items: [{ $skip: skip }, { $limit: limit }],
+        items: [{ $skip: skip }, { $limit: limit }, { $project: publicListingCardProject }],
       },
     },
   ];
@@ -1464,7 +1786,7 @@ export const searchPublicListingsService = async (query, userId = null) => {
   const totalItems = aggregateResult.metadata?.[0]?.total || 0;
 
   return {
-    items: items.map(mapPublicListing),
+    items,
     filters: {
       categoryIds: categoryIds.map(String),
     },
@@ -1799,6 +2121,7 @@ export const getPublicSellerProfileService = async ({
     status: "PUBLISHED",
     isActive: true,
     isBlocked: false,
+    ...(getSelectedCityFilter(query) || {}),
   };
 
   const match = { ...baseMatch };
@@ -1894,6 +2217,7 @@ export const getPublicSellerProfileService = async ({
           { $sort: getSellerSort(query.sort) },
           { $skip: skip },
           { $limit: limit },
+          { $project: publicListingCardProject },
         ],
       },
     },
@@ -1996,7 +2320,7 @@ export const getPublicSellerProfileService = async ({
       vehicleListings: statsResult.vehicleListings || 0,
       equipmentListings: statsResult.equipmentListings || 0,
     },
-    items: items.map(mapPublicListing),
+    items,
     pagination: {
       page,
       limit,
@@ -2304,7 +2628,8 @@ export const getRecentViewedListingsService = async (userId, query = {}) => {
             { $ifNull: [{ $first: "$owner.fullName" }, "Private seller"] },
           ],
         },
-        views: "$listing.viewCount",
+        views: { $ifNull: ["$listing.viewCount", 0] },
+        viewCount: { $ifNull: ["$listing.viewCount", 0] },
         publishedAt: { $ifNull: ["$listing.publishedAt", "$listing.createdAt"] },
         viewedAt: "$viewedAt",
       },
@@ -2321,6 +2646,7 @@ export const getFeaturedDealersService = async (query = {}) => {
   const limit = Math.min(Math.max(Number(query.limit) || 4, 1), 48);
   const skip = (page - 1) * limit;
   const search = query.q?.trim();
+  const selectedCityFilter = getSelectedCityFilter(query);
   const dealerMatch = {
     status: "APPROVED",
     isPublished: true,
@@ -2355,6 +2681,7 @@ export const getFeaturedDealersService = async (query = {}) => {
               status: "PUBLISHED",
               isActive: true,
               isBlocked: false,
+              ...(selectedCityFilter || {}),
             },
           },
           {
@@ -2380,6 +2707,7 @@ export const getFeaturedDealersService = async (query = {}) => {
               status: "PUBLISHED",
               isActive: true,
               isBlocked: false,
+              ...(selectedCityFilter || {}),
             },
           },
           { $sort: { viewCount: -1, publishedAt: -1 } },
@@ -2438,6 +2766,7 @@ export const getFeaturedDealersService = async (query = {}) => {
       },
     },
     { $match: { name: { $ne: "" } } },
+    ...(selectedCityFilter ? [{ $match: { listingsCount: { $gt: 0 } } }] : []),
     { $sort: { listingsCount: -1, totalViews: -1, memberSince: -1 } },
   ];
 

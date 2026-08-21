@@ -83,9 +83,13 @@ jobs:
           TAP_WEBHOOK_URL: ${{ secrets.TAP_WEBHOOK_URL }}
           TAP_REDIRECT_URL: ${{ secrets.TAP_REDIRECT_URL }}
           TAP_SOURCE_ID: ${{ secrets.TAP_SOURCE_ID }}
-          Payment_DEFAULT_CURRENCY: ${{ secrets.Payment_DEFAULT_CURRENCY }}
+          PAYMENT_DEFAULT_CURRENCY: ${{ secrets.PAYMENT_DEFAULT_CURRENCY }}
           FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
           CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
+          FIREBASE_CLIENT_EMAIL: ${{ secrets.FIREBASE_CLIENT_EMAIL }}
+          FIREBASE_PRIVATE_KEY: ${{ secrets.FIREBASE_PRIVATE_KEY }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          USER_FRONTEND_URL: ${{ secrets.USER_FRONTEND_URL }}
         run: |
           required_variables=(
             NODE_ENV
@@ -110,8 +114,13 @@ jobs:
             TAP_WEBHOOK_URL
             TAP_REDIRECT_URL
             TAP_SOURCE_ID
-            Payment_DEFAULT_CURRENCY
+            PAYMENT_DEFAULT_CURRENCY
             FRONTEND_URL
+            USER_FRONTEND_URL
+            FIREBASE_CLIENT_EMAIL
+            FIREBASE_PRIVATE_KEY
+            FIREBASE_PROJECT_ID
+            ADMIN_FRONTEND_URL
             CORS_ORIGINS
           )
 
@@ -154,6 +163,10 @@ jobs:
             printf 'TAP_SOURCE_ID=%s\n' "$TAP_SOURCE_ID"
 
             printf 'PAYMENT_DEFAULT_CURRENCY=%s\n' "$PAYMENT_DEFAULT_CURRENCY"
+            printf 'USER_FRONTEND_URL=%s\n' "$USER_FRONTEND_URL"
+            printf 'FIREBASE_CLIENT_EMAIL=%s\n' "$FIREBASE_CLIENT_EMAIL"
+            printf 'FIREBASE_PRIVATE_KEY=%s\n' "$FIREBASE_PRIVATE_KEY"
+            printf 'FIREBASE_PROJECT_ID=%s\n' "$FIREBASE_PROJECT_ID"
 
             printf 'FRONTEND_URL=%s\n' "$FRONTEND_URL"
             printf 'CORS_ORIGINS=%s\n' "$CORS_ORIGINS"

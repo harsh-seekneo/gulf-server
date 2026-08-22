@@ -15,12 +15,13 @@ export const getOpenPositions = asyncHandler(async (req, res) => {
 
   const result = await careerService.getOpenPositions(page, limit);
 
-  return ApiResponse(
-    res,
-    200,
-    result,
-    "Open positions fetched"
-  );
+  return ApiResponse(res, 200, result, "Open positions fetched");
+});
+
+// Public: unpaginated, no auth — consumed by the user-facing career page
+export const getPublicPositions = asyncHandler(async (req, res) => {
+  const positions = await careerService.getPublicOpenPositions();
+  return ApiResponse(res, 200, positions, "Open positions fetched");
 });
 
 export const getStats = asyncHandler(async (req, res) => {
@@ -45,12 +46,13 @@ export const getApplications = asyncHandler(async (req, res) => {
 
   const result = await careerService.getApplications(page, limit);
 
-  return ApiResponse(
-    res,
-    200,
-    result,
-    "Applications fetched"
-  );
+  return ApiResponse(res, 200, result, "Applications fetched");
+});
+
+// Public: create an application from the "Join Our Team" form
+export const createApplication = asyncHandler(async (req, res) => {
+  const application = await careerService.createApplication(req.body);
+  return ApiResponse(res, 201, application, "Application submitted successfully");
 });
 
 export const deleteApplication = asyncHandler(async (req, res) => {
@@ -70,12 +72,7 @@ export const getDeletedItems = asyncHandler(async (req, res) => {
 
   const result = await careerService.getDeletedItems(page, limit);
 
-  return ApiResponse(
-    res,
-    200,
-    result,
-    "Deleted items fetched"
-  );
+  return ApiResponse(res, 200, result, "Deleted items fetched");
 });
 
 export const updatePosition = asyncHandler(async (req, res) => {
@@ -87,10 +84,5 @@ export const updatePosition = asyncHandler(async (req, res) => {
     throw ApiError(404, "Position not found");
   }
 
-  return ApiResponse(
-    res,
-    200,
-    position,
-    "Position updated successfully"
-  );
+  return ApiResponse(res, 200, position, "Position updated successfully");
 });

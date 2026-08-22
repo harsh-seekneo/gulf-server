@@ -2670,6 +2670,30 @@ export const getFeaturedDealersService = async (query = {}) => {
     },
     {
       $lookup: {
+        from: "dealersubscriptions",
+        let: { dealerId: "$_id" },
+        as: "featuredDealerSubscriptions",
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$dealer", "$$dealerId"] },
+              isAddOn: true,
+              promotionTypeSnapshot: "FEATURED_DEALER",
+              status: "ACTIVE",
+              $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
+            },
+          },
+          { $limit: 1 },
+        ],
+      },
+    },
+    {
+      $match: {
+        "featuredDealerSubscriptions.0": { $exists: true },
+      },
+    },
+    {
+      $lookup: {
         from: "vehiclelistings",
         let: { dealerUserId: "$user" },
         as: "listingStats",

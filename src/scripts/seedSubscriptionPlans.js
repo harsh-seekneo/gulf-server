@@ -251,6 +251,36 @@ const buildPlans = () => {
     });
   });
 
+  plans.push({
+    planName: "Featured Dealer",
+    category: "BUSINESS_PAGE",
+    planType: "BUSINESS_SHOWCASE",
+    pricingGroup: "BUSINESS_SHOWCASE",
+    applicableCategories: [],
+    isAddOn: true,
+    promotionType: "FEATURED_DEALER",
+    listingDuration: "30 days",
+    maxPhotos: null,
+    maxVideos: null,
+    activeListingCount: null,
+    listingLimit: null,
+    minimumActiveVehicles: null,
+    hasVehicleVideo: false,
+    visibility: "Highest",
+    hasFeaturedListing: false,
+    hasAutomaticListingRefresh: false,
+    hasWhatsappPhoneEnquiries: true,
+    requiresAdminApproval: true,
+    businessFeatures: {},
+    features: [
+      "Featured dealer placement on homepage",
+      "Shown in Featured Dealers section after approval",
+    ],
+    isMostPopular: false,
+    displayOrder: businessShowcasePlans.length + 1,
+    pricingTiers: [buildTier({ durationDays: 30, price: 9.99 })],
+  });
+
   return plans;
 };
 

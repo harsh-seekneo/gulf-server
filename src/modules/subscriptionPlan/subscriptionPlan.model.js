@@ -156,7 +156,7 @@ const subscriptionPlanSchema = new mongoose.Schema(
 
     promotionType: {
       type: String,
-      enum: ["NONE", "FEATURED_LISTING", "BUMP_TO_TOP", "HOMEPAGE_FEATURED"],
+      enum: ["NONE", "FEATURED_LISTING", "BUMP_TO_TOP", "HOMEPAGE_FEATURED", "FEATURED_DEALER"],
       default: "NONE",
     },
 

@@ -60,6 +60,7 @@ const promotionTypeSchema = Joi.string().valid(
   "FEATURED_LISTING",
   "BUMP_TO_TOP",
   "HOMEPAGE_FEATURED",
+  "FEATURED_DEALER",
 );
 
 const businessFeaturesSchema = Joi.object({

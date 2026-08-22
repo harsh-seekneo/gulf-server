@@ -12,12 +12,10 @@ import {
   notifySafely,
   sendDealerVerificationNotification,
 } from "../notifications/notification.service.js";
-
-const addMonths = (date, months = 0) => {
-  const next = new Date(date);
-  next.setMonth(next.getMonth() + Number(months || 0));
-  return next;
-};
+import {
+  addOfferDays,
+  getOfferDays,
+} from "../dealerSubscription/dealerSubscription.utils.js";
 
 const diffDays = (startDate, endDate) =>
   Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
@@ -41,7 +39,7 @@ const getBusinessPlanActivationWindow = ({
     (!launchOfferFirstPurchaseOnly || previousPurchaseCount === 0);
 
   if (launchOfferApplied) {
-    endDate = addMonths(endDate, launchOfferFreeMonths);
+    endDate = addOfferDays(endDate, getOfferDays(launchOfferFreeMonths));
   }
 
   return { startDate, endDate, launchOfferApplied };
@@ -87,6 +85,23 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
   subscription.status = "ACTIVE";
 
   await subscription.save();
+
+  if (Array.isArray(dealer.addOnSubscriptions) && dealer.addOnSubscriptions.length) {
+    await DealerSubscription.updateMany(
+      {
+        _id: { $in: dealer.addOnSubscriptions },
+        status: "PENDING_ACTIVATION",
+      },
+      {
+        $set: {
+          startDate: activationWindow.startDate,
+          endDate: activationWindow.endDate,
+          activatedAt: activationWindow.startDate,
+          status: "ACTIVE",
+        },
+      },
+    );
+  }
 
   if (dealer.business?.businessSubscriptionRef) {
     const businessListingSubscription = await UserSubscription.findById(

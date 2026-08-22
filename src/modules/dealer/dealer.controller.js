@@ -234,7 +234,8 @@ export const submitPlan = asyncHandler(async(req,res)=>{
   const {
     dealerId,
     planId,
-    durationDays
+    durationDays,
+    addOnPlanIds = [],
   } = req.body;
 
 
@@ -273,7 +274,8 @@ export const submitPlan = asyncHandler(async(req,res)=>{
       dealerId,
       req.user._id,
       planId,
-      durationDays
+      durationDays,
+      addOnPlanIds
     );
 
 

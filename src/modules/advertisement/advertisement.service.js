@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 
 import Advertisement from "./advertisement.model.js";
 import AdvertisementSubscription from "../advertisementSubscription/advertisementSubscription.model.js";
+import Dealer from "../dealer/dealer.model.js";
+import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import User from "../user/user.model.js";
 import {
   ADVERTISEMENT_CATEGORY_LABELS,
@@ -83,6 +85,178 @@ const calculateAdvertisementTotals = (price) => {
     vatAmount,
     totalAmount,
   };
+};
+
+const PLAN_BENEFIT_BY_AD_CATEGORY = {
+  HOME_PAGE_BANNER: {
+    field: "homepageBannerSnapshot",
+    planField: "homepageBanner",
+    type: "HOMEPAGE_BANNER",
+  },
+  LARGE_CATEGORY_BANNER: {
+    field: "largeAdsSpaceSnapshot",
+    planField: "largeAdsSpace",
+    type: "LARGE_ADS_SPACE",
+  },
+  SMALL_ADVERTISEMENT_SPACE: {
+    field: "smallAdsSpaceSnapshot",
+    planField: "smallAdsSpace",
+    type: "SMALL_ADS_SPACE",
+  },
+};
+
+const withOptionalSession = (query, session) => (session ? query.session(session) : query);
+
+const getAvailableDealerPlanBenefit = async ({
+  userId,
+  category,
+  session = null,
+  excludeAdvertisementId = null,
+}) => {
+  const benefitConfig = PLAN_BENEFIT_BY_AD_CATEGORY[category];
+
+  if (!benefitConfig || !userId) {
+    return null;
+  }
+
+  const dealer = await withOptionalSession(
+    Dealer.findOne({ user: userId, status: "APPROVED" }).select("_id subscription"),
+    session,
+  );
+
+  if (!dealer) {
+    return null;
+  }
+
+  const now = new Date();
+  const subscription = await withOptionalSession(
+    DealerSubscription.findOne({
+      _id: dealer.subscription,
+      dealer: dealer._id,
+      status: "ACTIVE",
+      $or: [{ endDate: null }, { endDate: { $gte: now } }],
+    }).populate("plan"),
+    session,
+  );
+
+  if (!subscription) {
+    return null;
+  }
+
+  const includedQuantity = Number(
+    subscription[benefitConfig.field] ??
+      subscription.plan?.[benefitConfig.planField] ??
+      0,
+  );
+
+  if (includedQuantity <= 0) {
+    return null;
+  }
+
+  const usageFilter = {
+    createdByUser: userId,
+    dealerSubscription: subscription._id,
+    planBenefitType: benefitConfig.type,
+    paymentMethod: "DEALER_PLAN",
+    paymentStatus: "PAID",
+    isDeleted: false,
+    status: { $in: ["PENDING", "APPROVED", "ACTIVE"] },
+  };
+
+  if (excludeAdvertisementId) {
+    usageFilter._id = { $ne: excludeAdvertisementId };
+  }
+
+  const usedQuantity = await withOptionalSession(
+    Advertisement.countDocuments(usageFilter),
+    session,
+  );
+
+  if (usedQuantity >= includedQuantity) {
+    return null;
+  }
+
+  return {
+    subscription,
+    benefitType: benefitConfig.type,
+    includedQuantity,
+    usedQuantity,
+    remainingQuantity: includedQuantity - usedQuantity,
+  };
+};
+
+const getDealerPlanAdBenefits = async ({ userId }) => {
+  const dealer = await Dealer.findOne({ user: userId, status: "APPROVED" }).select(
+    "_id subscription",
+  );
+
+  if (!dealer) {
+    return {};
+  }
+
+  const now = new Date();
+  const subscription = await DealerSubscription.findOne({
+    _id: dealer.subscription,
+    dealer: dealer._id,
+    status: "ACTIVE",
+    $or: [{ endDate: null }, { endDate: { $gte: now } }],
+  }).populate("plan");
+
+  if (!subscription) {
+    return {};
+  }
+
+  const entries = await Promise.all(
+    Object.entries(PLAN_BENEFIT_BY_AD_CATEGORY).map(async ([category, config]) => {
+      const included = Number(
+        subscription[config.field] ?? subscription.plan?.[config.planField] ?? 0,
+      );
+
+      if (included <= 0) {
+        return [category, { included: 0, used: 0, remaining: 0 }];
+      }
+
+      const used = await Advertisement.countDocuments({
+        createdByUser: userId,
+        dealerSubscription: subscription._id,
+        planBenefitType: config.type,
+        paymentMethod: "DEALER_PLAN",
+        paymentStatus: "PAID",
+        isDeleted: false,
+        status: { $in: ["PENDING", "APPROVED", "ACTIVE"] },
+      });
+
+      return [
+        category,
+        {
+          included,
+          used,
+          remaining: Math.max(included - used, 0),
+          subscriptionId: subscription._id,
+        },
+      ];
+    }),
+  );
+
+  return Object.fromEntries(entries);
+};
+
+const applyDealerPlanBenefitPayment = (advertisement, benefit) => {
+  advertisement.price = 0;
+  advertisement.vatRate = 0;
+  advertisement.vatAmount = 0;
+  advertisement.totalAmount = 0;
+  advertisement.status = "PENDING";
+  advertisement.paymentStatus = "PAID";
+  advertisement.paymentMethod = "DEALER_PLAN";
+  advertisement.walletAmountUsed = 0;
+  advertisement.onlineAmountPaid = 0;
+  advertisement.paymentReference = `DEALER_PLAN-${benefit.subscription.subId}`;
+  advertisement.paymentIntent = null;
+  advertisement.walletTransaction = null;
+  advertisement.dealerSubscription = benefit.subscription._id;
+  advertisement.planBenefitType = benefit.benefitType;
+  advertisement.paidAt = new Date();
 };
 
 const generateAdvertisementId = async () => {
@@ -203,13 +377,20 @@ const validateAdvertisementReadyForSubmission = (advertisement) => {
 
 export const createAdvertisementService = async (payload) => {
   const isAdminCreated = Boolean(payload.createdByAdmin);
-  const price = isAdminCreated
+  const dealerPlanBenefit =
+    !isAdminCreated && payload.createdByUser
+      ? await getAvailableDealerPlanBenefit({
+          userId: payload.createdByUser,
+          category: payload.category,
+        })
+      : null;
+  const price = isAdminCreated || dealerPlanBenefit
     ? 0
     : await getAdvertisementPrice({
         category: payload.category,
         durationDays: payload.durationDays,
       });
-  const totals = isAdminCreated
+  const totals = isAdminCreated || dealerPlanBenefit
     ? {
         vatRate: 0,
         vatAmount: 0,
@@ -241,12 +422,19 @@ export const createAdvertisementService = async (payload) => {
             website: payload.details?.website || "",
             email: payload.details?.email || "",
           },
-          status: isAdminCreated ? "ACTIVE" : "DRAFT",
-          paymentStatus: isAdminCreated ? "PAID" : "PENDING",
+          status: isAdminCreated ? "ACTIVE" : dealerPlanBenefit ? "PENDING" : "DRAFT",
+          paymentStatus: isAdminCreated || dealerPlanBenefit ? "PAID" : "PENDING",
           paymentMethod: isAdminCreated
             ? "ADMIN"
+            : dealerPlanBenefit
+              ? "DEALER_PLAN"
             : normalizePaymentMethod(payload.paymentMethod),
-          paidAt: null,
+          paidAt: dealerPlanBenefit ? new Date() : null,
+          paymentReference: dealerPlanBenefit
+            ? `DEALER_PLAN-${dealerPlanBenefit.subscription.subId}`
+            : "",
+          dealerSubscription: dealerPlanBenefit?.subscription._id || null,
+          planBenefitType: dealerPlanBenefit?.benefitType || "NONE",
           reviewedAt: isAdminCreated ? new Date() : null,
           reviewedByAdmin: isAdminCreated ? payload.createdByAdmin : null,
           startsAt,
@@ -356,19 +544,35 @@ export const submitAdvertisementDraftService = async ({
     applyAdvertisementPayload(advertisement, payload);
     validateAdvertisementReadyForSubmission(advertisement);
 
-    advertisement.price = await getAdvertisementPrice({
+    const dealerPlanBenefit = await getAvailableDealerPlanBenefit({
+      userId,
       category: advertisement.category,
-      durationDays: advertisement.durationDays,
+      session,
+      excludeAdvertisementId: advertisement._id,
     });
-    Object.assign(advertisement, calculateAdvertisementTotals(advertisement.price));
-    advertisement.status = "DRAFT";
-    advertisement.paymentStatus = "PENDING";
+
+    if (dealerPlanBenefit) {
+      applyDealerPlanBenefitPayment(advertisement, dealerPlanBenefit);
+    } else {
+      advertisement.price = await getAdvertisementPrice({
+        category: advertisement.category,
+        durationDays: advertisement.durationDays,
+      });
+      Object.assign(advertisement, calculateAdvertisementTotals(advertisement.price));
+      advertisement.status = "DRAFT";
+      advertisement.paymentStatus = "PENDING";
+      advertisement.paymentMethod = normalizePaymentMethod(payload.paymentMethod);
+      advertisement.walletAmountUsed = 0;
+      advertisement.onlineAmountPaid = advertisement.totalAmount;
+      advertisement.paymentReference = "";
+      advertisement.paymentIntent = null;
+      advertisement.walletTransaction = null;
+      advertisement.dealerSubscription = null;
+      advertisement.planBenefitType = "NONE";
+      advertisement.paidAt = null;
+    }
+
     advertisement.currentStep = 7;
-    advertisement.paymentMethod = normalizePaymentMethod(payload.paymentMethod);
-    advertisement.walletAmountUsed = 0;
-    advertisement.onlineAmountPaid = advertisement.totalAmount;
-    advertisement.paymentReference = "";
-    advertisement.paidAt = null;
 
     await advertisement.save({ session });
     await session.commitTransaction();
@@ -557,10 +761,13 @@ export const getUserAdvertisementByIdService = async ({
 };
 
 export const getDealerAdvertisementSummaryService = async ({ userId }) => {
-  const result = await getUserAdvertisementsService({
-    userId,
-    query: { page: 1, limit: 100 },
-  });
+  const [result, planAdBenefits] = await Promise.all([
+    getUserAdvertisementsService({
+      userId,
+      query: { page: 1, limit: 100 },
+    }),
+    getDealerPlanAdBenefits({ userId }),
+  ]);
   const ads = result.items || [];
 
   return {
@@ -574,6 +781,7 @@ export const getDealerAdvertisementSummaryService = async ({ userId }) => {
         .reduce((sum, ad) => sum + Number(ad.totalAmount || ad.price || 0), 0),
     },
     ads,
+    planAdBenefits,
     pagination: result.pagination,
   };
 };

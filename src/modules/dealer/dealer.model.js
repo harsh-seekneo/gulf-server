@@ -372,6 +372,34 @@ const dealerSchema = new mongoose.Schema(
       },
     },
 
+    selectedAddOns: [
+      {
+        plan: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "SubscriptionPlan",
+          required: true,
+        },
+        planNameSnapshot: {
+          type: String,
+          required: true,
+          trim: true,
+        },
+        amount: {
+          type: Number,
+          min: 0,
+          default: 0,
+        },
+        durationDays: {
+          type: Number,
+          default: null,
+        },
+        promotionType: {
+          type: String,
+          default: "NONE",
+        },
+      },
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Active Subscription

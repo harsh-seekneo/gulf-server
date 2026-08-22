@@ -154,7 +154,7 @@ const advertisementSchema = new mongoose.Schema(
 
     paymentMethod: {
       type: String,
-      enum: ["CARD", "WALLET", "MIXED", "BANK_TRANSFER", "ADMIN"],
+      enum: ["CARD", "WALLET", "MIXED", "BANK_TRANSFER", "ADMIN", "DEALER_PLAN"],
       default: "CARD",
     },
 
@@ -181,6 +181,19 @@ const advertisementSchema = new mongoose.Schema(
       ref: "PaymentIntent",
       default: null,
       index: true,
+    },
+
+    dealerSubscription: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "DealerSubscription",
+      default: null,
+      index: true,
+    },
+
+    planBenefitType: {
+      type: String,
+      enum: ["NONE", "HOMEPAGE_BANNER", "LARGE_ADS_SPACE", "SMALL_ADS_SPACE"],
+      default: "NONE",
     },
 
     walletTransaction: {

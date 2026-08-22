@@ -84,7 +84,7 @@ export const createAdvertisement = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const payment = req.auth?.userId
+  const payment = req.auth?.userId && advertisement.paymentStatus !== "PAID"
     ? await initiateAdvertisementPaymentService({
         advertisementId: advertisement._id,
         userId: req.auth.userId,
@@ -158,17 +158,20 @@ export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const payment = await initiateAdvertisementPaymentService({
-    advertisementId: advertisement._id,
-    userId: req.auth.userId,
-    paymentMethod: req.validated.body.paymentMethod,
-    useWalletBalance: req.validated.body.useWalletBalance,
-  });
+  const payment =
+    advertisement.paymentStatus === "PAID"
+      ? null
+      : await initiateAdvertisementPaymentService({
+          advertisementId: advertisement._id,
+          userId: req.auth.userId,
+          paymentMethod: req.validated.body.paymentMethod,
+          useWalletBalance: req.validated.body.useWalletBalance,
+        });
 
   return ApiResponse(
     res,
     200,
-    { advertisement, payment },
+    payment ? { advertisement, payment } : { advertisement },
     "Advertisement submitted successfully",
   );
 });

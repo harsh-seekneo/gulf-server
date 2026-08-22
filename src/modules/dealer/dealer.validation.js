@@ -83,6 +83,7 @@ export const planStepSchema = Joi.object({
   dealerId: Joi.string().required(),
   planId: Joi.string().required(), // SubscriptionPlan _id
   durationDays: Joi.number().required(),
+  addOnPlanIds: Joi.array().items(Joi.string()).default([]),
 });
 
 export const paymentStepSchema = Joi.object({

@@ -14,15 +14,14 @@ import Lead from "../leads/lead.model.js";
 import { replaceFile } from "../../utils/fileStorage.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import { initiateDealerSubscriptionPaymentService } from "../payment/payment.service.js";
+import {
+  addOfferDays,
+  buildDealerSubscriptionDisplayMeta,
+  getOfferDays,
+} from "../dealerSubscription/dealerSubscription.utils.js";
 
 const TRADE_LICENSE_DOCUMENT_NAME = "Trade License Certificate";
 const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
-
-const addMonths = (date, months = 0) => {
-  const next = new Date(date);
-  next.setMonth(next.getMonth() + Number(months || 0));
-  return next;
-};
 
 const diffDays = (startDate, endDate) =>
   Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
@@ -46,7 +45,7 @@ const getBusinessPlanActivationWindow = ({
     (!launchOfferFirstPurchaseOnly || previousPurchaseCount === 0);
 
   if (launchOfferApplied) {
-    endDate = addMonths(endDate, launchOfferFreeMonths);
+    endDate = addOfferDays(endDate, getOfferDays(launchOfferFreeMonths));
   }
 
   return { startDate, endDate, launchOfferApplied };
@@ -93,6 +92,23 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
 
   await subscription.save();
 
+  if (Array.isArray(dealer.addOnSubscriptions) && dealer.addOnSubscriptions.length) {
+    await DealerSubscription.updateMany(
+      {
+        _id: { $in: dealer.addOnSubscriptions },
+        status: "PENDING_ACTIVATION",
+      },
+      {
+        $set: {
+          startDate: activationWindow.startDate,
+          endDate: activationWindow.endDate,
+          activatedAt: activationWindow.startDate,
+          status: "ACTIVE",
+        },
+      },
+    );
+  }
+
   if (dealer.business?.businessSubscriptionRef) {
     const businessListingSubscription = await UserSubscription.findById(
       dealer.business.businessSubscriptionRef
@@ -135,6 +151,18 @@ const assertTradeLicenseCertificate = (dealer) => {
 
 const isApprovedDealer = (dealer) =>
   String(dealer?.status || "").toUpperCase() === "APPROVED";
+
+const hasActiveFeaturedDealerAddOn = (dealer) => {
+  const now = new Date();
+
+  return (dealer?.addOnSubscriptions || []).some(
+    (subscription) =>
+      subscription?.isAddOn &&
+      subscription?.promotionTypeSnapshot === "FEATURED_DEALER" &&
+      subscription?.status === "ACTIVE" &&
+      (!subscription?.endDate || new Date(subscription.endDate) > now)
+  );
+};
 
 
 export const getOrCreateDraft = async (userId) => {
@@ -295,8 +323,9 @@ export const getBusinessPagePlans = async () => {
 
 export const getFeaturedAddOnPlans = async () => {
   return SubscriptionPlan.find({
-    category: "ADVERTISEMENT",
+    category: "BUSINESS_PAGE",
     isAddOn: true,
+    promotionType: "FEATURED_DEALER",
     status: "ACTIVE",
   });
 };
@@ -311,7 +340,8 @@ export const submitPlan = async (
   dealerId,
   userId,
   planId,
-  durationDays
+  durationDays,
+  addOnPlanIds = []
 ) => {
 
   const plan = await SubscriptionPlan.findById(planId);
@@ -329,6 +359,19 @@ export const submitPlan = async (
   }
 
   const selectedAmount = Number(tier.finalPrice ?? plan.finalPrice ?? tier.price ?? 0);
+  const addOnPlans = addOnPlanIds.length
+    ? await SubscriptionPlan.find({
+        _id: { $in: addOnPlanIds },
+        category: "BUSINESS_PAGE",
+        isAddOn: true,
+        promotionType: "FEATURED_DEALER",
+        status: "ACTIVE",
+      })
+    : [];
+
+  if (addOnPlans.length !== addOnPlanIds.length) {
+    throw new ApiError(400, "Invalid business add-on selected");
+  }
 
   const dealer = await Dealer.findOne({
     _id: dealerId,
@@ -362,6 +405,17 @@ export const submitPlan = async (
     durationDays: tier.durationDays,
     amount: selectedAmount,
   };
+  dealer.selectedAddOns = addOnPlans.map((addOnPlan) => {
+    const addOnTier = addOnPlan.pricingTiers?.[0] || {};
+
+    return {
+      plan: addOnPlan._id,
+      planNameSnapshot: addOnPlan.planName,
+      durationDays: addOnTier.durationDays || tier.durationDays,
+      amount: Number(addOnTier.finalPrice ?? addOnPlan.finalPrice ?? addOnTier.price ?? 0),
+      promotionType: addOnPlan.promotionType,
+    };
+  });
 
   dealer.currentStep = 7;
 
@@ -670,9 +724,22 @@ export const getStatus = async (userId) => {
     .populate("addOnSubscriptions")
     .populate("business.businessSubscriptionRef");
 
+  const dealerPayload = dealer?.toObject ? dealer.toObject() : dealer;
+
+  if (dealerPayload?.subscription) {
+    dealerPayload.subscription = {
+      ...dealerPayload.subscription,
+      ...buildDealerSubscriptionDisplayMeta(dealerPayload.subscription),
+    };
+  }
+
+  if (dealerPayload) {
+    dealerPayload.isFeaturedDealer = hasActiveFeaturedDealerAddOn(dealerPayload);
+  }
+
   return {
     status: dealer?.status || null,
-    dealer: dealer || null,
+    dealer: dealerPayload || null,
   };
 };
 
@@ -835,7 +902,8 @@ export const getProfile = async (userId) => {
       populate: {
         path: "plan",
       },
-    });
+    })
+    .populate("addOnSubscriptions");
   console.log("DEALER FOUND:");
   console.log(JSON.stringify(dealer, null, 2));
 
@@ -935,6 +1003,17 @@ export const getProfile = async (userId) => {
       dealer.selectedPlan?.planNameSnapshot ||
       "",
 
+    subscription: dealer.subscription
+      ? {
+          _id: dealer.subscription._id,
+          planNameSnapshot: dealer.subscription.planNameSnapshot,
+          startDate: dealer.subscription.startDate,
+          endDate: dealer.subscription.endDate,
+          status: dealer.subscription.status,
+          ...buildDealerSubscriptionDisplayMeta(dealer.subscription),
+        }
+      : null,
+
     memberSince: new Date(
       dealer.createdAt
     ).toLocaleDateString("en-US", {
@@ -948,6 +1027,8 @@ export const getProfile = async (userId) => {
 
     isVerified:
       dealer.status === "APPROVED",
+
+    isFeaturedDealer: hasActiveFeaturedDealerAddOn(dealer),
 
     logoUrl:
       dealer.branding?.logoUrl || "",
@@ -1110,10 +1191,9 @@ export const getSubscription = async (userId) => {
 
   const subscription = dealer.subscription;
 
-  const today = new Date();
-
   const startDate = subscription.startDate ? new Date(subscription.startDate) : null;
   const endDate = subscription.endDate ? new Date(subscription.endDate) : null;
+  const displayMeta = buildDealerSubscriptionDisplayMeta(subscription);
 
   if (!startDate || !endDate) {
     return {
@@ -1126,31 +1206,20 @@ export const getSubscription = async (userId) => {
       startDate,
       endDate,
       expiresOn: "Starts after approval",
-      daysTotal: subscription.durationDaysSnapshot || 0,
-      daysUsed: 0,
-      daysRemaining: subscription.durationDaysSnapshot || 0,
+      ...displayMeta,
       status: subscription.status,
       launchOfferApplied: subscription.launchOfferApplied,
       launchOfferFreeMonths: subscription.launchOfferFreeMonthsSnapshot || 0,
+      homepageBanner:
+        subscription.homepageBannerSnapshot ?? subscription.plan?.homepageBanner ?? null,
+      largeAdsSpace:
+        subscription.largeAdsSpaceSnapshot ?? subscription.plan?.largeAdsSpace ?? null,
+      smallAdsSpace:
+        subscription.smallAdsSpaceSnapshot ?? subscription.plan?.smallAdsSpace ?? null,
       features: subscription.plan?.features || [],
       pricingTiers: subscription.plan?.pricingTiers || [],
     };
   }
-
-  const totalDays = Math.max(
-    1,
-    Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24))
-  );
-
-  const daysUsed = Math.max(
-    0,
-    Math.min(
-      totalDays,
-      Math.ceil((today - startDate) / (1000 * 60 * 60 * 24))
-    )
-  );
-
-  const daysRemaining = Math.max(totalDays - daysUsed, 0);
 
   return {
     _id: subscription._id,
@@ -1174,11 +1243,7 @@ export const getSubscription = async (userId) => {
 
     expiresOn: endDate.toLocaleDateString(),
 
-    daysTotal: totalDays,
-
-    daysUsed,
-
-    daysRemaining,
+    ...displayMeta,
 
     status: subscription.status,
 
@@ -1186,6 +1251,15 @@ export const getSubscription = async (userId) => {
 
     launchOfferFreeMonths:
       subscription.launchOfferApplied ? subscription.launchOfferFreeMonthsSnapshot || 0 : 0,
+
+    homepageBanner:
+      subscription.homepageBannerSnapshot ?? subscription.plan?.homepageBanner ?? null,
+
+    largeAdsSpace:
+      subscription.largeAdsSpaceSnapshot ?? subscription.plan?.largeAdsSpace ?? null,
+
+    smallAdsSpace:
+      subscription.smallAdsSpaceSnapshot ?? subscription.plan?.smallAdsSpace ?? null,
 
     features: subscription.plan?.features || [],
 

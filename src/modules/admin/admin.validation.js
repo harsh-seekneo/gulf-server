@@ -28,3 +28,14 @@ export const createAdminSchema = Joi.object({
   }),
 });
 
+export const adminSearchQuerySchema = Joi.object({
+  q: Joi.string().trim().min(2).max(80).required().messages({
+    "string.empty": "Search query is required",
+    "string.min": "Search query must contain at least 2 characters",
+    "string.max": "Search query cannot exceed 80 characters",
+    "any.required": "Search query is required",
+  }),
+
+  limit: Joi.number().integer().min(1).max(10).default(8),
+});
+

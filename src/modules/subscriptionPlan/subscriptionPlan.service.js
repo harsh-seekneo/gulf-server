@@ -23,6 +23,10 @@ const assertPlanFieldRules = ({ existingPlan = null, payload }) => {
     (!isAddOn && ACTIVE_LISTING_ALLOWED_CATEGORIES.includes(category)) ||
     (isAddOn && category === "BULK_LISTING" && promotionType === "BUMP_TO_TOP");
 
+  if (isAddOn && promotionType === "FEATURED_DEALER" && category !== "BUSINESS_PAGE") {
+    throw ApiError(400, "Featured dealer add-on is only allowed for Business Showcase plans");
+  }
+
   if (!allowsActiveListingCount && hasProvidedValue(payload, "activeListingCount")) {
     throw ApiError(
       400,

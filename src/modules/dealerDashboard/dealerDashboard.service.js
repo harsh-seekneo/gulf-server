@@ -2,6 +2,7 @@ import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import { ViewLog } from "../vehicleListing/vehicleListing.model.js";
 import { getListingDaysMeta } from "../vehicleListing/vehicleListing.service.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import { buildDealerSubscriptionDisplayMeta } from "../dealerSubscription/dealerSubscription.utils.js";
 import Dealer from "../dealer/dealer.model.js";
 import Lead from "../leads/lead.model.js";
 import { countDealerLeadsService } from "../leads/lead.service.js";
@@ -41,16 +42,14 @@ const getSubscriptionStatus = async (dealer) => {
     return { daysRemaining: null, daysLabel: "N/A" };
   }
 
-  const today = new Date();
-  const expiry = new Date(dealerSubscription.endDate);
-  today.setHours(0, 0, 0, 0);
-  expiry.setHours(0, 0, 0, 0);
-
-  const diff = Math.ceil((expiry - today) / (1000 * 60 * 60 * 24));
+  const displayMeta = buildDealerSubscriptionDisplayMeta(dealerSubscription);
 
   return {
-    daysRemaining: Math.max(diff, 0),
-    daysLabel: diff > 0 ? `${diff} days remaining` : "Expired",
+    daysRemaining: displayMeta.daysRemaining,
+    daysLabel: displayMeta.daysLabel,
+    daysTotal: displayMeta.daysTotal,
+    daysUsed: displayMeta.daysUsed,
+    offerReason: displayMeta.offerReason,
   };
 };
 

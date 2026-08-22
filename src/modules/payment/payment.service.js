@@ -35,6 +35,10 @@ import {
   sendPaymentStatusNotification,
   sendSubscriptionActivatedNotification,
 } from "../notifications/notification.service.js";
+import {
+  addOfferDays,
+  getOfferDays,
+} from "../dealerSubscription/dealerSubscription.utils.js";
 
 const PAYMENT_EXPIRY_MINUTES = 30;
 const SUCCESSFUL_TAP_STATUSES = new Set(["CAPTURED"]);
@@ -99,12 +103,6 @@ const parseDurationDays = (duration) => {
   return Number.isFinite(days) && days > 0 ? days : null;
 };
 
-const addMonths = (date, months = 0) => {
-  const next = new Date(date);
-  next.setMonth(next.getMonth() + Number(months || 0));
-  return next;
-};
-
 const getBusinessPlanActivationWindow = ({
   approvedAt,
   durationDays,
@@ -124,7 +122,7 @@ const getBusinessPlanActivationWindow = ({
     (!launchOfferFirstPurchaseOnly || previousPurchaseCount === 0);
 
   if (launchOfferApplied) {
-    endDate = addMonths(endDate, launchOfferFreeMonths);
+    endDate = addOfferDays(endDate, getOfferDays(launchOfferFreeMonths));
   }
 
   return { startDate, endDate, launchOfferApplied };
@@ -1160,6 +1158,11 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       return { paymentIntent: lockedIntent, subscription: null };
     }
 
+    const selectedDealerAddOns = Array.isArray(dealer.selectedAddOns) ? dealer.selectedAddOns : [];
+    const selectedDealerAddOnAmount = roundMoney(
+      selectedDealerAddOns.reduce((sum, addOn) => sum + Number(addOn.amount || 0), 0),
+    );
+
     let walletPayment = null;
 
     if (lockedIntent.walletAmount > 0 && !lockedIntent.walletTransaction) {
@@ -1176,6 +1179,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           dealerId: String(dealer._id),
           planId: String(dealer.selectedPlan.plan),
           totalAmount: lockedIntent.amount,
+          addOnAmount: selectedDealerAddOnAmount,
           walletAmountUsed: lockedIntent.walletAmount,
           onlineAmountPaid: lockedIntent.onlineAmount,
         },
@@ -1211,6 +1215,9 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           endDate: activationWindow.endDate,
           amount: dealer.selectedPlan.amount,
           durationDaysSnapshot: dealer.selectedPlan.durationDays,
+          homepageBannerSnapshot: planDoc?.homepageBanner ?? null,
+          largeAdsSpaceSnapshot: planDoc?.largeAdsSpace ?? null,
+          smallAdsSpaceSnapshot: planDoc?.smallAdsSpace ?? null,
           launchOfferEnabledSnapshot: Boolean(planDoc?.launchOfferEnabled),
           launchOfferFreeMonthsSnapshot: Number(planDoc?.launchOfferFreeMonths || 0),
           launchOfferFirstPurchaseOnlySnapshot:
@@ -1228,6 +1235,36 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       ],
       { session },
     );
+
+    const addOnSubscriptions = selectedDealerAddOns.length
+      ? await DealerSubscription.create(
+          selectedDealerAddOns.map((addOn) => ({
+            subId: generateDealerSubscriptionId(),
+            dealer: dealer._id,
+            plan: addOn.plan,
+            planNameSnapshot: addOn.planNameSnapshot,
+            startDate: activationWindow.startDate,
+            endDate: activationWindow.endDate,
+            amount: Number(addOn.amount || 0),
+            durationDaysSnapshot: addOn.durationDays || dealer.selectedPlan.durationDays,
+            launchOfferEnabledSnapshot: false,
+            launchOfferFreeMonthsSnapshot: 0,
+            launchOfferFirstPurchaseOnlySnapshot: true,
+            launchOfferApplied: false,
+            activatedAt: activationWindow.startDate,
+            paymentMethod: getPaymentMethodFromIntent(lockedIntent),
+            walletAmountUsed: 0,
+            onlineAmountPaid: Number(addOn.amount || 0),
+            paymentReference:
+              charge?.id || walletPayment?.transaction?.transactionId || lockedIntent.publicId,
+            paymentIntent: lockedIntent._id,
+            isAddOn: true,
+            promotionTypeSnapshot: addOn.promotionType || "NONE",
+            status: immediateActivation ? "ACTIVE" : "PENDING_ACTIVATION",
+          })),
+          { session },
+        )
+      : [];
 
     if (walletPayment?.transaction) {
       walletPayment.transaction.referenceId = subscription._id;
@@ -1273,6 +1310,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
     }
 
     dealer.subscription = subscription._id;
+    dealer.addOnSubscriptions = addOnSubscriptions.map((addOnSubscription) => addOnSubscription._id);
     dealer.status = wasApprovedDealer ? "APPROVED" : "PENDING_VERIFICATION";
     dealer.currentStep = 9;
     dealer.submittedAt = dealer.submittedAt || new Date();
@@ -1909,7 +1947,11 @@ export const initiateDealerSubscriptionPaymentService = async ({
     throw ApiError(400, "No plan selected");
   }
 
-  const amount = roundMoney(dealer.selectedPlan.amount);
+  const selectedDealerAddOns = Array.isArray(dealer.selectedAddOns) ? dealer.selectedAddOns : [];
+  const addOnAmount = roundMoney(
+    selectedDealerAddOns.reduce((sum, addOn) => sum + Number(addOn.amount || 0), 0),
+  );
+  const amount = roundMoney(Number(dealer.selectedPlan.amount || 0) + addOnAmount);
   const normalizedMethod = normalizePaymentMethod(paymentMethod);
   const user = await User.findById(userId).select("fullName name email phone countryCode");
 
@@ -1934,6 +1976,9 @@ export const initiateDealerSubscriptionPaymentService = async ({
       planId: String(dealer.selectedPlan.plan),
       planName: dealer.selectedPlan.planNameSnapshot,
       durationDays: dealer.selectedPlan.durationDays,
+      coreAmount: roundMoney(dealer.selectedPlan.amount),
+      addOnAmount,
+      addOnPlanIds: selectedDealerAddOns.map((addOn) => String(addOn.plan)),
       redirectContext: dealer.status === "APPROVED" ? "DEALER_DASHBOARD" : "DEALER_ONBOARDING",
     },
     user,

@@ -59,6 +59,33 @@ const dealerSubscriptionSchema = new mongoose.Schema(
       default: null,
     },
 
+    homepageBannerSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    largeAdsSpaceSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    smallAdsSpaceSnapshot: {
+      type: Number,
+      default: null,
+    },
+
+    isAddOn: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+
+    promotionTypeSnapshot: {
+      type: String,
+      default: "NONE",
+      index: true,
+    },
+
     launchOfferEnabledSnapshot: {
       type: Boolean,
       default: false,

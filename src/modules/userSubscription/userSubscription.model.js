@@ -71,6 +71,11 @@ const userSubscriptionSchema = new mongoose.Schema(
       default: null,
     },
 
+    listingBannerSnapshot: {
+      type: Number,
+      default: null,
+    },
+
     largeAdsSpaceSnapshot: {
       type: Number,
       default: null,

@@ -315,19 +315,113 @@ export const saveDraft = async (
 */
 
 export const getBusinessPagePlans = async () => {
-  return SubscriptionPlan.find({
-    category: "BUSINESS_PAGE",
-    status: "ACTIVE",
-  });
+  return SubscriptionPlan.aggregate([
+    {
+      $match: {
+        category: "BUSINESS_PAGE",
+        status: "ACTIVE",
+      },
+    },
+    { $sort: { displayOrder: 1, createdAt: 1 } },
+    {
+      $project: {
+        planName: 1,
+        category: 1,
+        planType: 1,
+        pricingGroup: 1,
+        applicableCategories: 1,
+        description: 1,
+        pricingTiers: 1,
+        activeListingCount: 1,
+        listingLimit: 1,
+        listingDuration: 1,
+        maxPhotos: 1,
+        maxVideos: 1,
+        promotionType: 1,
+        minimumActiveVehicles: 1,
+        homepageBanner: 1,
+        listingBanner: 1,
+        largeAdsSpace: 1,
+        smallAdsSpace: 1,
+        isAddOn: 1,
+        status: 1,
+        displayOrder: 1,
+        hasVehicleVideo: 1,
+        visibility: 1,
+        hasFeaturedListing: 1,
+        hasAutomaticListingRefresh: 1,
+        hasWhatsappPhoneEnquiries: 1,
+        requiresAdminApproval: 1,
+        features: 1,
+        businessFeatures: 1,
+        basePrice: 1,
+        vatEnabled: 1,
+        vatPercentage: 1,
+        vatAmount: 1,
+        finalPrice: 1,
+        isMostPopular: 1,
+        launchOfferEnabled: 1,
+        launchOfferFreeMonths: 1,
+        launchOfferFirstPurchaseOnly: 1,
+      },
+    },
+  ]);
 };
 
 export const getFeaturedAddOnPlans = async () => {
-  return SubscriptionPlan.find({
-    category: "BUSINESS_PAGE",
-    isAddOn: true,
-    promotionType: "FEATURED_DEALER",
-    status: "ACTIVE",
-  });
+  return SubscriptionPlan.aggregate([
+    {
+      $match: {
+        category: "BUSINESS_PAGE",
+        isAddOn: true,
+        promotionType: "FEATURED_DEALER",
+        status: "ACTIVE",
+      },
+    },
+    { $sort: { displayOrder: 1, createdAt: 1 } },
+    {
+      $project: {
+        planName: 1,
+        category: 1,
+        planType: 1,
+        pricingGroup: 1,
+        applicableCategories: 1,
+        description: 1,
+        pricingTiers: 1,
+        activeListingCount: 1,
+        listingLimit: 1,
+        listingDuration: 1,
+        maxPhotos: 1,
+        maxVideos: 1,
+        promotionType: 1,
+        minimumActiveVehicles: 1,
+        homepageBanner: 1,
+        listingBanner: 1,
+        largeAdsSpace: 1,
+        smallAdsSpace: 1,
+        isAddOn: 1,
+        status: 1,
+        displayOrder: 1,
+        hasVehicleVideo: 1,
+        visibility: 1,
+        hasFeaturedListing: 1,
+        hasAutomaticListingRefresh: 1,
+        hasWhatsappPhoneEnquiries: 1,
+        requiresAdminApproval: 1,
+        features: 1,
+        businessFeatures: 1,
+        basePrice: 1,
+        vatEnabled: 1,
+        vatPercentage: 1,
+        vatAmount: 1,
+        finalPrice: 1,
+        isMostPopular: 1,
+        launchOfferEnabled: 1,
+        launchOfferFreeMonths: 1,
+        launchOfferFirstPurchaseOnly: 1,
+      },
+    },
+  ]);
 };
 
 /*
@@ -555,6 +649,7 @@ export const processPayment = async (
       maxVideosSnapshot: planDoc.maxVideos,
       activeListingCountSnapshot: planDoc.activeListingCount,
       homepageBannerSnapshot: planDoc.homepageBanner,
+      listingBannerSnapshot: planDoc.listingBanner,
       largeAdsSpaceSnapshot: planDoc.largeAdsSpace,
       smallAdsSpaceSnapshot: planDoc.smallAdsSpace,
       featuresSnapshot: planDoc.features,
@@ -1212,6 +1307,8 @@ export const getSubscription = async (userId) => {
       launchOfferFreeMonths: subscription.launchOfferFreeMonthsSnapshot || 0,
       homepageBanner:
         subscription.homepageBannerSnapshot ?? subscription.plan?.homepageBanner ?? null,
+      listingBanner:
+        subscription.listingBannerSnapshot ?? subscription.plan?.listingBanner ?? null,
       largeAdsSpace:
         subscription.largeAdsSpaceSnapshot ?? subscription.plan?.largeAdsSpace ?? null,
       smallAdsSpace:
@@ -1254,6 +1351,9 @@ export const getSubscription = async (userId) => {
 
     homepageBanner:
       subscription.homepageBannerSnapshot ?? subscription.plan?.homepageBanner ?? null,
+
+    listingBanner:
+      subscription.listingBannerSnapshot ?? subscription.plan?.listingBanner ?? null,
 
     largeAdsSpace:
       subscription.largeAdsSpaceSnapshot ?? subscription.plan?.largeAdsSpace ?? null,

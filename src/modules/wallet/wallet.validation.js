@@ -21,6 +21,9 @@ export const walletTransactionQuerySchema = Joi.object({
       "ADMIN_ADJUSTMENT",
     )
     .allow("", null),
+  category: Joi.string()
+    .valid("REFUND", "AD_PURCHASE", "WITHDRAWAL_REQUEST")
+    .allow("", null),
   direction: Joi.string().valid("CREDIT", "DEBIT").allow("", null),
   status: Joi.string()
     .valid("PENDING", "COMPLETED", "REJECTED", "CANCELLED")
@@ -44,6 +47,7 @@ export const createWithdrawalRequestSchema = Joi.object({
 export const withdrawalListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(20),
+  search: Joi.string().trim().max(120).allow("", null).default(""),
   status: Joi.string()
     .valid("PENDING", "APPROVED", "REJECTED", "PAID", "CANCELLED")
     .allow("", null),

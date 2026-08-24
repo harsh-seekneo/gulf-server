@@ -127,10 +127,40 @@ const createLooseRegex = (value) => {
 const createExactLocationRegex = (value) =>
   new RegExp(`^${escapeRegex(humanizeSlug(value))}$`, "i");
 
-const getSelectedCityFilter = (query = {}) => {
-  const selectedCity = String(query.city || query.selectedCity || "").trim();
+const COUNTRY_LOCATION_ALIASES = {
+  bahrain: ["Bahrain", "BH"],
+  bh: ["Bahrain", "BH"],
+  "saudi-arabia": ["Saudi Arabia", "SA", "KSA"],
+  sa: ["Saudi Arabia", "SA", "KSA"],
+  ksa: ["Saudi Arabia", "SA", "KSA"],
+  kuwait: ["Kuwait", "KW"],
+  kw: ["Kuwait", "KW"],
+  "united-arab-emirates": ["United Arab Emirates", "UAE", "AE"],
+  uae: ["United Arab Emirates", "UAE", "AE"],
+  ae: ["United Arab Emirates", "UAE", "AE"],
+  oman: ["Oman", "OM"],
+  om: ["Oman", "OM"],
+  qatar: ["Qatar", "QA"],
+  qa: ["Qatar", "QA"],
+};
 
-  return selectedCity ? { "location.city": createExactLocationRegex(selectedCity) } : null;
+const createCountryLocationFilter = (value) => {
+  const normalized = normalizeToken(value);
+  const aliases = COUNTRY_LOCATION_ALIASES[normalized] || [value];
+
+  return {
+    "location.country": {
+      $in: aliases.map(createExactLocationRegex),
+    },
+  };
+};
+
+const getSelectedCountryFilter = (query = {}) => {
+  const selectedCountry = String(
+    query.country || query.selectedCountry || query.countryName || "",
+  ).trim();
+
+  return selectedCountry ? createCountryLocationFilter(selectedCountry) : null;
 };
 
 const publicListingCardProject = {
@@ -646,7 +676,7 @@ export const getHomeCategoryTypeCountsService = async (query = {}) => {
     status: "PUBLISHED",
     isActive: true,
     isBlocked: false,
-    ...(getSelectedCityFilter(query) || {}),
+    ...(getSelectedCountryFilter(query) || {}),
   };
   const groupStage = { _id: null };
 
@@ -687,7 +717,7 @@ export const getHomeCategoryTypeCountsService = async (query = {}) => {
   });
 
   return {
-    city: String(query.city || query.selectedCity || "").trim(),
+    country: String(query.country || query.selectedCountry || query.countryName || "").trim(),
     counts,
   };
 };
@@ -1426,10 +1456,10 @@ export const searchPublicListingsService = async (query, userId = null) => {
     isActive: true,
     isBlocked: false,
   };
-  const selectedCityFilter = getSelectedCityFilter(query);
+  const selectedCountryFilter = getSelectedCountryFilter(query);
 
-  if (selectedCityFilter) {
-    Object.assign(filter, selectedCityFilter);
+  if (selectedCountryFilter) {
+    Object.assign(filter, selectedCountryFilter);
   }
 
   if (categoryIds.length) {
@@ -2121,7 +2151,7 @@ export const getPublicSellerProfileService = async ({
     status: "PUBLISHED",
     isActive: true,
     isBlocked: false,
-    ...(getSelectedCityFilter(query) || {}),
+    ...(getSelectedCountryFilter(query) || {}),
   };
 
   const match = { ...baseMatch };
@@ -2646,14 +2676,14 @@ export const getFeaturedDealersService = async (query = {}) => {
   const limit = Math.min(Math.max(Number(query.limit) || 4, 1), 48);
   const skip = (page - 1) * limit;
   const search = query.q?.trim();
-  const selectedCityFilter = getSelectedCityFilter(query);
+  const selectedCountryFilter = getSelectedCountryFilter(query);
   const dealerMatch = {
     status: "APPROVED",
     isPublished: true,
   };
 
   if (search) {
-    const searchRegex = { $regex: search, $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search), $options: "i" };
 
     dealerMatch.$or = [
       { "business.name": searchRegex },
@@ -2705,7 +2735,7 @@ export const getFeaturedDealersService = async (query = {}) => {
               status: "PUBLISHED",
               isActive: true,
               isBlocked: false,
-              ...(selectedCityFilter || {}),
+              ...(selectedCountryFilter || {}),
             },
           },
           {
@@ -2731,7 +2761,7 @@ export const getFeaturedDealersService = async (query = {}) => {
               status: "PUBLISHED",
               isActive: true,
               isBlocked: false,
-              ...(selectedCityFilter || {}),
+              ...(selectedCountryFilter || {}),
             },
           },
           { $sort: { viewCount: -1, publishedAt: -1 } },
@@ -2790,7 +2820,7 @@ export const getFeaturedDealersService = async (query = {}) => {
       },
     },
     { $match: { name: { $ne: "" } } },
-    ...(selectedCityFilter ? [{ $match: { listingsCount: { $gt: 0 } } }] : []),
+    ...(selectedCountryFilter ? [{ $match: { listingsCount: { $gt: 0 } } }] : []),
     { $sort: { listingsCount: -1, totalViews: -1, memberSince: -1 } },
   ];
 
@@ -2887,7 +2917,6 @@ export const getMyListingsService = async (userId, query) => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 10;
   const skip = (page - 1) * limit;
-
   const search = query.search?.trim();
   const matchStage = {
     owner: new mongoose.Types.ObjectId(userId),
@@ -2904,305 +2933,152 @@ export const getMyListingsService = async (userId, query) => {
     matchStage.status = query.status;
   }
 
-
-
-  const pipeline = [
-
-    {
-      $match: matchStage,
-    },
-
-
-    // Join Brand collection
+  const lookupStages = [
     {
       $lookup: {
-        from: "brands",
+        from: Brand.collection.name,
         localField: "vehicleInfo.brand",
         foreignField: "_id",
         as: "brandDetails",
+        pipeline: [{ $project: { name: 1, brandLogo: 1 } }],
       },
     },
-
-
-    // Join Model collection
     {
       $lookup: {
-        from: "catalogmodels",
+        from: CatalogModel.collection.name,
         localField: "vehicleInfo.catalogModel",
         foreignField: "_id",
         as: "modelDetails",
+        pipeline: [{ $project: { name: 1 } }],
       },
     },
-
-
     {
       $unwind: {
         path: "$brandDetails",
         preserveNullAndEmptyArrays: true,
       },
     },
-
-
     {
       $unwind: {
         path: "$modelDetails",
         preserveNullAndEmptyArrays: true,
       },
     },
-
   ];
 
-
-
-  // Search
   if (search) {
+    const searchRegex = {
+      $regex: escapeRegex(search),
+      $options: "i",
+    };
 
-    pipeline.push({
-
+    lookupStages.push({
       $match: {
-
         $or: [
-
-          {
-            "vehicleInfo.title": {
-              $regex: search,
-              $options: "i",
-            },
-          },
-
-
-          {
-            "brandDetails.name": {
-              $regex: search,
-              $options: "i",
-            },
-          },
-
-
-          {
-            "modelDetails.name": {
-              $regex: search,
-              $options: "i",
-            },
-          },
-
-
-          {
-            "vehicleInfo.variantTrim": {
-              $regex: search,
-              $options: "i",
-            },
-          },
-
-
+          { "vehicleInfo.title": searchRegex },
+          { "brandDetails.name": searchRegex },
+          { "modelDetails.name": searchRegex },
+          { "vehicleInfo.variantTrim": searchRegex },
+          { listingId: searchRegex },
         ],
-
       },
-
     });
-
   }
 
-
-
-  pipeline.push(
-
+  const [result = {}] = await VehicleListing.aggregate([
+    { $match: matchStage },
+    ...lookupStages,
     {
-      $sort:{
-        updatedAt:-1,
-      },
-    },
-
-
-    {
-      $skip:skip,
-    },
-
-
-    {
-      $limit:limit,
-    }
-
-  );
-
-
-
-  const listings =
-    await VehicleListing.aggregate(pipeline);
-
-
-
-  // Total count
-  const countPipeline = [
-
-    {
-      $match: matchStage,
-    },
-
-
-    {
-      $lookup:{
-        from:"brands",
-        localField:"vehicleInfo.brand",
-        foreignField:"_id",
-        as:"brandDetails",
-      },
-    },
-
-
-    {
-      $lookup:{
-        from:"catalogmodels",
-        localField:"vehicleInfo.catalogModel",
-        foreignField:"_id",
-        as:"modelDetails",
-      },
-    },
-
-
-    {
-      $unwind:{
-        path:"$brandDetails",
-        preserveNullAndEmptyArrays:true,
-      },
-    },
-
-
-    {
-      $unwind:{
-        path:"$modelDetails",
-        preserveNullAndEmptyArrays:true,
-      },
-    },
-
-  ];
-
-
-
-  if(search){
-
-    countPipeline.push({
-
-      $match:{
-
-        $or:[
-
+      $facet: {
+        items: [
+          { $sort: { updatedAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
           {
-            "vehicleInfo.title":{
-              $regex:search,
-              $options:"i",
+            $lookup: {
+              from: Lead.collection.name,
+              localField: "_id",
+              foreignField: "listingId",
+              as: "leadStats",
+              pipeline: [{ $count: "count" }],
             },
           },
-
-
           {
-            "brandDetails.name":{
-              $regex:search,
-              $options:"i",
+            $project: {
+              listingId: 1,
+              status: 1,
+              isActive: 1,
+              isSold: 1,
+              isFeatured: 1,
+              isBumpedToTop: 1,
+              bumpToTop: 1,
+              promotions: {
+                isFeatured: "$promotions.isFeatured",
+                isBumpedToTop: "$promotions.isBumpedToTop",
+              },
+              rejectionReason: 1,
+              rejectionReasonCategory: 1,
+              viewCount: 1,
+              views: { $ifNull: ["$viewCount", 0] },
+              interactions: { $ifNull: ["$interactionCount", 0] },
+              leadsCount: { $ifNull: [{ $first: "$leadStats.count" }, 0] },
+              submittedAt: 1,
+              publishedAt: 1,
+              expiresAt: 1,
+              createdAt: 1,
+              updatedAt: 1,
+              planLimitsSnapshot: {
+                listingDurationSnapshot: "$planLimitsSnapshot.listingDurationSnapshot",
+              },
+              media: {
+                featuredImage: "$media.featuredImage",
+                images: "$media.images",
+              },
+              vehicleInfo: {
+                title: "$vehicleInfo.title",
+                manufacturingYear: "$vehicleInfo.manufacturingYear",
+                mileage: "$vehicleInfo.mileage",
+                fuelType: "$vehicleInfo.fuelType",
+                variantTrim: "$vehicleInfo.variantTrim",
+                brand: "$brandDetails",
+                catalogModel: "$modelDetails",
+              },
+              specs: {
+                fuelType: "$specs.fuelType",
+              },
+              pricing: {
+                price: "$pricing.price",
+              },
             },
           },
-
-
-          {
-            "modelDetails.name":{
-              $regex:search,
-              $options:"i",
-            },
-          },
-
-
-          {
-            "vehicleInfo.variantTrim":{
-              $regex:search,
-              $options:"i",
-            },
-          },
-
         ],
-
+        metadata: [{ $count: "total" }],
       },
+    },
+  ]);
+  const listings = result.items || [];
+  const totalItems = result.metadata?.[0]?.total || 0;
 
-    });
-
-  }
-
-
-
-  countPipeline.push({
-    $count:"total",
-  });
-
-
-
-  const countResult =
-    await VehicleListing.aggregate(countPipeline);
-
-
-
-  const totalItems =
-    countResult[0]?.total || 0;
-
-
-  const listingIds = listings.map((listing) => listing._id);
-  const leadCounts = listingIds.length
-    ? await Lead.aggregate([
-        {
-          $match: {
-            listingId: {
-              $in: listingIds,
-            },
-          },
-        },
-        {
-          $group: {
-            _id: "$listingId",
-            count: {
-              $sum: 1,
-            },
-          },
-        },
-      ])
-    : [];
-  const leadCountByListingId = new Map(
-    leadCounts.map((item) => [String(item._id), item.count])
-  );
-
-  const items = listings.map((listing)=>{
+  const items = listings.map((listing) => {
     const daysMeta = getListingDaysMeta(listing);
 
     return {
-
-    ...listing,
-    views: listing.viewCount || 0,
-    leadsCount: leadCountByListingId.get(String(listing._id)) || 0,
-    daysRemaining: daysMeta.daysRemaining,
-    daysLabel: daysMeta.daysLabel,
-
-  };
+      ...listing,
+      views: listing.views || 0,
+      daysRemaining: daysMeta.daysRemaining,
+      daysLabel: daysMeta.daysLabel,
+    };
   });
 
-
-
   return {
-
     items,
-
-
-    pagination:{
-
+    pagination: {
       page,
-
       limit,
-
       totalItems,
-
-      totalPages:
-        Math.ceil(totalItems / limit),
-
+      totalPages: Math.ceil(totalItems / limit),
     },
-
   };
-
 };
 
 /*
@@ -4244,16 +4120,84 @@ export const createBulkDraftListingService = async (userId, subscriptionId) => {
 export const getBulkSessionListingsService = async (userId, subscriptionId) => {
   const quotaInfo = await getBulkQuotaInfo(userId, subscriptionId);
 
-  const listings = await VehicleListing.find({
-    owner: userId,
-    subscriptionUsed: subscriptionId,
-    isBulkListing: true,
-    isDeleted: false,
-  })
-    .sort({ createdAt: -1 })
-    .populate("category", "name parentCategory categoryImage vehicleFormType")
-    .populate("vehicleInfo.brand", "name brandLogo")
-    .populate("vehicleInfo.catalogModel", "name");
+  const listings = await VehicleListing.aggregate([
+    {
+      $match: {
+        owner: new mongoose.Types.ObjectId(userId),
+        subscriptionUsed: new mongoose.Types.ObjectId(subscriptionId),
+        isBulkListing: true,
+        isDeleted: false,
+      },
+    },
+    { $sort: { createdAt: -1 } },
+    {
+      $lookup: {
+        from: Category.collection.name,
+        localField: "category",
+        foreignField: "_id",
+        as: "category",
+        pipeline: [
+          {
+            $project: {
+              name: 1,
+              parentCategory: 1,
+              categoryImage: 1,
+              vehicleFormType: 1,
+            },
+          },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: Brand.collection.name,
+        localField: "vehicleInfo.brand",
+        foreignField: "_id",
+        as: "brand",
+        pipeline: [{ $project: { name: 1, brandLogo: 1 } }],
+      },
+    },
+    {
+      $lookup: {
+        from: CatalogModel.collection.name,
+        localField: "vehicleInfo.catalogModel",
+        foreignField: "_id",
+        as: "catalogModel",
+        pipeline: [{ $project: { name: 1 } }],
+      },
+    },
+    { $unwind: { path: "$category", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$brand", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$catalogModel", preserveNullAndEmptyArrays: true } },
+    {
+      $set: {
+        "vehicleInfo.brand": "$brand",
+        "vehicleInfo.catalogModel": "$catalogModel",
+      },
+    },
+    {
+      $project: {
+        listingId: 1,
+        category: 1,
+        listingType: 1,
+        condition: 1,
+        vehicleInfo: 1,
+        specs: 1,
+        features: 1,
+        pricing: 1,
+        location: 1,
+        media: 1,
+        status: 1,
+        isActive: 1,
+        isBulkListing: 1,
+        currentStep: 1,
+        subscriptionUsed: 1,
+        rejectionReason: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    },
+  ]);
 
   return {
     listings,

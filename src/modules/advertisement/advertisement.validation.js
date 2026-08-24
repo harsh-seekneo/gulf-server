@@ -13,6 +13,10 @@ const useWalletBalanceSchema = Joi.boolean()
   .truthy("true")
   .falsy("false")
   .default(false);
+const useDealerPlanBenefitSchema = Joi.boolean()
+  .truthy("true")
+  .falsy("false")
+  .default(false);
 
 // `details` arrives as a JSON string over multipart/form-data, so parse
 // it first, then validate its shape. Falls back to {} when not sent.
@@ -100,6 +104,7 @@ export const createAdvertisementSchema = Joi.object({
 
   paymentMethod: paymentMethodSchema,
   useWalletBalance: useWalletBalanceSchema,
+  useDealerPlanBenefit: useDealerPlanBenefitSchema,
 
   details: advertisementDetailsSchema,
 });

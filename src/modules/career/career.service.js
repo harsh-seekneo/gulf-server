@@ -9,14 +9,29 @@ export const createPosition = async (data) => {
 export const getOpenPositions = async (page, limit) => {
   const skip = (page - 1) * limit;
 
-  const [positions, total] = await Promise.all([
-    CareerPosition.find({ isDeleted: false })
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit),
-
-    CareerPosition.countDocuments({ isDeleted: false }),
+  const [result = {}] = await CareerPosition.aggregate([
+    { $match: { isDeleted: false } },
+    {
+      $facet: {
+        data: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              title: 1,
+              description: 1,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          },
+        ],
+        metadata: [{ $count: "total" }],
+      },
+    },
   ]);
+  const positions = result.data || [];
+  const total = result.metadata?.[0]?.total || 0;
 
   return {
     data: positions,
@@ -31,9 +46,16 @@ export const getOpenPositions = async (page, limit) => {
 
 // Public, unpaginated, mapped to { id, title, description } for the user-facing career page
 export const getPublicOpenPositions = async () => {
-  const positions = await CareerPosition.find({ isDeleted: false })
-    .select("title description")
-    .sort({ createdAt: -1 });
+  const positions = await CareerPosition.aggregate([
+    { $match: { isDeleted: false } },
+    { $sort: { createdAt: -1 } },
+    {
+      $project: {
+        title: 1,
+        description: 1,
+      },
+    },
+  ]);
 
   return positions.map((p) => ({
     id: p._id,
@@ -69,14 +91,31 @@ export const getStats = async () => {
 export const getApplications = async (page, limit) => {
   const skip = (page - 1) * limit;
 
-  const [applications, total] = await Promise.all([
-    CareerApplication.find({ isDeleted: false })
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit),
-
-    CareerApplication.countDocuments({ isDeleted: false }),
+  const [result = {}] = await CareerApplication.aggregate([
+    { $match: { isDeleted: false } },
+    {
+      $facet: {
+        data: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              applicationId: 1,
+              name: 1,
+              email: 1,
+              mobile: 1,
+              positionTitle: 1,
+              createdAt: 1,
+            },
+          },
+        ],
+        metadata: [{ $count: "total" }],
+      },
+    },
   ]);
+  const applications = result.data || [];
+  const total = result.metadata?.[0]?.total || 0;
 
   return {
     data: applications,
@@ -129,21 +168,49 @@ export const updatePosition = async (id, data) => {
 export const getDeletedItems = async (page, limit) => {
   const skip = (page - 1) * limit;
 
-  const [positions, positionTotal, applications, applicationTotal] = await Promise.all([
-    CareerPosition.find({ isDeleted: true })
-      .sort({ updatedAt: -1 })
-      .skip(skip)
-      .limit(limit),
-
-    CareerPosition.countDocuments({ isDeleted: true }),
-
-    CareerApplication.find({ isDeleted: true })
-      .sort({ updatedAt: -1 })
-      .skip(skip)
-      .limit(limit),
-
-    CareerApplication.countDocuments({ isDeleted: true }),
+  const [positionResult = {}, applicationResult = {}] = await Promise.all([
+    CareerPosition.aggregate([
+      { $match: { isDeleted: true } },
+      {
+        $facet: {
+          items: [
+            { $sort: { updatedAt: -1 } },
+            { $skip: skip },
+            { $limit: limit },
+            { $project: { title: 1, description: 1, updatedAt: 1 } },
+          ],
+          metadata: [{ $count: "total" }],
+        },
+      },
+    ]),
+    CareerApplication.aggregate([
+      { $match: { isDeleted: true } },
+      {
+        $facet: {
+          items: [
+            { $sort: { updatedAt: -1 } },
+            { $skip: skip },
+            { $limit: limit },
+            {
+              $project: {
+                name: 1,
+                email: 1,
+                positionTitle: 1,
+                updatedAt: 1,
+              },
+            },
+          ],
+          metadata: [{ $count: "total" }],
+        },
+      },
+    ]),
   ]);
+  const positionPage = positionResult[0] || {};
+  const applicationPage = applicationResult[0] || {};
+  const positions = positionPage.items || [];
+  const applications = applicationPage.items || [];
+  const positionTotal = positionPage.metadata?.[0]?.total || 0;
+  const applicationTotal = applicationPage.metadata?.[0]?.total || 0;
 
   return {
     positions,

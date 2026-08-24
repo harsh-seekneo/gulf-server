@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import VehicleListing from "./vehicleListing.model.js";
 import ListingReport from "./listingReport.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
+import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
 import Category from "../catalog/models/category.model.js";
 import {
@@ -23,6 +24,10 @@ const populateListingRefs = (query) => {
     .populate("owner", "fullName email phone countryCode accountType isActive")
     .populate("reviewedBy", "name email")
     .populate("blockedBy", "name email");
+};
+
+const escapeRegex = (value = "") => {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 };
 
 const getListingDurationDays = (listing) => {
@@ -158,7 +163,7 @@ export const getAllListingsService = async (query) => {
   }
 
   if (query.category) {
-    filter.category = query.category;
+    filter.category = new mongoose.Types.ObjectId(query.category);
   }
 
   if (query.country) {
@@ -166,7 +171,7 @@ export const getAllListingsService = async (query) => {
   }
 
   if (query.search) {
-    const searchRegex = { $regex: query.search, $options: "i" };
+    const searchRegex = { $regex: escapeRegex(query.search), $options: "i" };
     filter.$or = [
       { "vehicleInfo.title": searchRegex },
       { "vehicleInfo.vinNumber": searchRegex },
@@ -176,15 +181,74 @@ export const getAllListingsService = async (query) => {
 
   const sortOrder = query.sortOrder === "oldest" ? 1 : -1;
 
-  const [items, totalItems] = await Promise.all([
-    populateListingRefs(
-      VehicleListing.find(filter)
-        .sort({ createdAt: sortOrder })
-        .skip(skip)
-        .limit(limit)
-    ),
-    VehicleListing.countDocuments(filter),
+  const [result = {}] = await VehicleListing.aggregate([
+    { $match: filter },
+    {
+      $facet: {
+        items: [
+          { $sort: { createdAt: sortOrder } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: Category.collection.name,
+              localField: "category",
+              foreignField: "_id",
+              as: "category",
+              pipeline: [{ $project: { name: 1, parentCategory: 1 } }],
+            },
+          },
+          {
+            $lookup: {
+              from: User.collection.name,
+              localField: "owner",
+              foreignField: "_id",
+              as: "owner",
+              pipeline: [
+                {
+                  $project: {
+                    fullName: 1,
+                    email: 1,
+                    phone: 1,
+                    countryCode: 1,
+                    accountType: 1,
+                    isActive: 1,
+                  },
+                },
+              ],
+            },
+          },
+          { $unwind: { path: "$category", preserveNullAndEmptyArrays: true } },
+          { $unwind: { path: "$owner", preserveNullAndEmptyArrays: true } },
+          {
+            $project: {
+              listingId: 1,
+              status: 1,
+              createdByAdmin: 1,
+              isActive: 1,
+              isBlocked: 1,
+              submittedAt: 1,
+              createdAt: 1,
+              category: 1,
+              owner: 1,
+              location: {
+                country: "$location.country",
+              },
+              vehicleInfo: {
+                title: "$vehicleInfo.title",
+              },
+              media: {
+                featuredImage: "$media.featuredImage",
+              },
+            },
+          },
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
   ]);
+  const items = result.items || [];
+  const totalItems = result.metadata?.[0]?.totalItems || 0;
 
   return {
     items,
@@ -305,7 +369,7 @@ const populateReportRefs = (query) =>
 
 const serializeReport = (report) => {
   const plainReport = report.toObject ? report.toObject() : report;
-  const listing = plainReport.listing || null;
+  const listing = plainReport.listing?._id ? plainReport.listing : null;
   const owner = listing?.owner || null;
   const isCritical = criticalReportConditions.some((condition) => {
     const [field, regex] = Object.entries(condition)[0];
@@ -367,7 +431,7 @@ export const getListingReportsService = async (query) => {
   }
 
   if (query.search) {
-    const searchRegex = { $regex: query.search, $options: "i" };
+    const searchRegex = { $regex: escapeRegex(query.search), $options: "i" };
     const searchConditions = [
       { reason: searchRegex },
       { message: searchRegex },
@@ -382,12 +446,107 @@ export const getListingReportsService = async (query) => {
     }
   }
 
-  const [items, totalItems] = await Promise.all([
-    populateReportRefs(
-      ListingReport.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)
-    ),
-    ListingReport.countDocuments(filter),
+  const [result = {}] = await ListingReport.aggregate([
+    { $match: filter },
+    {
+      $facet: {
+        items: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: User.collection.name,
+              localField: "reporter",
+              foreignField: "_id",
+              as: "reporter",
+              pipeline: [
+                {
+                  $project: {
+                    fullName: 1,
+                    email: 1,
+                    phone: 1,
+                    countryCode: 1,
+                    accountType: 1,
+                  },
+                },
+              ],
+            },
+          },
+          {
+            $lookup: {
+              from: VehicleListing.collection.name,
+              localField: "listing",
+              foreignField: "_id",
+              as: "listing",
+              pipeline: [
+                {
+                  $project: {
+                    listingId: 1,
+                    vehicleInfo: {
+                      title: "$vehicleInfo.title",
+                      companyName: "$vehicleInfo.companyName",
+                    },
+                    owner: 1,
+                    createdByAdmin: 1,
+                    status: 1,
+                    isBlocked: 1,
+                    isActive: 1,
+                    createdAt: 1,
+                  },
+                },
+              ],
+            },
+          },
+          { $unwind: { path: "$reporter", preserveNullAndEmptyArrays: true } },
+          { $unwind: { path: "$listing", preserveNullAndEmptyArrays: true } },
+          {
+            $lookup: {
+              from: User.collection.name,
+              localField: "listing.owner",
+              foreignField: "_id",
+              as: "listingOwner",
+              pipeline: [
+                {
+                  $project: {
+                    fullName: 1,
+                    email: 1,
+                    phone: 1,
+                    countryCode: 1,
+                    accountType: 1,
+                    dealerProfile: {
+                      businessName: "$dealerProfile.businessName",
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          { $unwind: { path: "$listingOwner", preserveNullAndEmptyArrays: true } },
+          {
+            $set: {
+              "listing.owner": "$listingOwner",
+            },
+          },
+          {
+            $project: {
+              reporter: 1,
+              listing: 1,
+              reason: 1,
+              message: 1,
+              contactEmail: 1,
+              status: 1,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          },
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
   ]);
+  const items = result.items || [];
+  const totalItems = result.metadata?.[0]?.totalItems || 0;
 
   return {
     items: items.map(serializeReport),

@@ -262,6 +262,9 @@ export const publicListingSearchQuerySchema = Joi.object({
   listing: Joi.string().trim().max(160).allow(""),
   dealer: Joi.string().trim().max(160).allow(""),
   city: Joi.string().trim().max(120).allow(""),
+  country: Joi.string().trim().max(120).allow(""),
+  selectedCountry: Joi.string().trim().max(120).allow(""),
+  countryName: Joi.string().trim().max(120).allow(""),
 
   category: Joi.string().trim().max(80).allow(""),
   categoryId: objectId.allow("").optional(),
@@ -309,11 +312,17 @@ export const featuredDealersQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(48).default(4),
   q: Joi.string().trim().max(120).allow("").default(""),
   city: Joi.string().trim().max(120).allow("").default(""),
+  country: Joi.string().trim().max(120).allow("").default(""),
+  selectedCountry: Joi.string().trim().max(120).allow("").default(""),
+  countryName: Joi.string().trim().max(120).allow("").default(""),
 });
 
 export const homeCategoryTypeCountsQuerySchema = Joi.object({
   city: Joi.string().trim().max(120).allow("").default(""),
   selectedCity: Joi.string().trim().max(120).allow("").default(""),
+  country: Joi.string().trim().max(120).allow("").default(""),
+  selectedCountry: Joi.string().trim().max(120).allow("").default(""),
+  countryName: Joi.string().trim().max(120).allow("").default(""),
 });
 
 export const publicListingCompareSchema = Joi.object({
@@ -347,6 +356,9 @@ export const publicSellerListingsQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(24).default(8),
   q: Joi.string().trim().max(120).allow("").default(""),
   city: Joi.string().trim().max(120).allow("").default(""),
+  country: Joi.string().trim().max(120).allow("").default(""),
+  selectedCountry: Joi.string().trim().max(120).allow("").default(""),
+  countryName: Joi.string().trim().max(120).allow("").default(""),
   categoryGroup: Joi.string()
     .valid("all", "vehicles", "equipment")
     .default("all"),

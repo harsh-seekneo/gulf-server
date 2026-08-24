@@ -118,16 +118,10 @@ export const getListingById = asyncHandler(async (req, res) => {
 export const getMyListings = asyncHandler(async (req, res) => {
   const userId = req.user._id;
 
-  console.log("=================================");
-  console.log("Dealer ID:", userId);
-
   const result = await getMyListingsService(
     userId,
     req.validated.query
   );
-
-  console.log("Listings Found:", result.items.length);
-  console.log(result.items);
 
   return ApiResponse(res, 200, result, "Listings fetched successfully");
 });

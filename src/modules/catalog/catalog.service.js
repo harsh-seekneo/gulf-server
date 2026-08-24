@@ -2,6 +2,7 @@ import Category from "./models/category.model.js";
 import Brand from "./models/brand.model.js";
 import CatalogModel from "./models/catalogModel.model.js";
 import Variant from "./models/variant.model.js";
+import mongoose from "mongoose";
 
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/fileStorage.js";
@@ -166,6 +167,39 @@ const getPagination = ({ page = 1, limit = 10 }) => {
 const getSort = ({ sortBy = "createdAt", sortOrder = "desc" }) => {
   return {
     [sortBy]: sortOrder === "asc" ? 1 : -1,
+  };
+};
+
+const toObjectId = (value) => new mongoose.Types.ObjectId(value);
+const toOptionalObjectId = (value) =>
+  mongoose.Types.ObjectId.isValid(value) ? new mongoose.Types.ObjectId(value) : value;
+
+const getFacetPage = async ({
+  model,
+  match,
+  sort,
+  skip,
+  limit,
+  itemStages = [],
+}) => {
+  const [result = {}] = await model.aggregate([
+    { $match: match },
+    {
+      $facet: {
+        items: [
+          { $sort: sort },
+          { $skip: skip },
+          { $limit: limit },
+          ...itemStages,
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
+  ]);
+
+  return {
+    items: result.items || [],
+    totalItems: result.metadata?.[0]?.totalItems || 0,
   };
 };
 
@@ -406,15 +440,26 @@ export const getCategoriesService = async (query) => {
   }
 
 
-  const [items, totalItems] = await Promise.all([
-    Category.find(filter)
-      .sort(getSort(query))
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-
-    Category.countDocuments(filter),
-  ]);
+  const { items, totalItems } = await getFacetPage({
+    model: Category,
+    match: filter,
+    sort: getSort(query),
+    skip,
+    limit,
+    itemStages: [
+      {
+        $project: {
+          name: 1,
+          parentCategory: 1,
+          vehicleFormType: 1,
+          status: 1,
+          categoryImage: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ],
+  });
 
   return createPaginationResponse({
     items,
@@ -553,13 +598,19 @@ export const getCategoryOptionsService =
         query.parentCategory;
     }
 
-    return Category.find(filter)
-      .select("name parentCategory status categoryImage vehicleFormType")
-      .sort({
-        parentCategory: 1,
-        name: 1,
-      })
-      .lean();
+    return Category.aggregate([
+      { $match: filter },
+      { $sort: { parentCategory: 1, name: 1 } },
+      {
+        $project: {
+          name: 1,
+          parentCategory: 1,
+          status: 1,
+          categoryImage: 1,
+          vehicleFormType: 1,
+        },
+      },
+    ]);
   };
 
 /*
@@ -637,19 +688,46 @@ export const getBrandsService = async (query) => {
   }
 
   if (query.category) {
-    filter.category = query.category;
+    filter.category = toObjectId(query.category);
   }
 
-  const [items, totalItems] = await Promise.all([
-    Brand.find(filter)
-      .populate("category", "name status categoryImage")
-      .sort(getSort(query))
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-
-    Brand.countDocuments(filter),
-  ]);
+  const { items, totalItems } = await getFacetPage({
+    model: Brand,
+    match: filter,
+    sort: getSort(query),
+    skip,
+    limit,
+    itemStages: [
+      {
+        $lookup: {
+          from: Category.collection.name,
+          localField: "category",
+          foreignField: "_id",
+          as: "category",
+          pipeline: [
+            {
+              $project: {
+                name: 1,
+                status: 1,
+                categoryImage: 1,
+              },
+            },
+          ],
+        },
+      },
+      { $unwind: { path: "$category", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          name: 1,
+          category: 1,
+          status: 1,
+          brandLogo: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ],
+  });
 
   return createPaginationResponse({
     items,
@@ -776,19 +854,27 @@ export const getBrandOptionsService = async (query) => {
   };
 
   if (query.category) {
-    filter.category = query.category;
+    filter.category = toOptionalObjectId(query.category);
   }
 
   if (query.excludeBrandId) {
     filter._id = {
-      $ne: query.excludeBrandId,
+      $ne: toOptionalObjectId(query.excludeBrandId),
     };
   }
 
-  return Brand.find(filter)
-    .select("name category status brandLogo")
-    .sort({ name: 1 })
-    .lean();
+  return Brand.aggregate([
+    { $match: filter },
+    { $sort: { name: 1 } },
+    {
+      $project: {
+        name: 1,
+        category: 1,
+        status: 1,
+        brandLogo: 1,
+      },
+    },
+  ]);
 };
 
 /*
@@ -878,24 +964,52 @@ export const getCatalogModelsService = async (query) => {
   }
 
   if (query.category) {
-    filter.category = query.category;
+    filter.category = toObjectId(query.category);
   }
 
   if (query.brand) {
-    filter.brand = query.brand;
+    filter.brand = toObjectId(query.brand);
   }
 
-  const [items, totalItems] = await Promise.all([
-    CatalogModel.find(filter)
-      .populate("category", "name status")
-      .populate("brand", "name status brandLogo")
-      .sort(getSort(query))
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-
-    CatalogModel.countDocuments(filter),
-  ]);
+  const { items, totalItems } = await getFacetPage({
+    model: CatalogModel,
+    match: filter,
+    sort: getSort(query),
+    skip,
+    limit,
+    itemStages: [
+      {
+        $lookup: {
+          from: Category.collection.name,
+          localField: "category",
+          foreignField: "_id",
+          as: "category",
+          pipeline: [{ $project: { name: 1, status: 1 } }],
+        },
+      },
+      {
+        $lookup: {
+          from: Brand.collection.name,
+          localField: "brand",
+          foreignField: "_id",
+          as: "brand",
+          pipeline: [{ $project: { name: 1, status: 1, brandLogo: 1 } }],
+        },
+      },
+      { $unwind: { path: "$category", preserveNullAndEmptyArrays: true } },
+      { $unwind: { path: "$brand", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          name: 1,
+          category: 1,
+          brand: 1,
+          status: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ],
+  });
 
   return createPaginationResponse({
     items,
@@ -1030,23 +1144,31 @@ export const getCatalogModelOptionsService = async (query) => {
   };
 
   if (query.category) {
-    filter.category = query.category;
+    filter.category = toOptionalObjectId(query.category);
   }
 
   if (query.brand) {
-    filter.brand = query.brand;
+    filter.brand = toOptionalObjectId(query.brand);
   }
 
   if (query.excludeCatalogModelId) {
     filter._id = {
-      $ne: query.excludeCatalogModelId,
+      $ne: toOptionalObjectId(query.excludeCatalogModelId),
     };
   }
 
-  return CatalogModel.find(filter)
-    .select("name category brand status")
-    .sort({ name: 1 })
-    .lean();
+  return CatalogModel.aggregate([
+    { $match: filter },
+    { $sort: { name: 1 } },
+    {
+      $project: {
+        name: 1,
+        category: 1,
+        brand: 1,
+        status: 1,
+      },
+    },
+  ]);
 };
 
 /*
@@ -1144,29 +1266,67 @@ export const getVariantsService = async (query) => {
   }
 
   if (query.category) {
-    filter.category = query.category;
+    filter.category = toObjectId(query.category);
   }
 
   if (query.brand) {
-    filter.brand = query.brand;
+    filter.brand = toObjectId(query.brand);
   }
 
   if (query.catalogModel) {
-    filter.catalogModel = query.catalogModel;
+    filter.catalogModel = toObjectId(query.catalogModel);
   }
 
-  const [items, totalItems] = await Promise.all([
-    Variant.find(filter)
-      .populate("category", "name status")
-      .populate("brand", "name status brandLogo")
-      .populate("catalogModel", "name status")
-      .sort(getSort(query))
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-
-    Variant.countDocuments(filter),
-  ]);
+  const { items, totalItems } = await getFacetPage({
+    model: Variant,
+    match: filter,
+    sort: getSort(query),
+    skip,
+    limit,
+    itemStages: [
+      {
+        $lookup: {
+          from: Category.collection.name,
+          localField: "category",
+          foreignField: "_id",
+          as: "category",
+          pipeline: [{ $project: { name: 1, status: 1 } }],
+        },
+      },
+      {
+        $lookup: {
+          from: Brand.collection.name,
+          localField: "brand",
+          foreignField: "_id",
+          as: "brand",
+          pipeline: [{ $project: { name: 1, status: 1, brandLogo: 1 } }],
+        },
+      },
+      {
+        $lookup: {
+          from: CatalogModel.collection.name,
+          localField: "catalogModel",
+          foreignField: "_id",
+          as: "catalogModel",
+          pipeline: [{ $project: { name: 1, status: 1 } }],
+        },
+      },
+      { $unwind: { path: "$category", preserveNullAndEmptyArrays: true } },
+      { $unwind: { path: "$brand", preserveNullAndEmptyArrays: true } },
+      { $unwind: { path: "$catalogModel", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          name: 1,
+          category: 1,
+          brand: 1,
+          catalogModel: 1,
+          status: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ],
+  });
 
   return createPaginationResponse({
     items,
@@ -1287,27 +1447,36 @@ export const getVariantOptionsService = async (query) => {
   };
 
   if (query.category) {
-    filter.category = query.category;
+    filter.category = toOptionalObjectId(query.category);
   }
 
   if (query.brand) {
-    filter.brand = query.brand;
+    filter.brand = toOptionalObjectId(query.brand);
   }
 
   if (query.catalogModel) {
-    filter.catalogModel = query.catalogModel;
+    filter.catalogModel = toOptionalObjectId(query.catalogModel);
   }
 
   if (query.excludeVariantId) {
     filter._id = {
-      $ne: query.excludeVariantId,
+      $ne: toOptionalObjectId(query.excludeVariantId),
     };
   }
 
-  return Variant.find(filter)
-    .select("name category brand catalogModel status")
-    .sort({ name: 1 })
-    .lean();
+  return Variant.aggregate([
+    { $match: filter },
+    { $sort: { name: 1 } },
+    {
+      $project: {
+        name: 1,
+        category: 1,
+        brand: 1,
+        catalogModel: 1,
+        status: 1,
+      },
+    },
+  ]);
 };
 
 /*
@@ -1400,15 +1569,25 @@ export const getCatalogOverviewService = async () => {
 export const getCatalogMegaMenuService = async () => {
   const menuCategoryNames = CATALOG_MENU_GROUPS.flatMap(getMenuCategoryNames);
 
-  const categories = await Category.find({
-    isDeleted: false,
-    status: "ACTIVE",
-    name: {
-      $in: menuCategoryNames.map(createExactRegex),
+  const categories = await Category.aggregate([
+    {
+      $match: {
+        isDeleted: false,
+        status: "ACTIVE",
+        name: {
+          $in: menuCategoryNames.map(createExactRegex),
+        },
+      },
     },
-  })
-    .select("name parentCategory status categoryImage")
-    .lean();
+    {
+      $project: {
+        name: 1,
+        parentCategory: 1,
+        status: 1,
+        categoryImage: 1,
+      },
+    },
+  ]);
 
   const categoryByName = new Map(
     categories.map((category) => [normalizeLookupValue(category.name), category]),
@@ -1416,16 +1595,26 @@ export const getCatalogMegaMenuService = async () => {
 
   const categoryIds = categories.map((category) => category._id);
 
-  const brands = await Brand.find({
-    isDeleted: false,
-    status: "ACTIVE",
-    category: {
-      $in: categoryIds,
+  const brands = await Brand.aggregate([
+    {
+      $match: {
+        isDeleted: false,
+        status: "ACTIVE",
+        category: {
+          $in: categoryIds,
+        },
+      },
     },
-  })
-    .select("name category status brandLogo")
-    .sort({ name: 1 })
-    .lean();
+    { $sort: { name: 1 } },
+    {
+      $project: {
+        name: 1,
+        category: 1,
+        status: 1,
+        brandLogo: 1,
+      },
+    },
+  ]);
 
   const brandsByCategory = brands.reduce((result, brand) => {
     const categoryId = String(brand.category);

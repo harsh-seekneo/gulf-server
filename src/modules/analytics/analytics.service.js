@@ -34,14 +34,22 @@ const getDefaultRange = () => {
 
 const parseRange = (query = {}) => {
   const fallback = getDefaultRange();
-  const from = query.from ? new Date(query.from) : fallback.from;
-  const to = query.to ? new Date(query.to) : fallback.to;
+  let from = query.from ? new Date(query.from) : fallback.from;
+  let to = query.to ? new Date(query.to) : fallback.to;
 
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
     return fallback;
   }
 
+  from.setHours(0, 0, 0, 0);
   to.setHours(23, 59, 59, 999);
+
+  if (from > to) {
+    [from, to] = [to, from];
+    from.setHours(0, 0, 0, 0);
+    to.setHours(23, 59, 59, 999);
+  }
+
   return { from, to };
 };
 

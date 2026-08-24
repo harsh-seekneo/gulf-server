@@ -5,6 +5,7 @@ import AdvertisementSubscription from "../advertisementSubscription/advertisemen
 import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import User from "../user/user.model.js";
+import Admin from "../admin/admin.model.js";
 import {
   ADVERTISEMENT_CATEGORY_LABELS,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
@@ -92,6 +93,11 @@ const PLAN_BENEFIT_BY_AD_CATEGORY = {
     field: "homepageBannerSnapshot",
     planField: "homepageBanner",
     type: "HOMEPAGE_BANNER",
+  },
+  LISTING_BANNER: {
+    field: "listingBannerSnapshot",
+    planField: "listingBanner",
+    type: "LISTING_BANNER",
   },
   LARGE_CATEGORY_BANNER: {
     field: "largeAdsSpaceSnapshot",
@@ -233,6 +239,7 @@ const getDealerPlanAdBenefits = async ({ userId }) => {
           used,
           remaining: Math.max(included - used, 0),
           subscriptionId: subscription._id,
+          subscriptionEndsAt: subscription.endDate || null,
         },
       ];
     }),
@@ -273,6 +280,39 @@ const getAdvertisementEndDate = ({ startsAt, durationDays }) => {
   endsAt.setDate(endsAt.getDate() + durationDays);
 
   return endsAt;
+};
+
+const getAdvertisementEndDateForApproval = async (advertisement) => {
+  const durationEndDate = getAdvertisementEndDate({
+    startsAt: advertisement.startsAt,
+    durationDays: advertisement.durationDays,
+  });
+
+  if (advertisement.paymentMethod !== "DEALER_PLAN" || !advertisement.dealerSubscription) {
+    return durationEndDate;
+  }
+
+  const dealerSubscription = await DealerSubscription.findById(
+    advertisement.dealerSubscription,
+  ).select("endDate status");
+
+  if (!dealerSubscription) {
+    throw ApiError(400, "Dealer subscription is no longer available for this advertisement");
+  }
+
+  if (dealerSubscription.status !== "ACTIVE") {
+    throw ApiError(400, "Dealer subscription is not active for this advertisement");
+  }
+
+  if (!dealerSubscription.endDate) {
+    return durationEndDate;
+  }
+
+  if (dealerSubscription.endDate <= advertisement.startsAt) {
+    throw ApiError(400, "Dealer subscription has expired for this advertisement");
+  }
+
+  return dealerSubscription.endDate;
 };
 
 const deleteCreativeFiles = async (creatives, devices = ["desktop", "tablet", "mobile"]) => {
@@ -384,6 +424,11 @@ export const createAdvertisementService = async (payload) => {
           category: payload.category,
         })
       : null;
+
+  if (payload.useDealerPlanBenefit && !dealerPlanBenefit) {
+    throw ApiError(400, "No included dealer plan advertisement slot is available for this category");
+  }
+
   const price = isAdminCreated || dealerPlanBenefit
     ? 0
     : await getAdvertisementPrice({
@@ -551,6 +596,10 @@ export const submitAdvertisementDraftService = async ({
       excludeAdvertisementId: advertisement._id,
     });
 
+    if (payload.useDealerPlanBenefit && !dealerPlanBenefit) {
+      throw ApiError(400, "No included dealer plan advertisement slot is available for this category");
+    }
+
     if (dealerPlanBenefit) {
       applyDealerPlanBenefitPayment(advertisement, dealerPlanBenefit);
     } else {
@@ -624,16 +673,69 @@ export const getAdvertisementsService = async (query) => {
     filter.status = query.status;
   }
 
-  const [items, totalItems] = await Promise.all([
-    Advertisement.find(filter)
-      .populate("createdByUser", "fullName name email accountType")
-      .populate("createdByAdmin", "name email role")
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    Advertisement.countDocuments(filter),
+  const [result = {}] = await Advertisement.aggregate([
+    { $match: filter },
+    {
+      $facet: {
+        items: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: User.collection.name,
+              localField: "createdByUser",
+              foreignField: "_id",
+              as: "createdByUser",
+              pipeline: [
+                {
+                  $project: {
+                    fullName: 1,
+                    name: 1,
+                    email: 1,
+                    accountType: 1,
+                  },
+                },
+              ],
+            },
+          },
+          {
+            $lookup: {
+              from: Admin.collection.name,
+              localField: "createdByAdmin",
+              foreignField: "_id",
+              as: "createdByAdmin",
+              pipeline: [{ $project: { name: 1, email: 1, role: 1 } }],
+            },
+          },
+          { $unwind: { path: "$createdByUser", preserveNullAndEmptyArrays: true } },
+          { $unwind: { path: "$createdByAdmin", preserveNullAndEmptyArrays: true } },
+          {
+            $project: {
+              advertisementId: 1,
+              name: 1,
+              category: 1,
+              durationDays: 1,
+              price: 1,
+              totalAmount: 1,
+              status: 1,
+              paymentStatus: 1,
+              paymentMethod: 1,
+              createdAt: 1,
+              createdByUser: 1,
+              createdByAdmin: 1,
+              details: {
+                businessName: "$details.businessName",
+              },
+            },
+          },
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
   ]);
+  const items = result.items || [];
+  const totalItems = result.metadata?.[0]?.totalItems || 0;
 
   return createPaginationResponse({
     items: items.map(attachCategoryLabel),
@@ -702,7 +804,7 @@ export const getUserAdvertisementsService = async ({ userId, query = {} }) => {
   const skip = (page - 1) * limit;
 
   const filter = {
-    createdByUser: userId,
+    createdByUser: new mongoose.Types.ObjectId(userId),
     isDeleted: false,
   };
 
@@ -726,14 +828,46 @@ export const getUserAdvertisementsService = async ({ userId, query = {} }) => {
     ];
   }
 
-  const [items, totalItems] = await Promise.all([
-    Advertisement.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    Advertisement.countDocuments(filter),
+  const [result = {}] = await Advertisement.aggregate([
+    { $match: filter },
+    {
+      $facet: {
+        items: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              advertisementId: 1,
+              name: 1,
+              category: 1,
+              redirectTo: 1,
+              creatives: 1,
+              durationDays: 1,
+              price: 1,
+              subtotalAmount: 1,
+              taxAmount: 1,
+              totalAmount: 1,
+              status: 1,
+              paymentStatus: 1,
+              paymentMethod: 1,
+              currentStep: 1,
+              startsAt: 1,
+              endsAt: 1,
+              viewCount: 1,
+              clickCount: 1,
+              rejectionReason: 1,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          },
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
   ]);
+  const items = result.items || [];
+  const totalItems = result.metadata?.[0]?.totalItems || 0;
 
   return createPaginationResponse({
     items: items.map(attachCategoryLabel),
@@ -979,10 +1113,7 @@ export const approveAdvertisementService = async ({
   advertisement.rejectionRemark = null;
   advertisement.startsAt = advertisement.startsAt || new Date();
 
-  advertisement.endsAt = getAdvertisementEndDate({
-    startsAt: advertisement.startsAt,
-    durationDays: advertisement.durationDays,
-  });
+  advertisement.endsAt = await getAdvertisementEndDateForApproval(advertisement);
 
   await advertisement.save();
 

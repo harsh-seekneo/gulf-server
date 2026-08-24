@@ -32,6 +32,10 @@ const notificationCategoryPrefixes = {
   subscription: ["SUBSCRIPTION_", "LISTING_LIMIT_"],
 };
 
+const escapeRegex = (value = "") => {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
+
 const applyNotificationFilters = ({
   query,
   category,
@@ -58,8 +62,9 @@ const applyNotificationFilters = ({
   }
 
   if (search?.trim()) {
+    const escapedSearch = escapeRegex(search.trim());
     const searchRegex = {
-      $regex: search.trim(),
+      $regex: escapedSearch,
       $options: "i",
     };
     const searchFilter = {
@@ -1128,23 +1133,48 @@ export const listUserNotifications = async ({
 }) => {
   const safePage = Math.max(Number(page) || 1, 1);
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 50);
+  const recipientUserId = new mongoose.Types.ObjectId(userId);
   const query = applyNotificationFilters({
-    query: { recipientUser: userId },
+    query: { recipientUser: recipientUserId },
     category,
     type,
     unreadOnly,
     search,
   });
 
-  const [items, total, unreadCount] = await Promise.all([
-    Notification.find(query)
-      .sort({ createdAt: -1 })
-      .skip((safePage - 1) * safeLimit)
-      .limit(safeLimit)
-      .lean(),
-    Notification.countDocuments(query),
-    Notification.countDocuments({ recipientUser: userId, readAt: null }),
+  const [result = {}, unreadCount] = await Promise.all([
+    Notification.aggregate([
+      { $match: query },
+      {
+        $facet: {
+          items: [
+            { $sort: { createdAt: -1 } },
+            { $skip: (safePage - 1) * safeLimit },
+            { $limit: safeLimit },
+            {
+              $project: {
+                recipientUser: 1,
+                recipientBrowserId: 1,
+                type: 1,
+                title: 1,
+                body: 1,
+                link: 1,
+                data: 1,
+                readAt: 1,
+                deliveryStatus: 1,
+                createdAt: 1,
+              },
+            },
+          ],
+          metadata: [{ $count: "total" }],
+        },
+      },
+    ]),
+    Notification.countDocuments({ recipientUser: recipientUserId, readAt: null }),
   ]);
+  const pageResult = result[0] || {};
+  const items = pageResult.items || [];
+  const total = pageResult.metadata?.[0]?.total || 0;
 
   return {
     items,
@@ -1176,16 +1206,62 @@ export const listAdminNotifications = async ({
     search,
   });
 
-  const [items, total, unreadCount] = await Promise.all([
-    Notification.find(query)
-      .populate("recipientUser", "fullName email accountType")
-      .sort({ createdAt: -1 })
-      .skip((safePage - 1) * safeLimit)
-      .limit(safeLimit)
-      .lean(),
-    Notification.countDocuments(query),
+  const [result = {}, unreadCount] = await Promise.all([
+    Notification.aggregate([
+      { $match: query },
+      {
+        $facet: {
+          items: [
+            { $sort: { createdAt: -1 } },
+            { $skip: (safePage - 1) * safeLimit },
+            { $limit: safeLimit },
+            {
+              $lookup: {
+                from: User.collection.name,
+                localField: "recipientUser",
+                foreignField: "_id",
+                as: "recipientUser",
+                pipeline: [
+                  {
+                    $project: {
+                      fullName: 1,
+                      email: 1,
+                      accountType: 1,
+                    },
+                  },
+                ],
+              },
+            },
+            { $unwind: { path: "$recipientUser", preserveNullAndEmptyArrays: true } },
+            {
+              $project: {
+                recipientUser: 1,
+                recipientBrowserId: 1,
+                type: 1,
+                title: 1,
+                body: 1,
+                link: 1,
+                deliveryStatus: 1,
+                deliveries: {
+                  $map: {
+                    input: { $ifNull: ["$deliveries", []] },
+                    as: "delivery",
+                    in: { status: "$$delivery.status" },
+                  },
+                },
+                createdAt: 1,
+              },
+            },
+          ],
+          metadata: [{ $count: "total" }],
+        },
+      },
+    ]),
     Notification.countDocuments({ readAt: null }),
   ]);
+  const pageResult = result[0] || {};
+  const items = pageResult.items || [];
+  const total = pageResult.metadata?.[0]?.total || 0;
 
   return {
     items,

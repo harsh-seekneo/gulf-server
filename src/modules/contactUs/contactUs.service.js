@@ -1,6 +1,10 @@
 import ContactUs from "./contactUs.model.js";
 import ApiError from "../../utils/ApiError.js";
 
+const escapeRegex = (value = "") => {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
+
 const generateInquiryId = async () => {
   const lastEntry = await ContactUs.findOne({ inquiryId: { $exists: true } })
     .sort({ createdAt: -1 })
@@ -78,7 +82,7 @@ export const getAllContactUsService = async (query) => {
   }
 
   if (query.search) {
-    const searchRegex = { $regex: query.search, $options: "i" };
+    const searchRegex = { $regex: escapeRegex(query.search), $options: "i" };
     filter.$or = [
       { fullName: searchRegex },
       { email: searchRegex },
@@ -87,10 +91,33 @@ export const getAllContactUsService = async (query) => {
     ];
   }
 
-  const [items, totalItems] = await Promise.all([
-    ContactUs.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
-    ContactUs.countDocuments(filter),
+  const [result = {}] = await ContactUs.aggregate([
+    { $match: filter },
+    {
+      $facet: {
+        items: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              inquiryId: 1,
+              fullName: 1,
+              email: 1,
+              phone: 1,
+              enquiryType: 1,
+              isRead: 1,
+              status: 1,
+              createdAt: 1,
+            },
+          },
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
   ]);
+  const items = result.items || [];
+  const totalItems = result.metadata?.[0]?.totalItems || 0;
 
   return {
     items,

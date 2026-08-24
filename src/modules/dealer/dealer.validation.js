@@ -92,6 +92,7 @@ export const paymentStepSchema = Joi.object({
  .required(),
 
  paymentMethod:Joi.string()
+ .valid("card", "wallet", "CARD", "WALLET")
  .required(),
 
 });

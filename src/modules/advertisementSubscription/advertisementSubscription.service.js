@@ -66,11 +66,20 @@ export const createAdvertisementSubscriptionService = async (payload) => {
 };
 
 export const getAdvertisementSubscriptionsService = async () => {
-  const subscriptions = await AdvertisementSubscription.find({
-    isDeleted: false,
-  })
-    .sort({ category: 1 })
-    .lean();
+  const subscriptions = await AdvertisementSubscription.aggregate([
+    { $match: { isDeleted: false } },
+    { $sort: { category: 1 } },
+    {
+      $project: {
+        category: 1,
+        pricingTiers: 1,
+        status: 1,
+        isMostPopular: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    },
+  ]);
 
   return subscriptions.map(attachLabel);
 };

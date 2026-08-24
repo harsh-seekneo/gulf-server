@@ -125,6 +125,8 @@ export const createSubscriptionPlanSchema = Joi.object({
 
   homepageBanner: Joi.number().integer().min(0).allow(null),
 
+  listingBanner: Joi.number().integer().min(0).allow(null),
+
   largeAdsSpace: Joi.number().integer().min(0).allow(null),
 
   smallAdsSpace: Joi.number().integer().min(0).allow(null),
@@ -147,6 +149,7 @@ export const updateSubscriptionPlanSchema = Joi.object({
   maxVideos: Joi.number().integer().min(0).allow(null),
   activeListingCount: Joi.number().integer().min(0).allow(null),
   homepageBanner: Joi.number().integer().min(0).allow(null),
+  listingBanner: Joi.number().integer().min(0).allow(null),
   largeAdsSpace: Joi.number().integer().min(0).allow(null),
   smallAdsSpace: Joi.number().integer().min(0).allow(null),
   features: Joi.array().items(Joi.string().trim().min(1).max(200)),
@@ -171,6 +174,7 @@ export const bulkUpdateSubscriptionPlansSchema = Joi.object({
         maxVideos: Joi.number().integer().min(0).allow(null),
         activeListingCount: Joi.number().integer().min(0).allow(null),
         homepageBanner: Joi.number().integer().min(0).allow(null),
+        listingBanner: Joi.number().integer().min(0).allow(null),
         largeAdsSpace: Joi.number().integer().min(0).allow(null),
         smallAdsSpace: Joi.number().integer().min(0).allow(null),
         features: Joi.array().items(Joi.string().trim().min(1).max(200)),

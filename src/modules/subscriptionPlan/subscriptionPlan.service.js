@@ -47,7 +47,7 @@ const assertPlanFieldRules = ({ existingPlan = null, payload }) => {
 
   const allowsAdSpace = !isAddOn && AD_SPACE_ALLOWED_CATEGORIES.includes(category);
 
-  for (const key of ["homepageBanner", "largeAdsSpace", "smallAdsSpace"]) {
+  for (const key of ["homepageBanner", "listingBanner", "largeAdsSpace", "smallAdsSpace"]) {
     if (!allowsAdSpace && hasProvidedValue(payload, key)) {
       throw ApiError(
         400,
@@ -85,10 +85,55 @@ export const createSubscriptionPlanService = async (payload) => {
 
 export const getPlansByCategoryService = async (category) => {
   try {
-    const plans = await SubscriptionPlan.find({ category }).sort({
-      displayOrder: 1,
-      createdAt: 1,
-    });
+    const plans = await SubscriptionPlan.aggregate([
+      { $match: { category } },
+      { $sort: { displayOrder: 1, createdAt: 1 } },
+      {
+        $project: {
+          planName: 1,
+          planNameNormalized: 1,
+          category: 1,
+          planType: 1,
+          pricingGroup: 1,
+          applicableCategories: 1,
+          description: 1,
+          pricingTiers: 1,
+          activeListingCount: 1,
+          listingLimit: 1,
+          listingDuration: 1,
+          maxPhotos: 1,
+          maxVideos: 1,
+          promotionType: 1,
+          minimumActiveVehicles: 1,
+          homepageBanner: 1,
+          listingBanner: 1,
+          largeAdsSpace: 1,
+          smallAdsSpace: 1,
+          isAddOn: 1,
+          status: 1,
+          displayOrder: 1,
+          hasVehicleVideo: 1,
+          visibility: 1,
+          hasFeaturedListing: 1,
+          hasAutomaticListingRefresh: 1,
+          hasWhatsappPhoneEnquiries: 1,
+          requiresAdminApproval: 1,
+          features: 1,
+          businessFeatures: 1,
+          basePrice: 1,
+          vatEnabled: 1,
+          vatPercentage: 1,
+          vatAmount: 1,
+          finalPrice: 1,
+          isMostPopular: 1,
+          launchOfferEnabled: 1,
+          launchOfferFreeMonths: 1,
+          launchOfferFirstPurchaseOnly: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ]);
 
     return plans;
   } catch (error) {
@@ -229,10 +274,60 @@ export const bulkDeleteSubscriptionPlansService = async (ids) => {
 
 export const getPublicPlansByCategoryService = async (category) => {
   try {
-    const plans = await SubscriptionPlan.find({
-      category,
-      status: "ACTIVE",
-    }).sort({ displayOrder: 1, createdAt: 1 });
+    const plans = await SubscriptionPlan.aggregate([
+      {
+        $match: {
+          category,
+          status: "ACTIVE",
+        },
+      },
+      { $sort: { displayOrder: 1, createdAt: 1 } },
+      {
+        $project: {
+          planName: 1,
+          planNameNormalized: 1,
+          category: 1,
+          planType: 1,
+          pricingGroup: 1,
+          applicableCategories: 1,
+          description: 1,
+          pricingTiers: 1,
+          activeListingCount: 1,
+          listingLimit: 1,
+          listingDuration: 1,
+          maxPhotos: 1,
+          maxVideos: 1,
+          promotionType: 1,
+          minimumActiveVehicles: 1,
+          homepageBanner: 1,
+          listingBanner: 1,
+          largeAdsSpace: 1,
+          smallAdsSpace: 1,
+          isAddOn: 1,
+          status: 1,
+          displayOrder: 1,
+          hasVehicleVideo: 1,
+          visibility: 1,
+          hasFeaturedListing: 1,
+          hasAutomaticListingRefresh: 1,
+          hasWhatsappPhoneEnquiries: 1,
+          requiresAdminApproval: 1,
+          features: 1,
+          businessFeatures: 1,
+          basePrice: 1,
+          vatEnabled: 1,
+          vatPercentage: 1,
+          vatAmount: 1,
+          finalPrice: 1,
+          isMostPopular: 1,
+          launchOfferEnabled: 1,
+          launchOfferFreeMonths: 1,
+          launchOfferFirstPurchaseOnly: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ]);
 
     return plans;
   } catch (error) {

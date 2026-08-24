@@ -95,9 +95,35 @@ export const purchasePlanService = async (
 
 export const getMySubscriptionsService = async (userId) => {
   try {
-    return UserSubscription.find({ user: userId }).sort({
-      purchasedAt: -1,
-    });
+    return UserSubscription.aggregate([
+      { $match: { user: new mongoose.Types.ObjectId(userId) } },
+      { $sort: { purchasedAt: -1 } },
+      {
+        $project: {
+          plan: 1,
+          planNameSnapshot: 1,
+          category: 1,
+          status: 1,
+          pricingTierSnapshot: 1,
+          pricePaid: 1,
+          activeListingCountSnapshot: 1,
+          listingsUsed: 1,
+          listingDurationSnapshot: 1,
+          maxPhotosSnapshot: 1,
+          maxVideosSnapshot: 1,
+          promotionTypeSnapshot: 1,
+          isAddOn: 1,
+          addOnSubscriptions: 1,
+          activatedAt: 1,
+          expiresAt: 1,
+          purchasedAt: 1,
+          payment: 1,
+          paymentStatus: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ]);
   } catch (error) {
     console.error(
       error.stack ||
@@ -209,11 +235,41 @@ export const consumeListingSlotService = async (userId, subscriptionId) => {
 
 export const getUsableSubscriptionsListService = async (userId, category) => {
   try {
-    const candidates = await UserSubscription.find({
-      user: userId,
-      category,
-      status: "ACTIVE",
-    }).sort({ purchasedAt: 1 });
+    const candidates = await UserSubscription.aggregate([
+      {
+        $match: {
+          user: new mongoose.Types.ObjectId(userId),
+          category,
+          status: "ACTIVE",
+        },
+      },
+      { $sort: { purchasedAt: 1 } },
+      {
+        $project: {
+          plan: 1,
+          planNameSnapshot: 1,
+          category: 1,
+          status: 1,
+          pricingTierSnapshot: 1,
+          pricePaid: 1,
+          activeListingCountSnapshot: 1,
+          listingsUsed: 1,
+          listingDurationSnapshot: 1,
+          maxPhotosSnapshot: 1,
+          maxVideosSnapshot: 1,
+          promotionTypeSnapshot: 1,
+          isAddOn: 1,
+          addOnSubscriptions: 1,
+          activatedAt: 1,
+          expiresAt: 1,
+          purchasedAt: 1,
+          payment: 1,
+          paymentStatus: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ]);
 
     if (category !== "BULK_LISTING") {
       return candidates.filter((subscription) => hasRemainingSubscriptionQuota(subscription));
@@ -225,7 +281,7 @@ export const getUsableSubscriptionsListService = async (userId, category) => {
       const reservedCount = await countBulkReservedListings(userId, subscription._id);
 
       if (hasRemainingSubscriptionQuota(subscription, reservedCount)) {
-        const subscriptionObject = subscription.toObject();
+        const subscriptionObject = { ...subscription };
         subscriptionObject.bulkQuota = await getBulkQuotaSnapshot(userId, subscription);
         withRemaining.push(subscriptionObject);
       }

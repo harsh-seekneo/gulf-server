@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import Dealer from "../dealer/dealer.model.js";
 import User from "../user/user.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import Brand from "../catalog/models/brand.model.js";
+import CatalogModel from "../catalog/models/catalogModel.model.js";
 import Lead from "./lead.model.js";
 import ApiError from "../../utils/ApiError.js";
 import {
@@ -107,6 +109,10 @@ const getLeadCountryCode = (countryIso) =>
 
 const isDuplicateKeyError = (error) => error?.code === 11000;
 
+const escapeRegex = (value = "") => {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
+
 const getVehicleTitle = (listing = {}) => {
   const info = listing.vehicleInfo || {};
   const brand = info.brand?.name || "";
@@ -169,12 +175,12 @@ const getLeadList = async (filter, query = {}) => {
   const search = query.search?.trim();
   const resolvedFilter = { ...filter };
 
-  if (query.listingId) {
-    resolvedFilter.listingId = query.listingId;
+  if (query.listingId && mongoose.Types.ObjectId.isValid(query.listingId)) {
+    resolvedFilter.listingId = new mongoose.Types.ObjectId(query.listingId);
   }
 
   if (search) {
-    const searchRegex = { $regex: search, $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search), $options: "i" };
     resolvedFilter.$or = [
       { name: searchRegex },
       { phone: searchRegex },
@@ -186,16 +192,186 @@ const getLeadList = async (filter, query = {}) => {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
-  const [leads, totalCount, newTodayCount] = await Promise.all([
-    populateLeadQuery(
-      Lead.find(resolvedFilter).sort({ createdAt: -1 }).skip(skip).limit(limit),
-    ).lean(),
-    Lead.countDocuments(resolvedFilter),
-    Lead.countDocuments({ ...filter, createdAt: { $gte: todayStart } }),
+  const [result = {}] = await Lead.aggregate([
+    { $match: resolvedFilter },
+    {
+      $facet: {
+        leads: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: VehicleListing.collection.name,
+              localField: "listingId",
+              foreignField: "_id",
+              as: "listing",
+              pipeline: [
+                {
+                  $project: {
+                    listingId: 1,
+                    listingType: 1,
+                    createdByAdmin: 1,
+                    pricing: { price: "$pricing.price" },
+                    location: {
+                      country: "$location.country",
+                      city: "$location.city",
+                    },
+                    media: {
+                      featuredImage: "$media.featuredImage",
+                    },
+                    vehicleInfo: {
+                      title: "$vehicleInfo.title",
+                      manufacturingYear: "$vehicleInfo.manufacturingYear",
+                      variantTrim: "$vehicleInfo.variantTrim",
+                      brand: "$vehicleInfo.brand",
+                      catalogModel: "$vehicleInfo.catalogModel",
+                    },
+                    viewCount: 1,
+                    createdAt: 1,
+                  },
+                },
+              ],
+            },
+          },
+          { $unwind: { path: "$listing", preserveNullAndEmptyArrays: true } },
+          {
+            $lookup: {
+              from: Brand.collection.name,
+              localField: "listing.vehicleInfo.brand",
+              foreignField: "_id",
+              as: "brand",
+              pipeline: [{ $project: { name: 1, brandLogo: 1 } }],
+            },
+          },
+          {
+            $lookup: {
+              from: CatalogModel.collection.name,
+              localField: "listing.vehicleInfo.catalogModel",
+              foreignField: "_id",
+              as: "catalogModel",
+              pipeline: [{ $project: { name: 1 } }],
+            },
+          },
+          { $unwind: { path: "$brand", preserveNullAndEmptyArrays: true } },
+          { $unwind: { path: "$catalogModel", preserveNullAndEmptyArrays: true } },
+          {
+            $set: {
+              "listing.vehicleInfo.brand": "$brand",
+              "listing.vehicleInfo.catalogModel": "$catalogModel",
+            },
+          },
+          {
+            $lookup: {
+              from: User.collection.name,
+              localField: "sellerId",
+              foreignField: "_id",
+              as: "seller",
+              pipeline: [
+                { $project: { fullName: 1, name: 1, email: 1, phone: 1, accountType: 1 } },
+              ],
+            },
+          },
+          {
+            $lookup: {
+              from: Dealer.collection.name,
+              localField: "dealerId",
+              foreignField: "_id",
+              as: "dealer",
+              pipeline: [
+                {
+                  $project: {
+                    business: 1,
+                    user: 1,
+                    location: 1,
+                    status: 1,
+                  },
+                },
+              ],
+            },
+          },
+          {
+            $lookup: {
+              from: User.collection.name,
+              localField: "buyerId",
+              foreignField: "_id",
+              as: "buyer",
+              pipeline: [
+                { $project: { fullName: 1, email: 1, phone: 1, countryCode: 1, profileImage: 1 } },
+              ],
+            },
+          },
+          { $unwind: { path: "$seller", preserveNullAndEmptyArrays: true } },
+          { $unwind: { path: "$dealer", preserveNullAndEmptyArrays: true } },
+          { $unwind: { path: "$buyer", preserveNullAndEmptyArrays: true } },
+          {
+            $project: {
+              inquiryType: { $ifNull: ["$inquiryType", "listing"] },
+              customerName: "$name",
+              customerPhone: "$phone",
+              mobileNumber: "$phone",
+              email: { $ifNull: ["$email", ""] },
+              city: { $ifNull: ["$city", ""] },
+              message: { $ifNull: ["$message", "Is it available?"] },
+              status: 1,
+              createdAt: 1,
+              listingId: { $ifNull: ["$listing._id", null] },
+              listingCode: "$listing.listingId",
+              listingCreatedByAdmin: { $toBool: "$listing.createdByAdmin" },
+              seller: "$seller",
+              dealer: "$dealer",
+              buyer: "$buyer",
+              vehicleTitle: {
+                $cond: [
+                  {
+                    $or: [
+                      { $eq: ["$inquiryType", "seller_profile"] },
+                      { $not: ["$listing._id"] },
+                    ],
+                  },
+                  "Seller profile enquiry",
+                  {
+                    $ifNull: [
+                      "$listing.vehicleInfo.title",
+                      {
+                        $trim: {
+                          input: {
+                            $concat: [
+                              { $ifNull: ["$brand.name", ""] },
+                              " ",
+                              { $ifNull: ["$catalogModel.name", ""] },
+                            ],
+                          },
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+              vehicle: {
+                $cond: [
+                  { $ifNull: ["$listing._id", false] },
+                  "$listing",
+                  null,
+                ],
+              },
+            },
+          },
+        ],
+        total: [{ $count: "count" }],
+        today: [
+          { $match: { createdAt: { $gte: todayStart } } },
+          { $count: "count" },
+        ],
+      },
+    },
   ]);
+  const leads = result.leads || [];
+  const totalCount = result.total?.[0]?.count || 0;
+  const newTodayCount = result.today?.[0]?.count || 0;
 
   return {
-    leads: leads.map(mapLead),
+    leads,
     totalCount,
     newTodayCount,
     pagination: {
@@ -424,20 +600,122 @@ export const createSellerLeadService = async (buyer, sellerId, payload) => {
 };
 
 export const getAdminListingLeadsService = async (query = {}) => {
-  const adminListings = await VehicleListing.find({
-    createdByAdmin: true,
-    isDeleted: false,
-  }).select("_id");
+  const page = Number(query.page) || 1;
+  const limit = Number(query.limit) || 50;
+  const skip = (page - 1) * limit;
+  const search = query.search?.trim();
+  const leadMatch = {};
 
-  return getLeadList(
+  if (query.listingId && mongoose.Types.ObjectId.isValid(query.listingId)) {
+    leadMatch.listingId = new mongoose.Types.ObjectId(query.listingId);
+  }
+
+  if (search) {
+    const searchRegex = { $regex: escapeRegex(search), $options: "i" };
+    leadMatch.$or = [
+      { name: searchRegex },
+      { phone: searchRegex },
+      { email: searchRegex },
+      { message: searchRegex },
+    ];
+  }
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const [result = {}] = await Lead.aggregate([
+    { $match: leadMatch },
     {
-      $or: [
-        { listingId: { $in: adminListings.map((listing) => listing._id) } },
-        { inquiryType: "seller_profile" },
-      ],
+      $lookup: {
+        from: VehicleListing.collection.name,
+        localField: "listingId",
+        foreignField: "_id",
+        as: "listing",
+        pipeline: [
+          {
+            $project: {
+              listingId: 1,
+              createdByAdmin: 1,
+              vehicleInfo: {
+                title: "$vehicleInfo.title",
+                manufacturingYear: "$vehicleInfo.manufacturingYear",
+                variantTrim: "$vehicleInfo.variantTrim",
+              },
+            },
+          },
+        ],
+      },
     },
-    query,
-  );
+    { $unwind: { path: "$listing", preserveNullAndEmptyArrays: true } },
+    {
+      $match: {
+        $or: [
+          { "listing.createdByAdmin": true },
+          { inquiryType: "seller_profile" },
+        ],
+      },
+    },
+    {
+      $facet: {
+        leads: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              inquiryType: { $ifNull: ["$inquiryType", "listing"] },
+              customerName: "$name",
+              customerPhone: "$phone",
+              mobileNumber: "$phone",
+              email: { $ifNull: ["$email", ""] },
+              city: { $ifNull: ["$city", ""] },
+              message: { $ifNull: ["$message", "Is it available?"] },
+              status: 1,
+              createdAt: 1,
+              listingId: { $ifNull: ["$listing._id", null] },
+              listingCode: "$listing.listingId",
+              listingCreatedByAdmin: { $toBool: "$listing.createdByAdmin" },
+              vehicleTitle: {
+                $cond: [
+                  { $eq: ["$inquiryType", "seller_profile"] },
+                  "Seller profile enquiry",
+                  { $ifNull: ["$listing.vehicleInfo.title", "Vehicle listing"] },
+                ],
+              },
+              vehicle: {
+                $cond: [
+                  { $ifNull: ["$listing._id", false] },
+                  "$listing",
+                  null,
+                ],
+              },
+            },
+          },
+        ],
+        total: [{ $count: "count" }],
+        today: [
+          { $match: { createdAt: { $gte: todayStart } } },
+          { $count: "count" },
+        ],
+      },
+    },
+  ]);
+
+  const leads = result.leads || [];
+  const totalCount = result.total?.[0]?.count || 0;
+  const newTodayCount = result.today?.[0]?.count || 0;
+
+  return {
+    leads,
+    totalCount,
+    newTodayCount,
+    pagination: {
+      page,
+      limit,
+      totalItems: totalCount,
+      totalPages: Math.ceil(totalCount / limit),
+    },
+  };
 };
 
 export const getAdminLeadAnalyticsService = async () => {

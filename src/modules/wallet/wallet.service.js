@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
 import User from "../user/user.model.js";
+import Admin from "../admin/admin.model.js";
 import ApiError from "../../utils/ApiError.js";
 import {
   getCurrentSequence,
@@ -22,6 +23,10 @@ const WALLET_TRANSACTION_COUNTER_KEY = "WALLET_TRANSACTION";
 const WALLET_TRANSACTION_ID_PREFIX = "WTX";
 const WALLET_TRANSACTION_ID_PATTERN = /^WTX-(\d{8})$/;
 
+const escapeRegex = (value = "") => {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
+
 const createPaginationResponse = ({ items, page, limit, totalItems }) => ({
   items,
   pagination: {
@@ -33,6 +38,35 @@ const createPaginationResponse = ({ items, page, limit, totalItems }) => ({
     hasPreviousPage: page > 1,
   },
 });
+
+const getFacetPage = async ({
+  model,
+  match,
+  sort,
+  skip,
+  limit,
+  itemStages = [],
+}) => {
+  const [result = {}] = await model.aggregate([
+    { $match: match },
+    {
+      $facet: {
+        items: [
+          { $sort: sort },
+          { $skip: skip },
+          { $limit: limit },
+          ...itemStages,
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
+  ]);
+
+  return {
+    items: result.items || [],
+    totalItems: result.metadata?.[0]?.totalItems || 0,
+  };
+};
 
 const getWithdrawalFeeRate = () => {
   const configuredRate = Number(process.env.WALLET_WITHDRAWAL_FEE_RATE || 0);
@@ -124,7 +158,7 @@ export const getWalletTransactionsService = async ({ userId, query = {} }) => {
   const skip = (page - 1) * limit;
 
   const filter = {
-    user: userId,
+    user: new mongoose.Types.ObjectId(userId),
   };
 
   if (query.type) {
@@ -139,14 +173,38 @@ export const getWalletTransactionsService = async ({ userId, query = {} }) => {
     filter.status = query.status;
   }
 
-  const [items, totalItems] = await Promise.all([
-    WalletTransaction.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    WalletTransaction.countDocuments(filter),
+  const [result = {}] = await WalletTransaction.aggregate([
+    { $match: filter },
+    {
+      $facet: {
+        items: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              transactionId: 1,
+              type: 1,
+              direction: 1,
+              status: 1,
+              amount: 1,
+              netAmount: 1,
+              feeAmount: 1,
+              currency: 1,
+              description: 1,
+              referenceType: 1,
+              referenceId: 1,
+              metadata: 1,
+              createdAt: 1,
+            },
+          },
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
   ]);
+  const items = result.items || [];
+  const totalItems = result.metadata?.[0]?.totalItems || 0;
 
   return createPaginationResponse({
     items,
@@ -163,7 +221,13 @@ export const getAdminWalletTransactionsService = async (query = {}) => {
   const search = query.search?.trim();
   const filter = {};
 
-  if (query.type) {
+  if (query.category === "REFUND") {
+    filter.type = { $in: ["ADVERTISEMENT_REFUND", "LISTING_REFUND"] };
+  } else if (query.category === "AD_PURCHASE") {
+    filter.type = "PAYMENT";
+  } else if (query.category === "WITHDRAWAL_REQUEST") {
+    filter.type = "WITHDRAWAL_REQUEST";
+  } else if (query.type) {
     filter.type = query.type;
   }
 
@@ -176,30 +240,63 @@ export const getAdminWalletTransactionsService = async (query = {}) => {
   }
 
   if (search) {
+    const escapedSearch = escapeRegex(search);
     const users = await User.find({
       $or: [
-        { fullName: { $regex: search, $options: "i" } },
-        { name: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } },
+        { fullName: { $regex: escapedSearch, $options: "i" } },
+        { name: { $regex: escapedSearch, $options: "i" } },
+        { email: { $regex: escapedSearch, $options: "i" } },
       ],
     }).select("_id");
 
     filter.$or = [
-      { transactionId: { $regex: search, $options: "i" } },
-      { description: { $regex: search, $options: "i" } },
+      { transactionId: { $regex: escapedSearch, $options: "i" } },
+      { description: { $regex: escapedSearch, $options: "i" } },
       ...(users.length ? [{ user: { $in: users.map((item) => item._id) } }] : []),
     ];
   }
 
-  const [items, totalItems] = await Promise.all([
-    WalletTransaction.find(filter)
-      .populate("user", "fullName name email phone")
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    WalletTransaction.countDocuments(filter),
-  ]);
+  const { items, totalItems } = await getFacetPage({
+    model: WalletTransaction,
+    match: filter,
+    sort: { createdAt: -1 },
+    skip,
+    limit,
+    itemStages: [
+      {
+        $lookup: {
+          from: User.collection.name,
+          localField: "user",
+          foreignField: "_id",
+          as: "user",
+          pipeline: [
+            {
+              $project: {
+                fullName: 1,
+                name: 1,
+                email: 1,
+                phone: 1,
+              },
+            },
+          ],
+        },
+      },
+      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          transactionId: 1,
+          user: 1,
+          type: 1,
+          direction: 1,
+          amount: 1,
+          balanceAfter: 1,
+          status: 1,
+          description: 1,
+          createdAt: 1,
+        },
+      },
+    ],
+  });
 
   return createPaginationResponse({
     items,
@@ -618,14 +715,37 @@ export const getMyWithdrawalRequestsService = async ({ userId, query = {} }) => 
   const limit = Number(query.limit || 20);
   const skip = (page - 1) * limit;
 
-  const [items, totalItems] = await Promise.all([
-    WalletWithdrawalRequest.find({ user: userId })
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    WalletWithdrawalRequest.countDocuments({ user: userId }),
+  const [result = {}] = await WalletWithdrawalRequest.aggregate([
+    { $match: { user: new mongoose.Types.ObjectId(userId) } },
+    {
+      $facet: {
+        items: [
+          { $sort: { createdAt: -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              withdrawalId: 1,
+              amount: 1,
+              feeAmount: 1,
+              netAmount: 1,
+              status: 1,
+              payoutMethod: 1,
+              payoutDetails: 1,
+              paymentReference: 1,
+              adminNote: 1,
+              reviewedAt: 1,
+              paidAt: 1,
+              createdAt: 1,
+            },
+          },
+        ],
+        metadata: [{ $count: "totalItems" }],
+      },
+    },
   ]);
+  const items = result.items || [];
+  const totalItems = result.metadata?.[0]?.totalItems || 0;
 
   return createPaginationResponse({
     items,
@@ -641,15 +761,49 @@ export const getAdminWalletsService = async (query = {}) => {
   const skip = (page - 1) * limit;
   const filter = {};
 
-  const [items, totalItems] = await Promise.all([
-    Wallet.find(filter)
-      .populate("user", "fullName email phone countryCode accountType isActive")
-      .sort({ updatedAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    Wallet.countDocuments(filter),
-  ]);
+  const { items, totalItems } = await getFacetPage({
+    model: Wallet,
+    match: filter,
+    sort: { updatedAt: -1 },
+    skip,
+    limit,
+    itemStages: [
+      {
+        $lookup: {
+          from: User.collection.name,
+          localField: "user",
+          foreignField: "_id",
+          as: "user",
+          pipeline: [
+            {
+              $project: {
+                fullName: 1,
+                email: 1,
+                phone: 1,
+                countryCode: 1,
+                accountType: 1,
+                isActive: 1,
+              },
+            },
+          ],
+        },
+      },
+      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          user: 1,
+          balance: 1,
+          holdBalance: 1,
+          totalCredited: 1,
+          totalDebited: 1,
+          totalWithdrawn: 1,
+          totalFees: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ],
+  });
 
   return createPaginationResponse({
     items,
@@ -680,23 +834,103 @@ export const getAdminWithdrawalRequestsService = async (query = {}) => {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 20);
   const skip = (page - 1) * limit;
+  const search = query.search?.trim();
   const filter = {};
 
   if (query.status) {
     filter.status = query.status;
   }
 
-  const [items, totalItems] = await Promise.all([
-    WalletWithdrawalRequest.find(filter)
-      .populate("user", "fullName email phone countryCode accountType isActive")
-      .populate("reviewedBy", "name email")
-      .populate("paidBy", "name email")
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    WalletWithdrawalRequest.countDocuments(filter),
-  ]);
+  if (search) {
+    const escapedSearch = escapeRegex(search);
+    const users = await User.find({
+      $or: [
+        { fullName: { $regex: escapedSearch, $options: "i" } },
+        { name: { $regex: escapedSearch, $options: "i" } },
+        { email: { $regex: escapedSearch, $options: "i" } },
+        { phone: { $regex: escapedSearch, $options: "i" } },
+      ],
+    }).select("_id");
+
+    filter.$or = [
+      { withdrawalId: { $regex: escapedSearch, $options: "i" } },
+      { paymentReference: { $regex: escapedSearch, $options: "i" } },
+      { "payoutDetails.accountHolderName": { $regex: escapedSearch, $options: "i" } },
+      { "payoutDetails.bankName": { $regex: escapedSearch, $options: "i" } },
+      ...(users.length ? [{ user: { $in: users.map((item) => item._id) } }] : []),
+    ];
+  }
+
+  const { items, totalItems } = await getFacetPage({
+    model: WalletWithdrawalRequest,
+    match: filter,
+    sort: { createdAt: -1 },
+    skip,
+    limit,
+    itemStages: [
+      {
+        $lookup: {
+          from: User.collection.name,
+          localField: "user",
+          foreignField: "_id",
+          as: "user",
+          pipeline: [
+            {
+              $project: {
+                fullName: 1,
+                email: 1,
+                phone: 1,
+                countryCode: 1,
+                accountType: 1,
+                isActive: 1,
+              },
+            },
+          ],
+        },
+      },
+      {
+        $lookup: {
+          from: Admin.collection.name,
+          localField: "reviewedBy",
+          foreignField: "_id",
+          as: "reviewedBy",
+          pipeline: [{ $project: { name: 1, email: 1 } }],
+        },
+      },
+      {
+        $lookup: {
+          from: Admin.collection.name,
+          localField: "paidBy",
+          foreignField: "_id",
+          as: "paidBy",
+          pipeline: [{ $project: { name: 1, email: 1 } }],
+        },
+      },
+      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
+      { $unwind: { path: "$reviewedBy", preserveNullAndEmptyArrays: true } },
+      { $unwind: { path: "$paidBy", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          withdrawalId: 1,
+          user: 1,
+          wallet: 1,
+          transaction: 1,
+          amount: 1,
+          feeAmount: 1,
+          netAmount: 1,
+          status: 1,
+          payoutMethod: 1,
+          payoutDetails: 1,
+          paymentReference: 1,
+          reviewedBy: 1,
+          reviewedAt: 1,
+          paidBy: 1,
+          paidAt: 1,
+          createdAt: 1,
+        },
+      },
+    ],
+  });
 
   return createPaginationResponse({
     items,

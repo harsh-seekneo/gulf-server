@@ -6,6 +6,14 @@ import validateRequest from "../../middlewares/validateRequest.middleware.js";
 
 const router = express.Router();
 
+// Public read — no auth. Used by the storefront to render <head> metadata.
+router.get(
+  "/public/:pageType",
+  validateRequest(pageTypeParamSchema, "params"),
+  seoController.getSeoSetting
+);
+
+// Everything below stays admin-only.
 router.use(authenticateAdmin);
 
 router.get("/", seoController.getAllSeoSettings);

@@ -20,6 +20,11 @@ export const createAdminService = async ({
     }
 
     const normalizedEmail = email.toLowerCase().trim();
+    const adminCount = await Admin.countDocuments();
+
+    if (adminCount > 0) {
+      throw ApiError(403, "Admin creation is disabled after initial setup");
+    }
 
     const existingAdmin = await Admin.findOne({
       email: normalizedEmail,

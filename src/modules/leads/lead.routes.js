@@ -5,6 +5,7 @@ import {
   optionalAuthenticateUser,
 } from "../../middlewares/authUser.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
+import { publicFormLimiter } from "../../middlewares/security.middleware.js";
 import {
   createLead,
   createSellerLead,
@@ -22,6 +23,7 @@ const router = Router();
 
 router.post(
   "/listings/:listingId",
+  publicFormLimiter,
   optionalAuthenticateUser,
   validateRequest(listingLeadParamSchema, "params"),
   validateRequest(createLeadSchema),
@@ -30,6 +32,7 @@ router.post(
 
 router.post(
   "/sellers/:sellerId",
+  publicFormLimiter,
   optionalAuthenticateUser,
   validateRequest(sellerLeadParamSchema, "params"),
   validateRequest(createLeadSchema),

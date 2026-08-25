@@ -7,7 +7,6 @@ const allowedMimeTypes = [
   "image/jpg",
   "image/png",
   "image/webp",
-  "image/svg+xml",
   "application/pdf",
 ];
 
@@ -23,7 +22,7 @@ const fileFilter = (req, file, callback) => {
     return callback(
       new ApiError(
         400,
-        "Only JPG, JPEG, PNG, WEBP, SVG and PDF files are allowed"
+        "Only JPG, JPEG, PNG, WEBP and PDF files are allowed"
       )
     );
 

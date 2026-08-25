@@ -21,7 +21,7 @@ const populateListingRefs = (query) => {
     .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name")
-    .populate("owner", "fullName email phone countryCode accountType isActive")
+    .populate("owner", "fullName email phone countryCode accountType isActive dealerProfile")
     .populate("reviewedBy", "name email")
     .populate("blockedBy", "name email");
 };

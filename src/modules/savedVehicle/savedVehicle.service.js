@@ -22,10 +22,18 @@ const addRangeMatch = (match, field, min, max) => {
   }
 };
 
+const getPublicVisibleListingMatch = (now = new Date()) => ({
+  isDeleted: false,
+  status: "PUBLISHED",
+  isActive: true,
+  isBlocked: false,
+  isSold: { $ne: true },
+  $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }],
+});
+
 const publicListingMatch = {
   "listing.isDeleted": false,
-  "listing.status": "PUBLISHED",
-  "listing.isActive": true,
+  "listing.status": { $in: ["PUBLISHED", "EXPIRED"] },
   "listing.isBlocked": false,
 };
 
@@ -110,10 +118,7 @@ export const saveVehicleService = async (userId, listingId) => {
 
   const listingExists = await VehicleListing.exists({
     _id: listingObjectId,
-    isDeleted: false,
-    status: "PUBLISHED",
-    isActive: true,
-    isBlocked: false,
+    ...getPublicVisibleListingMatch(),
   });
 
   if (!listingExists) {

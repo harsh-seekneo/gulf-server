@@ -7,6 +7,7 @@ import { PaymentIntent } from "../payment/payment.model.js";
 import User from "../user/user.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import { WalletTransaction } from "../wallet/wallet.model.js";
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const COUNTRY_LABELS = {
@@ -23,6 +24,25 @@ const toMoney = (value) => Number(Number(value || 0).toFixed(3));
 const compactNumber = (value) => Number(value || 0);
 
 const formatMonthLabel = (year, month) => `${MONTH_NAMES[month - 1]} ${year}`;
+
+const ACTIVITY_LIMIT_DEFAULT = 8;
+const ACTIVITY_LIMIT_MAX = 200;
+
+const clampActivityLimit = (limit) => {
+  const parsed = Number(limit || ACTIVITY_LIMIT_DEFAULT);
+
+  if (!Number.isFinite(parsed)) return ACTIVITY_LIMIT_DEFAULT;
+
+  return Math.min(ACTIVITY_LIMIT_MAX, Math.max(1, Math.trunc(parsed)));
+};
+
+const prettifyStatus = (status = "") =>
+  String(status || "")
+    .toLowerCase()
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ") || "Active";
 
 const getDefaultRange = () => {
   const now = new Date();
@@ -126,29 +146,247 @@ const mergeMonthlyRevenue = (buckets, groupedRows = []) => {
   return [...map.values()];
 };
 
-const recentActivitiesPipeline = () => [
-  { $sort: { updatedAt: -1 } },
-  { $limit: 8 },
-  {
-    $project: {
-      name: { $ifNull: ["$business.name", "Dealer"] },
-      action: "Dealer Registered",
-      status: {
-        $switch: {
-          branches: [
-            { case: { $eq: ["$status", "APPROVED"] }, then: "Approved" },
-            { case: { $eq: ["$status", "REJECTED"] }, then: "Rejected" },
-            { case: { $eq: ["$status", "PENDING_VERIFICATION"] }, then: "Pending" },
-          ],
-          default: "$status",
+const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
+  const finalLimit = clampActivityLimit(limit);
+  const perCollectionLimit = Math.max(finalLimit, 20);
+  const userCollection = User.collection.name;
+
+  const [
+    dealerActivities,
+    listingActivities,
+    advertisementActivities,
+    userActivities,
+    subscriptionActivities,
+    walletActivities,
+    paymentActivities,
+  ] = await Promise.all([
+    Dealer.aggregate([
+      { $match: { status: { $ne: "DRAFT" } } },
+      { $sort: { updatedAt: -1 } },
+      { $limit: perCollectionLimit },
+      {
+        $project: {
+          type: "dealer",
+          name: { $ifNull: ["$business.name", "Dealer"] },
+          action: {
+            $switch: {
+              branches: [
+                { case: { $eq: ["$status", "APPROVED"] }, then: "Dealer Approved" },
+                { case: { $eq: ["$status", "REJECTED"] }, then: "Dealer Rejected" },
+                { case: { $eq: ["$status", "INCOMPLETE"] }, then: "Dealer Marked Incomplete" },
+                { case: { $eq: ["$status", "PENDING_VERIFICATION"] }, then: "Dealer Registered" },
+              ],
+              default: "Dealer Updated",
+            },
+          },
+          status: "$status",
+          at: "$updatedAt",
         },
       },
-      at: "$updatedAt",
-    },
-  },
-];
+    ]),
+    VehicleListing.aggregate([
+      { $match: { isDeleted: { $ne: true }, status: { $ne: "DRAFT" } } },
+      { $sort: { updatedAt: -1 } },
+      { $limit: perCollectionLimit },
+      {
+        $lookup: {
+          from: userCollection,
+          localField: "owner",
+          foreignField: "_id",
+          as: "owner",
+        },
+      },
+      { $unwind: { path: "$owner", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          type: "vehicle",
+          name: {
+            $ifNull: [
+              "$vehicleInfo.title",
+              { $ifNull: ["$owner.fullName", "$listingId"] },
+            ],
+          },
+          action: {
+            $switch: {
+              branches: [
+                { case: { $eq: ["$status", "PENDING_REVIEW"] }, then: "Vehicle Submitted" },
+                { case: { $eq: ["$status", "PUBLISHED"] }, then: "Vehicle Approved" },
+                { case: { $eq: ["$status", "REJECTED"] }, then: "Vehicle Rejected" },
+                { case: { $eq: ["$status", "EXPIRED"] }, then: "Vehicle Expired" },
+              ],
+              default: "Vehicle Updated",
+            },
+          },
+          status: "$status",
+          at: "$updatedAt",
+        },
+      },
+    ]),
+    Advertisement.aggregate([
+      { $match: { isDeleted: { $ne: true }, status: { $ne: "DRAFT" } } },
+      { $sort: { updatedAt: -1 } },
+      { $limit: perCollectionLimit },
+      {
+        $lookup: {
+          from: userCollection,
+          localField: "createdByUser",
+          foreignField: "_id",
+          as: "createdByUser",
+        },
+      },
+      { $unwind: { path: "$createdByUser", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          type: "advertisement",
+          name: {
+            $ifNull: [
+              "$details.businessName",
+              { $ifNull: ["$name", { $ifNull: ["$createdByUser.fullName", "$advertisementId"] }] },
+            ],
+          },
+          action: {
+            $switch: {
+              branches: [
+                { case: { $eq: ["$status", "PENDING"] }, then: "Advertisement Created" },
+                { case: { $eq: ["$status", "APPROVED"] }, then: "Advertisement Approved" },
+                { case: { $eq: ["$status", "ACTIVE"] }, then: "Advertisement Activated" },
+                { case: { $eq: ["$status", "REJECTED"] }, then: "Advertisement Rejected" },
+                { case: { $eq: ["$status", "EXPIRED"] }, then: "Advertisement Expired" },
+              ],
+              default: "Advertisement Updated",
+            },
+          },
+          status: "$status",
+          at: "$updatedAt",
+        },
+      },
+    ]),
+    User.aggregate([
+      { $match: { "accountDeletion.isDeleted": { $ne: true } } },
+      { $sort: { createdAt: -1 } },
+      { $limit: perCollectionLimit },
+      {
+        $project: {
+          type: "user",
+          name: "$fullName",
+          action: "User Registered",
+          status: {
+            $cond: [
+              "$isActive",
+              {
+                $cond: [
+                  "$isEmailVerified",
+                  "VERIFIED",
+                  "PENDING",
+                ],
+              },
+              "BLOCKED",
+            ],
+          },
+          at: "$createdAt",
+        },
+      },
+    ]),
+    UserSubscription.aggregate([
+      { $sort: { updatedAt: -1 } },
+      { $limit: perCollectionLimit },
+      {
+        $lookup: {
+          from: userCollection,
+          localField: "user",
+          foreignField: "_id",
+          as: "user",
+        },
+      },
+      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          type: "subscription",
+          name: { $ifNull: ["$user.fullName", "$planNameSnapshot"] },
+          action: "Subscription Purchased",
+          status: "$status",
+          at: { $ifNull: ["$purchasedAt", "$updatedAt"] },
+        },
+      },
+    ]),
+    WalletTransaction.aggregate([
+      { $sort: { updatedAt: -1 } },
+      { $limit: perCollectionLimit },
+      {
+        $lookup: {
+          from: userCollection,
+          localField: "user",
+          foreignField: "_id",
+          as: "user",
+        },
+      },
+      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          type: "wallet",
+          name: { $ifNull: ["$user.fullName", "$transactionId"] },
+          action: {
+            $concat: [
+              "Wallet ",
+              {
+                $cond: [
+                  { $eq: ["$direction", "CREDIT"] },
+                  "Credited",
+                  "Debited",
+                ],
+              },
+            ],
+          },
+          status: "$status",
+          at: "$updatedAt",
+        },
+      },
+    ]),
+    PaymentIntent.aggregate([
+      { $sort: { updatedAt: -1 } },
+      { $limit: perCollectionLimit },
+      {
+        $lookup: {
+          from: userCollection,
+          localField: "user",
+          foreignField: "_id",
+          as: "user",
+        },
+      },
+      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          type: "revenue",
+          name: { $ifNull: ["$user.fullName", "$providerReference"] },
+          action: "Payment Captured",
+          status: "$status",
+          at: { $ifNull: ["$paidAt", "$updatedAt"] },
+        },
+      },
+    ]),
+  ]);
 
-export const getAdminAnalyticsOverviewService = async () => {
+  return [
+    ...dealerActivities,
+    ...listingActivities,
+    ...advertisementActivities,
+    ...userActivities,
+    ...subscriptionActivities,
+    ...walletActivities,
+    ...paymentActivities,
+  ]
+    .filter((activity) => activity.at)
+    .map((activity) => ({
+      ...activity,
+      name: activity.name || "Platform Activity",
+      status: prettifyStatus(activity.status),
+    }))
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+    .slice(0, finalLimit);
+};
+
+export const getAdminAnalyticsOverviewService = async (query = {}) => {
+  const activityLimit = clampActivityLimit(query.limit);
   const [
     users,
     dealers,
@@ -156,7 +394,6 @@ export const getAdminAnalyticsOverviewService = async () => {
     advertisements,
     subscriptions,
     revenue,
-    recentActivities,
   ] = await Promise.all([
     User.aggregate([
       { $match: { "accountDeletion.isDeleted": { $ne: true } } },
@@ -184,8 +421,8 @@ export const getAdminAnalyticsOverviewService = async () => {
         },
       },
     ]),
-    Dealer.aggregate(recentActivitiesPipeline()),
   ]);
+  const recentActivities = await buildRecentActivities(activityLimit);
 
   const userMap = Object.fromEntries(users.map((row) => [row._id || "BUYER", row.count]));
   const dealerMap = Object.fromEntries(dealers.map((row) => [row._id, row.count]));

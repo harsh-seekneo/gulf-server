@@ -7,13 +7,20 @@ import {
   getAdminAnalyticsReports,
   getAdminAnalyticsRevenue,
 } from "./analytics.controller.js";
-import { analyticsDateRangeQuerySchema } from "./analytics.validation.js";
+import {
+  analyticsDateRangeQuerySchema,
+  analyticsOverviewQuerySchema,
+} from "./analytics.validation.js";
 
 const router = Router();
 
 router.use(authenticateAdmin);
 
-router.get("/overview", getAdminAnalyticsOverview);
+router.get(
+  "/overview",
+  validateRequest(analyticsOverviewQuerySchema, "query"),
+  getAdminAnalyticsOverview,
+);
 router.get(
   "/revenue",
   validateRequest(analyticsDateRangeQuerySchema, "query"),

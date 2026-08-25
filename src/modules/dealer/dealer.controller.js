@@ -12,13 +12,6 @@ import ApiError from "../../utils/ApiError.js";
 */
 
 export const getDraft = asyncHandler(async (req, res) => {
-
-  console.log(
-    "GET DEALER DRAFT USER:",
-    req.user._id
-  );
-
-
   const dealer =
     await dealerService.getOrCreateDraft(
       req.user._id
@@ -44,9 +37,6 @@ export const getDraft = asyncHandler(async (req, res) => {
 
 export const getProfile = asyncHandler(async (req, res) => {
   const profile = await dealerService.getProfile(req.user._id);
-
-  console.log("PROFILE RESPONSE");
-  console.log(profile);
 
   return ApiResponse(
     res,
@@ -114,43 +104,11 @@ export const updateProfile = asyncHandler(async (req, res) => {
 
 
 export const patchDraft = asyncHandler(async (req, res) => {
-
-
-  console.log(
-    "========== SAVE DEALER DRAFT =========="
-  );
-
-
-  console.log(
-    "USER:",
-    req.user._id
-  );
-
-
-  console.log(
-    "BODY:",
-    JSON.stringify(req.body, null, 2)
-  );
-
-
   const dealer =
     await dealerService.saveDraft(
       req.user._id,
       req.body
     );
-
-
-  console.log(
-    "SAVED STATUS:",
-    dealer.status
-  );
-
-
-  console.log(
-    "CURRENT STEP:",
-    dealer.currentStep
-  );
-
 
   return ApiResponse(
     res,
@@ -217,20 +175,6 @@ export const getAddOnPlans = asyncHandler(async (req, res) => {
 */
 
 export const submitPlan = asyncHandler(async(req,res)=>{
-
-  console.log("========== SUBMIT PLAN ==========");
-
-  console.log("USER:");
-  console.log(req.user._id);
-
-  console.log("BODY:");
-  console.log(req.body);
-
-  console.log(
- "BACKEND SUBMIT BODY:",
- req.body
-);
-
   const {
     dealerId,
     planId,
@@ -296,18 +240,6 @@ export const submitPlan = asyncHandler(async(req,res)=>{
 */
 
 export const pay = asyncHandler(async (req, res) => {
-
-  console.log(
-    "========== PAYMENT API =========="
-  );
-
-
-  console.log(
-    "BODY:",
-    req.body
-  );
-
-
   const {
     dealerId,
     paymentMethod
@@ -341,16 +273,6 @@ export const checkDealerProfile = asyncHandler(
       user: userId,
       status: { $ne: "DRAFT" },
     });
-
-    console.log(
-      "CHECK DEALER USER:",
-      userId
-    );
-
-    console.log(
-      "EXISTING DEALER:",
-      dealer?._id
-    );
 
     return res.status(200).json({
       success: true,

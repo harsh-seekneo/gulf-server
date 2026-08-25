@@ -1,0 +1,149 @@
+import ApiError from "../utils/ApiError.js";
+import { isAllowedCorsOrigin } from "../config/cors.js";
+
+const store = new Map();
+
+const cleanupExpiredEntries = (now) => {
+  if (store.size < 10000) {
+    return;
+  }
+
+  for (const [key, value] of store.entries()) {
+    if (value.resetAt <= now) {
+      store.delete(key);
+    }
+  }
+};
+
+const getClientKey = (req) => {
+  const forwardedFor = String(req.headers["x-forwarded-for"] || "")
+    .split(",")[0]
+    .trim();
+
+  return forwardedFor || req.ip || req.socket?.remoteAddress || "unknown";
+};
+
+const sendTooManyRequests = (res, retryAfterSeconds, message) => {
+  res.setHeader("Retry-After", String(retryAfterSeconds));
+
+  return res.status(429).json({
+    success: false,
+    message,
+  });
+};
+
+export const secureHeaders = (req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=()"
+  );
+
+  next();
+};
+
+export const createRateLimiter = ({
+  windowMs,
+  max,
+  keyPrefix,
+  message = "Too many requests. Please try again later.",
+}) => {
+  return (req, res, next) => {
+    const now = Date.now();
+    cleanupExpiredEntries(now);
+
+    const clientKey = getClientKey(req);
+    const key = `${keyPrefix}:${clientKey}`;
+    const current = store.get(key);
+
+    if (!current || current.resetAt <= now) {
+      store.set(key, {
+        count: 1,
+        resetAt: now + windowMs,
+      });
+
+      return next();
+    }
+
+    current.count += 1;
+
+    if (current.count > max) {
+      const retryAfterSeconds = Math.ceil((current.resetAt - now) / 1000);
+      return sendTooManyRequests(res, retryAfterSeconds, message);
+    }
+
+    return next();
+  };
+};
+
+export const requireAllowedOrigin = (req, res, next) => {
+  if (process.env.NODE_ENV !== "production") {
+    return next();
+  }
+
+  const origin = req.headers.origin;
+  const referer = req.headers.referer;
+  let requestOrigin = origin || "";
+
+  if (!requestOrigin && referer) {
+    try {
+      requestOrigin = new URL(referer).origin;
+    } catch {
+      return next(ApiError(403, "Request origin is not allowed"));
+    }
+  }
+
+  if (!requestOrigin || isAllowedCorsOrigin(requestOrigin)) {
+    return next();
+  }
+
+  return next(ApiError(403, "Request origin is not allowed"));
+};
+
+export const apiLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  keyPrefix: "api",
+});
+
+export const authLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyPrefix: "auth",
+  message: "Too many authentication attempts. Please try again later.",
+});
+
+export const otpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  keyPrefix: "otp",
+  message: "Too many OTP requests. Please try again later.",
+});
+
+export const adminCreateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 3,
+  keyPrefix: "admin-create",
+  message: "Too many admin creation attempts. Please try again later.",
+});
+
+export const publicFormLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  keyPrefix: "public-form",
+});
+
+export const listingReportLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  keyPrefix: "listing-report",
+});
+
+export const notificationTokenLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 60,
+  keyPrefix: "notification-token",
+});

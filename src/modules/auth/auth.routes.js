@@ -33,27 +33,47 @@ import {
   updatePasswordSchema,
 } from "./auth.validation.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
+import {
+  authLimiter,
+  otpLimiter,
+  requireAllowedOrigin,
+} from "../../middlewares/security.middleware.js";
 
 import { authenticateAdmin } from "../../middlewares/authAdmin.middleware.js";
 import { authenticateUser } from "../../middlewares/authUser.middleware.js";
 
 const router = Router();
 
-router.post("/admin/login", validateRequest(loginAdminSchema), loginAdmin);
+router.post(
+  "/admin/login",
+  authLimiter,
+  validateRequest(loginAdminSchema),
+  loginAdmin
+);
 
-router.post("/admin/refresh-token", refreshAdminToken);
+router.post("/admin/refresh-token", requireAllowedOrigin, refreshAdminToken);
 
-router.post("/admin/logout", logoutAdmin);
+router.post("/admin/logout", requireAllowedOrigin, logoutAdmin);
 
 router.get("/admin/me", authenticateAdmin, getCurrentAdmin);
 
-router.post("/user/register", validateRequest(registerUserSchema), registerUser);
+router.post(
+  "/user/register",
+  authLimiter,
+  validateRequest(registerUserSchema),
+  registerUser
+);
 
-router.post("/user/login", validateRequest(loginUserSchema), loginUser);
+router.post(
+  "/user/login",
+  authLimiter,
+  validateRequest(loginUserSchema),
+  loginUser
+);
 
-router.post("/user/refresh-token", refreshUserToken);
+router.post("/user/refresh-token", requireAllowedOrigin, refreshUserToken);
 
-router.post("/user/logout", logoutUser);
+router.post("/user/logout", requireAllowedOrigin, logoutUser);
 router.patch(
   "/user/update-password",
   authenticateUser,
@@ -63,24 +83,28 @@ router.patch(
 
 router.post(
   "/user/forgot-password",
+  otpLimiter,
   validateRequest(forgotPasswordSchema),
   forgotPassword
 );
 
 router.post(
   "/user/verify-password-otp",
+  otpLimiter,
   validateRequest(verifyPasswordOtpSchema),
   verifyPasswordOtp
 );
 
 router.post(
   "/user/reset-password",
+  otpLimiter,
   validateRequest(resetPasswordSchema),
   resetPassword
 );
 
 router.post(
   "/user/send-email-verification",
+  otpLimiter,
   validateRequest(sendEmailVerificationSchema),
   sendEmailVerification
 );
@@ -93,12 +117,14 @@ router.post(
 
 router.post(
   "/user/send-phone-otp",
+  otpLimiter,
   validateRequest(sendPhoneOtpSchema),
   sendPhoneOtp
 );
 
 router.post(
   "/user/verify-phone-otp",
+  otpLimiter,
   validateRequest(verifyPhoneOtpSchema),
   verifyPhoneOtp
 );

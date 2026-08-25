@@ -163,10 +163,36 @@ const getSelectedCountryFilter = (query = {}) => {
   return selectedCountry ? createCountryLocationFilter(selectedCountry) : null;
 };
 
+const getPublicVisibleListingMatch = (now = new Date()) => ({
+  isDeleted: false,
+  status: "PUBLISHED",
+  isActive: true,
+  isBlocked: false,
+  isSold: { $ne: true },
+  $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }],
+});
+
+const getJoinedPublicVisibleListingMatch = (now = new Date()) => ({
+  "listing.isDeleted": false,
+  "listing.status": "PUBLISHED",
+  "listing.isActive": true,
+  "listing.isBlocked": false,
+  "listing.isSold": { $ne: true },
+  $or: [
+    { "listing.expiresAt": null },
+    { "listing.expiresAt": { $exists: false } },
+    { "listing.expiresAt": { $gt: now } },
+  ],
+});
+
 const publicListingCardProject = {
   _id: 0,
   id: { $toString: "$_id" },
   listingId: 1,
+  status: 1,
+  isActive: 1,
+  isSold: { $toBool: "$isSold" },
+  expiresAt: 1,
   title: {
     $ifNull: [
       "$vehicleInfo.title",
@@ -672,10 +698,7 @@ const getSortForSearch = (sort) => {
 
 export const getHomeCategoryTypeCountsService = async (query = {}) => {
   const match = {
-    isDeleted: false,
-    status: "PUBLISHED",
-    isActive: true,
-    isBlocked: false,
+    ...getPublicVisibleListingMatch(),
     ...(getSelectedCountryFilter(query) || {}),
   };
   const groupStage = { _id: null };
@@ -927,10 +950,23 @@ export const mapPublicListing = (listing) => {
   const modelName = vehicleInfo.catalogModel?.name || "";
   const title = vehicleInfo.title || [brandName, modelName].filter(Boolean).join(" ") || "Vehicle listing";
   const featuredImage = listing.media?.featuredImage?.url || listing.media?.images?.[0]?.url || null;
+  const expiresAt = listing.expiresAt ? new Date(listing.expiresAt) : null;
+  const isExpired =
+    listing.status === "EXPIRED" ||
+    Boolean(expiresAt && Number.isFinite(expiresAt.getTime()) && expiresAt <= new Date());
+  const isSold = Boolean(listing.isSold);
+  const unavailableReason = isSold ? "sold" : isExpired ? "expired" : "";
 
   return {
     id: String(listing._id),
     listingId: listing.listingId,
+    status: listing.status,
+    isActive: Boolean(listing.isActive),
+    isSold,
+    isExpired,
+    expiresAt: listing.expiresAt || null,
+    availabilityStatus: unavailableReason || "available",
+    unavailableReason,
     title,
     brand: brandName,
     model: modelName,
@@ -1450,12 +1486,7 @@ export const searchPublicListingsService = async (query, userId = null) => {
   const categoryIds = await getCategoryIdsForSearch(query);
   const searchText = getSearchText(query);
 
-  const filter = {
-    isDeleted: false,
-    status: "PUBLISHED",
-    isActive: true,
-    isBlocked: false,
-  };
+  const filter = getPublicVisibleListingMatch();
   const selectedCountryFilter = getSelectedCountryFilter(query);
 
   if (selectedCountryFilter) {
@@ -1837,10 +1868,7 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}) =
     {
       $match: {
         _id: new mongoose.Types.ObjectId(listingId),
-        isDeleted: false,
-        status: "PUBLISHED",
-        isActive: true,
-        isBlocked: false,
+        ...getPublicVisibleListingMatch(),
       },
     },
     {
@@ -1918,10 +1946,7 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}) =
 export const createListingReportService = async (listingId, payload = {}, userId = null) => {
   const listing = await VehicleListing.findOne({
     _id: listingId,
-    isDeleted: false,
-    status: "PUBLISHED",
-    isActive: true,
-    isBlocked: false,
+    ...getPublicVisibleListingMatch(),
   }).select("_id");
 
   if (!listing) {
@@ -1951,10 +1976,7 @@ export const comparePublicListingsService = async (vehicleIds, userId = null) =>
     {
       $match: {
         _id: { $in: objectIds },
-        isDeleted: false,
-        status: "PUBLISHED",
-        isActive: true,
-        isBlocked: false,
+        ...getPublicVisibleListingMatch(),
       },
     },
     {
@@ -2147,10 +2169,7 @@ export const getPublicSellerProfileService = async ({
 
   const baseMatch = {
     ...(isPlatformSeller ? { createdByAdmin: true } : { owner: sellerObjectId }),
-    isDeleted: false,
-    status: "PUBLISHED",
-    isActive: true,
-    isBlocked: false,
+    ...getPublicVisibleListingMatch(),
     ...(getSelectedCountryFilter(query) || {}),
   };
 
@@ -2534,10 +2553,7 @@ export const getRecentViewedListingsService = async (userId, query = {}) => {
     { $unwind: "$listing" },
     {
       $match: {
-        "listing.isDeleted": false,
-        "listing.status": "PUBLISHED",
-        "listing.isActive": true,
-        "listing.isBlocked": false,
+        ...getJoinedPublicVisibleListingMatch(),
       },
     },
     {
@@ -2731,10 +2747,7 @@ export const getFeaturedDealersService = async (query = {}) => {
           {
             $match: {
               $expr: { $eq: ["$owner", "$$dealerUserId"] },
-              isDeleted: false,
-              status: "PUBLISHED",
-              isActive: true,
-              isBlocked: false,
+              ...getPublicVisibleListingMatch(),
               ...(selectedCountryFilter || {}),
             },
           },
@@ -2757,10 +2770,7 @@ export const getFeaturedDealersService = async (query = {}) => {
           {
             $match: {
               $expr: { $eq: ["$owner", "$$dealerUserId"] },
-              isDeleted: false,
-              status: "PUBLISHED",
-              isActive: true,
-              isBlocked: false,
+              ...getPublicVisibleListingMatch(),
               ...(selectedCountryFilter || {}),
             },
           },

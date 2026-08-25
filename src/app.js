@@ -5,6 +5,10 @@ import path from "path";
 
 import { corsOptions } from "./config/cors.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
+import {
+  apiLimiter,
+  secureHeaders,
+} from "./middlewares/security.middleware.js";
 
 import authRoutes from "./modules/auth/auth.routes.js";
 import adminRoutes from "./modules/admin/admin.routes.js";
@@ -45,9 +49,14 @@ import analyticsRoutes from "./modules/analytics/analytics.routes.js";
 
 const app = express();
 
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(secureHeaders);
+
 app.use(express.static(path.resolve(process.cwd(), "public")));
 
 app.use(cors(corsOptions));
+app.use("/api/v1", apiLimiter);
 
 app.use(express.json({ limit: "64kb" }));
 app.use(express.urlencoded({ extended: true, limit: "64kb" }));

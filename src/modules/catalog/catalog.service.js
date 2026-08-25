@@ -1489,6 +1489,8 @@ export const getCatalogOverviewService = async () => {
   const [
     totalCategories,
     activeCategories,
+    vehicleCategories,
+    equipmentCategories,
     totalBrands,
     activeBrands,
     totalModels,
@@ -1503,6 +1505,16 @@ export const getCatalogOverviewService = async () => {
     Category.countDocuments({
       isDeleted: false,
       status: "ACTIVE",
+    }),
+
+    Category.countDocuments({
+      isDeleted: false,
+      parentCategory: "VEHICLE",
+    }),
+
+    Category.countDocuments({
+      isDeleted: false,
+      parentCategory: "EQUIPMENT",
     }),
 
     Brand.countDocuments({
@@ -1538,6 +1550,8 @@ export const getCatalogOverviewService = async () => {
       total: totalCategories,
       active: activeCategories,
       inactive: totalCategories - activeCategories,
+      vehicle: vehicleCategories,
+      equipment: equipmentCategories,
     },
 
     brands: {

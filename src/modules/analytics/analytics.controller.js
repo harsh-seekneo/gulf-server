@@ -7,7 +7,7 @@ import {
 } from "./analytics.service.js";
 
 export const getAdminAnalyticsOverview = asyncHandler(async (req, res) => {
-  const result = await getAdminAnalyticsOverviewService();
+  const result = await getAdminAnalyticsOverviewService(req.validated.query);
 
   return ApiResponse(res, 200, result, "Analytics overview fetched successfully");
 });

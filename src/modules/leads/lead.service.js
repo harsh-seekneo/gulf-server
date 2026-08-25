@@ -113,6 +113,15 @@ const escapeRegex = (value = "") => {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 };
 
+const getPublicVisibleListingMatch = (now = new Date()) => ({
+  status: "PUBLISHED",
+  isActive: true,
+  isBlocked: false,
+  isDeleted: false,
+  isSold: { $ne: true },
+  $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }],
+});
+
 const getVehicleTitle = (listing = {}) => {
   const info = listing.vehicleInfo || {};
   const brand = info.brand?.name || "";
@@ -154,7 +163,7 @@ const populateLeadQuery = (query) =>
   query
     .populate({
       path: "listingId",
-      select: "listingId listingType pricing location media vehicleInfo brand catalogModel viewCount createdAt",
+      select: "listingId listingType pricing location media vehicleInfo brand catalogModel viewCount status isActive isSold isBlocked expiresAt createdAt",
       populate: [
         { path: "vehicleInfo.brand", select: "name brandLogo" },
         { path: "vehicleInfo.catalogModel", select: "name" },
@@ -212,6 +221,11 @@ const getLeadList = async (filter, query = {}) => {
                     listingId: 1,
                     listingType: 1,
                     createdByAdmin: 1,
+                    status: 1,
+                    isActive: 1,
+                    isSold: 1,
+                    isBlocked: 1,
+                    expiresAt: 1,
                     pricing: { price: "$pricing.price" },
                     location: {
                       country: "$location.country",
@@ -386,10 +400,7 @@ const getLeadList = async (filter, query = {}) => {
 export const createLeadService = async (buyer, listingId, payload) => {
   const listing = await VehicleListing.findOne({
     _id: listingId,
-    status: "PUBLISHED",
-    isActive: true,
-    isBlocked: false,
-    isDeleted: false,
+    ...getPublicVisibleListingMatch(),
   }).select("owner createdByAdmin vehicleInfo");
 
   if (!listing) {

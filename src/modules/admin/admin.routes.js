@@ -7,12 +7,14 @@ import {
   createAdminSchema,
 } from "./admin.validation.js";
 import { authenticateAdmin } from "../../middlewares/authAdmin.middleware.js";
+import { adminCreateLimiter } from "../../middlewares/security.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 
 const router = Router();
 
 router.post(
   "/create",
+  adminCreateLimiter,
   validateRequest(createAdminSchema),
   createAdmin
 );

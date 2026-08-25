@@ -11,7 +11,7 @@ const developmentOrigins = [
 const normalizeOrigin = (value) =>
   String(value || "").trim().replace(/\/$/, "");
 
-const getAllowedOrigins = () => {
+export const getAllowedOrigins = () => {
   return new Set(
     [
       process.env.FRONTEND_URL,
@@ -27,6 +27,12 @@ const getAllowedOrigins = () => {
   );
 };
 
+export const isAllowedCorsOrigin = (origin) => {
+  const normalizedOrigin = normalizeOrigin(origin);
+
+  return Boolean(normalizedOrigin) && getAllowedOrigins().has(normalizedOrigin);
+};
+
 export const corsOrigin = (origin, callback) => {
   try {
     // Postman, server-to-server requests, mobile apps
@@ -37,9 +43,7 @@ export const corsOrigin = (origin, callback) => {
     }
 
     const normalizedOrigin = normalizeOrigin(origin);
-    const allowedOrigins = getAllowedOrigins();
-
-    if (allowedOrigins.has(normalizedOrigin)) {
+    if (isAllowedCorsOrigin(normalizedOrigin)) {
       callback(null, true);
       return;
     }

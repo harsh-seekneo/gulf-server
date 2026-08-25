@@ -283,26 +283,7 @@ export const saveDraft = async (
 
   }
 
-  console.log("============== SAVE DRAFT ==============");
-  console.log("Incoming selectedPlan:");
-  console.log(payload.selectedPlan);
-
-  console.log("Dealer selectedPlan before save:");
-  console.log(dealer.selectedPlan);
-
-
-
   await dealer.save();
-  console.log("Dealer selectedPlan after save:");
-  console.log(dealer.selectedPlan);
-
-
-  console.log(
-    "DRAFT SAVED:",
-    dealer._id,
-    dealer.currentStep
-  );
-
 
   return dealer;
 
@@ -471,21 +452,6 @@ export const submitPlan = async (
     _id: dealerId,
     user: userId,
   });
-
-  console.log("========== FIND DEALER DEBUG ==========");
-
-  console.log({
-    dealerId,
-    userId,
-    planId,
-    durationDays
-  });
-
-
-  console.log(
-    "Dealer Found:",
-    dealer
-  );
 
   if (!dealer) {
     throw new ApiError(404, "Dealer draft not found");
@@ -999,9 +965,6 @@ export const getProfile = async (userId) => {
       },
     })
     .populate("addOnSubscriptions");
-  console.log("DEALER FOUND:");
-  console.log(JSON.stringify(dealer, null, 2));
-
   if (!dealer) {
     throw new ApiError(404, "Dealer profile not found");
   }

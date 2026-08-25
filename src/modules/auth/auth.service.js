@@ -532,11 +532,6 @@ export const sendPhoneOtpService = async ({
   user.phoneOtpExpiresAt = addMinutes(10);
   await user.save();
 
-  console.info(
-    `[user auth] Phone OTP for ${countryCode}${normalizedPhone}:`,
-    otp,
-  );
-
   return {
     user: serializeUser(user),
     expiresInSeconds: 10 * 60,
@@ -605,8 +600,6 @@ export const forgotPasswordService = async ({ contact }) => {
   user.passwordResetTokenHash = null;
   user.passwordResetTokenExpiresAt = null;
   await user.save();
-
-  console.info(`[user auth] Password reset OTP for ${contact}:`, otp);
 
   if (user.email) {
     await sendPasswordResetOtpEmail({

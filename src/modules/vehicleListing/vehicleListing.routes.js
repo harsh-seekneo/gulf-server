@@ -6,6 +6,7 @@ import {
 } from "../../middlewares/authUser.middleware.js";
 import { optionalAuthenticateAdmin } from "../../middlewares/authAdmin.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
+import { listingReportLimiter } from "../../middlewares/security.middleware.js";
 import uploadVehicleMedia from "../../middlewares/uploadVehicleMedia.middleware.js";
 import {
   uploadMultipleFiles,
@@ -108,6 +109,7 @@ router.get(
 
 router.post(
   "/public/:listingId/report",
+  listingReportLimiter,
   optionalAuthenticateUser,
   validateRequest(vehicleListingIdParamSchema, "params"),
   validateRequest(publicListingReportSchema, "body"),

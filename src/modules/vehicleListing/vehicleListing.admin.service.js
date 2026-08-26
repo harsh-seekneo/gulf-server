@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import VehicleListing from "./vehicleListing.model.js";
 import ListingReport from "./listingReport.model.js";
+import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
@@ -310,6 +311,17 @@ export const approveListingService = async (listingId, adminId) => {
     throw ApiError(400, "Only listings pending review can be approved");
   }
 
+  if (
+    listing.resubmissionPaymentRequired &&
+    !listing.listingPlanPurchase &&
+    Number(listing.planLimitsSnapshot?.priceSnapshot || 0) > 0
+  ) {
+    throw ApiError(
+      400,
+      "This resubmitted listing requires payment before it can be approved"
+    );
+  }
+
   const approvedAt = new Date();
 
   await activateBulkPackageForApprovedListing(listing, approvedAt);
@@ -327,6 +339,7 @@ export const approveListingService = async (listingId, adminId) => {
   listing.reviewedAt = approvedAt;
   listing.rejectionReason = null;
   listing.rejectionReasonCategory = null;
+  listing.resubmissionPaymentRequired = false;
 
   await listing.save();
 
@@ -662,11 +675,30 @@ export const rejectListingService = async (
       });
     }
 
+    if (listing.listingPlanPurchase && refundAmount > 0) {
+      await ListingPlanPurchase.updateOne(
+        { _id: listing.listingPlanPurchase },
+        { $set: { status: "REFUNDED" } },
+        { session }
+      );
+      listing.listingPlanPurchase = null;
+      listing.resubmissionPaymentRequired = true;
+    } else {
+      listing.resubmissionPaymentRequired = false;
+    }
+
     listing.status = "REJECTED";
     listing.rejectionReasonCategory = rejectionReasonCategory;
     listing.rejectionReason = rejectionReason;
     listing.reviewedBy = adminId;
     listing.reviewedAt = new Date();
+    listing.rejectionHistory.push({
+      category: rejectionReasonCategory,
+      reason: rejectionReason,
+      rejectedBy: adminId,
+      rejectedAt: listing.reviewedAt,
+      refundedAmount: refundAmount,
+    });
     listing.promotions = {
       isFeatured: false,
       isBumpedToTop: false,

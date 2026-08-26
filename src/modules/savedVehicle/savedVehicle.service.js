@@ -11,6 +11,35 @@ const escapeRegex = (value = "") => String(value).replace(/[.*+?^${}()|[\]\\]/g,
 
 const asObjectId = (value) => new mongoose.Types.ObjectId(value);
 
+const normalizeSearchTokens = (value = "") =>
+  String(value)
+    .toLowerCase()
+    .trim()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .flatMap((token) => {
+      const tokens = new Set([token]);
+
+      if (token.length > 3 && token.endsWith("s")) {
+        tokens.add(token.slice(0, -1));
+      }
+
+      if (token === "car") tokens.add("cars");
+      if (token === "cars") tokens.add("car");
+      if (token === "vehicle") tokens.add("vehicles");
+      if (token === "vehicles") tokens.add("vehicle");
+
+      return Array.from(tokens);
+    });
+
+const createSearchRegexes = (value = "") => {
+  const tokens = normalizeSearchTokens(value);
+
+  return tokens.length
+    ? tokens.map((token) => new RegExp(escapeRegex(token), "i"))
+    : [new RegExp(escapeRegex(value), "i")];
+};
+
 const addRangeMatch = (match, field, min, max) => {
   const range = {};
 
@@ -219,10 +248,12 @@ export const getSavedVehiclesService = async (userId, query) => {
   }
 
   if (query.search) {
-    const searchRegex = new RegExp(escapeRegex(query.search), "i");
+    const searchRegexes = createSearchRegexes(query.search);
     postLookupMatches.push({
-      $or: [
+      $or: searchRegexes.flatMap((searchRegex) => [
         { "listing.vehicleInfo.title": searchRegex },
+        { "listing.category.name": searchRegex },
+        { "listing.listingType": searchRegex },
         { "listing.listingId": searchRegex },
         { "listing.location.city": searchRegex },
         { "listing.location.country": searchRegex },
@@ -230,7 +261,7 @@ export const getSavedVehiclesService = async (userId, query) => {
         { "listing.vehicleInfo.catalogModel.name": searchRegex },
         { "listing.owner.fullName": searchRegex },
         { "listing.owner.dealerProfile.businessName": searchRegex },
-      ],
+      ]),
     });
   }
 

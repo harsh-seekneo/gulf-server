@@ -102,7 +102,9 @@ export const createListingByAdmin = asyncHandler(async (req, res) => {
   const media = {
     featuredImage: req.uploadedFeaturedImage || null,
     images: req.uploadedImages || [],
+    secondaryImages: req.uploadedSecondaryImages || [],
     video: req.uploadedVideo || null,
+    brochure: req.uploadedBrochure || null,
   };
 
   const listing = await createListingByAdminService(adminId, {

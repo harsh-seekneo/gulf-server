@@ -265,6 +265,7 @@ const syncListingToPaidPurchase = async ({ listing, purchase, session = null }) 
   listing.listingPlanPurchase = purchase._id;
   listing.subscriptionUsed = null;
   listing.planLimitsSnapshot = buildListingSnapshotFromPurchase(purchase);
+  listing.resubmissionPaymentRequired = false;
   listing.promotions = {
     isFeatured: Boolean(purchase.hasFeaturedListingSnapshot),
     isBumpedToTop: false,
@@ -732,7 +733,10 @@ const assertListingPlanCanBePurchased = async ({
     throw ApiError(404, "Listing not found for this plan purchase");
   }
 
-  if (listing.status !== "DRAFT") {
+  if (
+    listing.status !== "DRAFT" &&
+    !(listing.resubmissionPaymentRequired && ["REJECTED", "PENDING_REVIEW"].includes(listing.status))
+  ) {
     throw ApiError(400, "This listing has already been submitted");
   }
 
@@ -835,18 +839,31 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
       lockedIntent.walletTransaction = walletPayment?.transaction?._id || null;
     }
 
-    const [listingPlanPurchase] = await ListingPlanPurchase.create(
-      [
-        buildListingPlanPurchasePayload({
-          userId: lockedIntent.user,
-          listingId: listing._id,
-          plan,
-          paymentIntent: lockedIntent,
-          walletTransaction: walletPayment?.transaction || null,
-        }),
-      ],
-      { session },
-    );
+    const purchasePayload = buildListingPlanPurchasePayload({
+      userId: lockedIntent.user,
+      listingId: listing._id,
+      plan,
+      paymentIntent: lockedIntent,
+      walletTransaction: walletPayment?.transaction || null,
+    });
+    const existingListingPurchase = await ListingPlanPurchase.findOne({
+      listing: listing._id,
+      user: lockedIntent.user,
+    }).session(session);
+    let listingPlanPurchase = existingListingPurchase;
+
+    if (listingPlanPurchase) {
+      listingPlanPurchase.set({
+        ...purchasePayload,
+        purchasedAt: new Date(),
+      });
+      await listingPlanPurchase.save({ session });
+    } else {
+      [listingPlanPurchase] = await ListingPlanPurchase.create(
+        [purchasePayload],
+        { session },
+      );
+    }
 
     if (walletPayment?.transaction) {
       walletPayment.transaction.referenceId = listingPlanPurchase._id;
@@ -1751,7 +1768,7 @@ export const initiateUserSubscriptionPaymentService = async ({
       status: "PAID",
     });
 
-    if (existingPaidPurchase) {
+    if (existingPaidPurchase && !existingListing.resubmissionPaymentRequired) {
       if (
         String(existingListing.listingPlanPurchase || "") !==
         String(existingPaidPurchase._id)

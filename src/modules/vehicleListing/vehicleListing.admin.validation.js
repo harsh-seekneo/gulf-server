@@ -118,6 +118,8 @@ export const createListingByAdminSchema = Joi.object({
     country: Joi.string().trim().required(),
     governorate: Joi.string().trim().required(),
     city: Joi.string().trim().required(),
+    area: Joi.string().trim().allow("", null),
+    mapsLink: Joi.string().trim().uri({ scheme: ["http", "https"] }).allow("", null),
     showPhoneNumber: Joi.boolean().default(true),
     showWhatsappNumber: Joi.boolean().default(true),
   }).required(),

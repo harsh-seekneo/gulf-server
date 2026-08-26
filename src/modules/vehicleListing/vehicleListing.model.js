@@ -141,6 +141,7 @@ const locationSchema = new Schema(
     governorate: { type: String, trim: true, default: null },
     city: { type: String, trim: true, default: null },
     area: { type: String, trim: true, default: null },
+    mapsLink: { type: String, trim: true, default: null },
     latitude: { type: Number, min: -90, max: 90, default: null },
     longitude: { type: Number, min: -180, max: 180, default: null },
     showPhoneNumber: { type: Boolean, default: true },
@@ -193,6 +194,38 @@ const addOnSchema = new Schema(
       type: String,
       enum: ["NONE", "FEATURED_LISTING", "BUMP_TO_TOP", "HOMEPAGE_FEATURED"],
       default: "NONE",
+    },
+  },
+  { _id: false }
+);
+
+const rejectionHistorySchema = new Schema(
+  {
+    category: {
+      type: String,
+      enum: [
+        "INCORRECT_INFORMATION",
+        "DUPLICATE_LISTING",
+        "POLICY_VIOLATION",
+        "INCOMPLETE_DETAILS",
+        "INVALID_IMAGES",
+        "SPAM",
+        "OTHER",
+      ],
+      default: null,
+    },
+    reason: { type: String, trim: true, default: "" },
+    rejectedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
+    rejectedAt: { type: Date, default: Date.now },
+    refundedAmount: {
+      type: Number,
+      min: 0,
+      default: 0,
+      set: (value) => Number(Number(value || 0).toFixed(3)),
     },
   },
   { _id: false }
@@ -369,6 +402,8 @@ const vehicleListingSchema = new Schema(
       ],
       default: null,
     },
+    rejectionHistory: { type: [rejectionHistorySchema], default: [] },
+    resubmissionPaymentRequired: { type: Boolean, default: false },
 
     reviewedBy: {
       type: mongoose.Schema.Types.ObjectId,

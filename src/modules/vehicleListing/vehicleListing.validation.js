@@ -212,6 +212,7 @@ export const step8Schema = Joi.object({
   }),
   city: Joi.string().trim().required().messages({ "any.required": "City/Area is required" }),
   area: Joi.string().trim().allow("", null),
+  mapsLink: Joi.string().trim().uri({ scheme: ["http", "https"] }).allow("", null),
   latitude: Joi.number().min(-90).max(90).allow(null),
   longitude: Joi.number().min(-180).max(180).allow(null),
   showPhoneNumber: Joi.boolean().default(true),

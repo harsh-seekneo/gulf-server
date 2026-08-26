@@ -942,9 +942,42 @@ const deleteStoredFilesSafely = async (keys = []) => {
   );
 };
 
+const countryCurrencyMap = {
+  Bahrain: "BHD",
+  BH: "BHD",
+  "+973": "BHD",
+  "Saudi Arabia": "SAR",
+  SA: "SAR",
+  "+966": "SAR",
+  "United Arab Emirates": "AED",
+  UAE: "AED",
+  AE: "AED",
+  "+971": "AED",
+  Kuwait: "KWD",
+  KW: "KWD",
+  "+965": "KWD",
+  Oman: "OMR",
+  OM: "OMR",
+  "+968": "OMR",
+  Qatar: "QAR",
+  QA: "QAR",
+  "+974": "QAR",
+};
+
+const resolveUserWalletCurrency = (user = {}, wallet = null) =>
+  wallet?.currency ||
+  countryCurrencyMap[user?.countryIso] ||
+  countryCurrencyMap[user?.nationality] ||
+  countryCurrencyMap[user?.countryCode] ||
+  "BHD";
+
 const buildAccountDeletionPreview = async ({ userId, session = null }) => {
   const queryOptions = session ? { session } : {};
   const userObjectId = new mongoose.Types.ObjectId(userId);
+  const user = await User.findById(userObjectId)
+    .select("countryIso nationality countryCode")
+    .session(session)
+    .lean();
   const dealer = await Dealer.findOne({ user: userObjectId }).session(session).lean();
   const dealerId = dealer?._id || null;
   const listingFilter = { owner: userObjectId };
@@ -996,19 +1029,20 @@ const buildAccountDeletionPreview = async ({ userId, session = null }) => {
 
   const availableBalance = Number(wallet?.balance || 0);
   const holdBalance = Number(wallet?.holdBalance || 0);
+  const walletCurrency = resolveUserWalletCurrency(user, wallet);
   const walletBlockers = [];
 
   if (availableBalance > 0) {
     walletBlockers.push({
       code: "WALLET_BALANCE",
-      message: `Please withdraw your wallet balance of ${wallet.currency || "AED"} ${availableBalance.toFixed(3)} before deleting your account.`,
+      message: `Please withdraw your wallet balance of ${walletCurrency} ${availableBalance.toFixed(3)} before deleting your account.`,
     });
   }
 
   if (holdBalance > 0) {
     walletBlockers.push({
       code: "WALLET_HOLD_BALANCE",
-      message: `Please wait until your held wallet amount of ${wallet.currency || "AED"} ${holdBalance.toFixed(3)} is settled before deleting your account.`,
+      message: `Please wait until your held wallet amount of ${walletCurrency} ${holdBalance.toFixed(3)} is settled before deleting your account.`,
     });
   }
 
@@ -1022,7 +1056,7 @@ const buildAccountDeletionPreview = async ({ userId, session = null }) => {
   return {
     canDelete: walletBlockers.length === 0,
     wallet: {
-      currency: wallet?.currency || "AED",
+      currency: walletCurrency,
       balance: availableBalance,
       holdBalance,
       pendingWithdrawalCount,

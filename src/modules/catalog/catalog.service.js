@@ -2,12 +2,13 @@ import Category from "./models/category.model.js";
 import Brand from "./models/brand.model.js";
 import CatalogModel from "./models/catalogModel.model.js";
 import Variant from "./models/variant.model.js";
+import FacetOption from "./models/facetOption.model.js";
 import mongoose from "mongoose";
 
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/fileStorage.js";
 
-const CATALOG_MENU_GROUPS = [
+export const CATALOG_MENU_GROUPS = [
   {
     key: "cars",
     categoryName: "Cars",
@@ -20,20 +21,20 @@ const CATALOG_MENU_GROUPS = [
     facets: [
       "Sedan",
       "Hatchback",
-      "SUV (Sport Utility Vehicle)",
+      "SUV",
       "Crossover",
       "Coupe",
       "Convertible",
-      "Wagon (Estate)",
+      "Wagon",
       "Pickup",
-      "MPV (Multi-Purpose Vehicle)",
+      "MPV",
       "Minivan",
       "Van",
       "Fastback",
       "Liftback",
       "Roadster",
-      "TargaChassis",
-      "Cab",
+      "Targa",
+      "Chassis Cab",
     ],
   },
   {
@@ -47,15 +48,32 @@ const CATALOG_MENU_GROUPS = [
     brandColumns: 3,
     facetColumns: 2,
     facets: [
-      "Cruiser",
       "Sport Bike",
-      "Touring Bike",
-      "Adventure Bike",
-      "Scooter",
-      "Moped",
       "Naked Bike",
+      "Super Sport",
+      "Cruiser",
+      "Touring Bike",
+      "Adventure Bike (ADV)",
+      "Dual Sport",
+      "Enduro",
+      "Motocross",
       "Dirt Bike",
-      "Electric Bike",
+      "Supermoto",
+      "Street Bike",
+      "Cafe Racer",
+      "Scrambler",
+      "Bobber",
+      "Chopper",
+      "Scooter",
+      "Maxi Scooter",
+      "Moped",
+      "Underbone",
+      "Electric Motorcycle",
+      "Electric Scooter",
+      "Mini Bike",
+      "Pocket Bike",
+      "ATV / Quad Bike",
+      "Sidecar Motorcycle",
     ],
   },
   {
@@ -69,17 +87,34 @@ const CATALOG_MENU_GROUPS = [
     brandColumns: 2,
     facetColumns: 1,
     facets: [
+      "Ambulance",
       "Bus",
+      "Cargo Van",
+      "Car Carrier",
+      "Car Transporter",
       "Chassis Cab",
+      "Container Truck",
+      "Crew Bus",
       "Delivery Van",
-      "Dump Truck",
       "Flatbed Truck",
+      "Food Truck",
+      "Mini Bus",
+      "Mini Truck",
+      "Panel Van",
       "Pickup Truck",
+      "Prime Mover",
       "Refrigerated Truck",
-      "Tipper",
+      "Recovery Truck",
+      "School Bus",
+      "Semi-Trailer",
+      "Service Truck",
+      "Stake Truck",
+      "Tanker Truck",
+      "Tipper Truck",
+      "Tow Truck",
       "Tractor Head",
-      "Trailer",
       "Van",
+      "Water Tanker Truck",
     ],
   },
   {
@@ -130,6 +165,51 @@ const CATALOG_MENU_GROUPS = [
       "Wheel Tractor Scraper",
     ],
   },
+  {
+    key: "buggy",
+    categoryName: "Buggy",
+    label: "Buggy",
+    singularLabel: "Buggy",
+    parentCategory: "VEHICLE",
+    facetLabel: "Buggy Type",
+    brandColumns: 3,
+    facetColumns: 2,
+    facets: [
+      "All-Terrain Vehicle (ATV)",
+      "Amphibious Buggy",
+      "Beach Buggy",
+      "Dune Buggy",
+      "Go-Kart",
+      "Golf Buggy",
+      "Off-Road Buggy",
+      "Recreational Buggy",
+      "Side-by-Side (SxS)",
+      "Sport UTV",
+      "Utility Task Vehicle (UTV)",
+      "Youth ATV",
+    ],
+  },
+  {
+    key: "caravan",
+    categoryName: "Caravan",
+    categoryAliases: ["Carvaan"],
+    label: "Caravan",
+    singularLabel: "Caravan",
+    parentCategory: "EQUIPMENT",
+    facetLabel: "Caravan Type",
+    brandColumns: 3,
+    facetColumns: 2,
+    facets: [
+      "Camper Trailer",
+      "Expandable Caravan",
+      "Fifth Wheel",
+      "Off-Road Caravan",
+      "Pop-Top Caravan",
+      "Teardrop Trailer",
+      "Toy Hauler",
+      "Travel Trailer",
+    ],
+  },
 ];
 
 /*
@@ -152,6 +232,27 @@ const getMenuCategoryNames = (group) => [
   group.categoryName,
   ...(group.categoryAliases || []),
 ];
+
+const getMenuGroupByKey = (categoryKey = "") =>
+  CATALOG_MENU_GROUPS.find((group) => group.key === categoryKey);
+
+const getMenuGroupForCategory = (category) => {
+  if (!category) {
+    return null;
+  }
+
+  const categoryName = normalizeLookupValue(category.name);
+
+  return CATALOG_MENU_GROUPS.find((group) => {
+    if (category.parentCategory !== group.parentCategory) {
+      return false;
+    }
+
+    return getMenuCategoryNames(group)
+      .map(normalizeLookupValue)
+      .includes(categoryName);
+  });
+};
 
 const getPagination = ({ page = 1, limit = 10 }) => {
   const currentPage = Number(page);
@@ -232,6 +333,34 @@ const createSearchHref = (params) => {
   return `/search?${query.toString()}`;
 };
 
+const createSearchValue = (value = "") =>
+  String(value)
+    .toLowerCase()
+    .trim()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+const getFacetOptionPayload = (option) => ({
+  id: String(option._id || option.value || option.label),
+  label: option.label,
+  value: option.value || createSearchValue(option.label),
+});
+
+const mapFacetOptionsToMenuItems = ({ options, categoryKey, categoryId, facet }) =>
+  options.map((option) => ({
+    id: `${categoryKey}-${option.value}`,
+    label: option.label,
+    value: option.value,
+    href: createSearchHref({
+      category: categoryKey,
+      categoryId,
+      facet,
+      value: option.label,
+      type: option.value,
+    }),
+  }));
+
 const mapMenuItems = (items, params) => {
   return items.map((item) => ({
     id: String(item._id || item.name),
@@ -245,17 +374,15 @@ const mapMenuItems = (items, params) => {
 };
 
 const createFacetItems = ({ facets, categoryKey, categoryId, facet }) => {
-  return facets.map((name) => ({
-    id: `${categoryKey}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-    label: name,
-    href: createSearchHref({
-      category: categoryKey,
-      categoryId,
-      facet,
-      value: name,
-      type: name,
-    }),
-  }));
+  return mapFacetOptionsToMenuItems({
+    options: facets.map((label, index) => ({
+      label,
+      value: createSearchValue(label),
+    })),
+    categoryKey,
+    categoryId,
+    facet,
+  });
 };
 
 
@@ -411,6 +538,7 @@ export const createCategoryService = async (payload) => {
     vehicleFormType: payload.vehicleFormType || null,
     status: payload.status || "ACTIVE",
     categoryImage: payload.categoryImage || null,
+    megaMenuImage: payload.megaMenuImage || null,
   });
 
   return category.toObject();
@@ -454,6 +582,7 @@ export const getCategoriesService = async (query) => {
           vehicleFormType: 1,
           status: 1,
           categoryImage: 1,
+          megaMenuImage: 1,
           createdAt: 1,
           updatedAt: 1,
         },
@@ -510,6 +639,8 @@ export const updateCategoryService =
 
     const oldImageKey =
       category.categoryImage?.key;
+    const oldMegaMenuImageKey =
+      category.megaMenuImage?.key;
 
     if (payload.name !== undefined) {
       category.name =
@@ -527,6 +658,13 @@ export const updateCategoryService =
       category.categoryImage = null;
     }
 
+    if (payload.newMegaMenuImage) {
+      category.megaMenuImage =
+        payload.newMegaMenuImage;
+    } else if (payload.removeMegaMenuImage) {
+      category.megaMenuImage = null;
+    }
+
     await category.save();
 
     if (
@@ -539,6 +677,21 @@ export const updateCategoryService =
       } catch (error) {
         console.error(
           "[updateCategoryService: delete old image]",
+          error
+        );
+      }
+    }
+
+    if (
+      (payload.newMegaMenuImage ||
+        payload.removeMegaMenuImage) &&
+      oldMegaMenuImageKey
+    ) {
+      try {
+        await deleteFile(oldMegaMenuImageKey);
+      } catch (error) {
+        console.error(
+          "[updateCategoryService: delete old mega menu image]",
           error
         );
       }
@@ -1481,6 +1634,272 @@ export const getVariantOptionsService = async (query) => {
 
 /*
 |--------------------------------------------------------------------------
+| Facet option services
+|--------------------------------------------------------------------------
+*/
+
+const findFacetOptionOrFail = async (facetOptionId) => {
+  const facetOption = await FacetOption.findOne({
+    _id: facetOptionId,
+    isDeleted: false,
+  });
+
+  if (!facetOption) {
+    throw ApiError(404, "Body type option not found");
+  }
+
+  return facetOption;
+};
+
+const resolveMenuCategoryForFacetOptions = async ({ category, categoryKey }) => {
+  if (category) {
+    return findCategoryOrFail(category);
+  }
+
+  const group = getMenuGroupByKey(categoryKey);
+
+  if (!group) {
+    return null;
+  }
+
+  return Category.findOne({
+    isDeleted: false,
+    status: "ACTIVE",
+    parentCategory: group.parentCategory,
+    name: {
+      $in: getMenuCategoryNames(group).map(createExactRegex),
+    },
+  });
+};
+
+const getFallbackFacetOptions = ({ categoryKey, categoryId = "" }) => {
+  const group = getMenuGroupByKey(categoryKey);
+
+  if (!group) {
+    return [];
+  }
+
+  return group.facets.map((label) => ({
+    _id: `${categoryKey}-${createSearchValue(label)}`,
+    category: categoryId || null,
+    facetKey: "type",
+    label,
+    value: createSearchValue(label),
+    status: "ACTIVE",
+    isFallback: true,
+  }));
+};
+
+const ensureFacetOptionNotDuplicate = async ({
+  category,
+  facetKey,
+  value,
+  excludeId = null,
+}) => {
+  const filter = {
+    category,
+    facetKey,
+    value,
+    isDeleted: false,
+  };
+
+  if (excludeId) {
+    filter._id = { $ne: excludeId };
+  }
+
+  const existing = await FacetOption.findOne(filter);
+
+  if (existing) {
+    throw ApiError(409, "Body type option already exists in this category");
+  }
+};
+
+export const createFacetOptionService = async (payload) => {
+  await findCategoryOrFail(payload.category);
+
+  const label = payload.label.trim();
+  const value = payload.value || createSearchValue(label);
+  const facetKey = payload.facetKey || "type";
+
+  await ensureFacetOptionNotDuplicate({
+    category: payload.category,
+    facetKey,
+    value,
+  });
+
+  const facetOption = await FacetOption.create({
+    category: payload.category,
+    facetKey,
+    label,
+    value,
+    status: payload.status || "ACTIVE",
+  });
+
+  return FacetOption.findById(facetOption._id)
+    .populate("category", "name parentCategory vehicleFormType status")
+    .lean();
+};
+
+export const getFacetOptionsService = async (query) => {
+  const { page, limit, skip } = getPagination(query);
+
+  const filter = {
+    isDeleted: false,
+  };
+
+  if (query.search) {
+    filter.label = {
+      $regex: escapeRegex(query.search),
+      $options: "i",
+    };
+  }
+
+  if (query.status) {
+    filter.status = query.status;
+  }
+
+  if (query.category) {
+    filter.category = toObjectId(query.category);
+  }
+
+  if (query.facetKey) {
+    filter.facetKey = query.facetKey;
+  }
+
+  const { items, totalItems } = await getFacetPage({
+    model: FacetOption,
+    match: filter,
+    sort: { label: 1 },
+    skip,
+    limit,
+    itemStages: [
+      {
+        $lookup: {
+          from: Category.collection.name,
+          localField: "category",
+          foreignField: "_id",
+          as: "category",
+          pipeline: [
+            {
+              $project: {
+                name: 1,
+                parentCategory: 1,
+                vehicleFormType: 1,
+                status: 1,
+              },
+            },
+          ],
+        },
+      },
+      { $unwind: { path: "$category", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          category: 1,
+          facetKey: 1,
+          name: "$label",
+          label: 1,
+          value: 1,
+          status: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ],
+  });
+
+  return createPaginationResponse({
+    items,
+    page,
+    limit,
+    totalItems,
+  });
+};
+
+export const getFacetOptionOptionsService = async (query) => {
+  const category = await resolveMenuCategoryForFacetOptions(query);
+  const categoryKey = query.categoryKey || getMenuGroupForCategory(category)?.key || "";
+  const categoryId = category?._id ? String(category._id) : "";
+
+  if (!category) {
+    return getFallbackFacetOptions({ categoryKey });
+  }
+
+  const options = await FacetOption.find({
+    category: category._id,
+    facetKey: query.facetKey || "type",
+    isDeleted: false,
+    status: query.status || "ACTIVE",
+  })
+    .sort({ label: 1 })
+    .select("category facetKey label value status")
+    .lean();
+
+  if (options.length) {
+    return options.map(getFacetOptionPayload);
+  }
+
+  return getFallbackFacetOptions({ categoryKey, categoryId }).map(
+    getFacetOptionPayload,
+  );
+};
+
+export const updateFacetOptionService = async (facetOptionId, payload) => {
+  const facetOption = await findFacetOptionOrFail(facetOptionId);
+
+  const nextCategory = payload.category || facetOption.category;
+  const nextLabel =
+    payload.label !== undefined ? payload.label.trim() : facetOption.label;
+  const nextFacetKey = payload.facetKey || facetOption.facetKey || "type";
+  const nextValue = payload.value || createSearchValue(nextLabel);
+
+  await findCategoryOrFail(nextCategory);
+
+  await ensureFacetOptionNotDuplicate({
+    category: nextCategory,
+    facetKey: nextFacetKey,
+    value: nextValue,
+    excludeId: facetOptionId,
+  });
+
+  facetOption.category = nextCategory;
+  facetOption.facetKey = nextFacetKey;
+  facetOption.label = nextLabel;
+  facetOption.value = nextValue;
+
+  if (payload.status !== undefined) {
+    facetOption.status = payload.status;
+  }
+
+  await facetOption.save();
+
+  return FacetOption.findById(facetOption._id)
+    .populate("category", "name parentCategory vehicleFormType status")
+    .lean();
+};
+
+export const updateFacetOptionStatusService = async (facetOptionId, status) => {
+  const facetOption = await findFacetOptionOrFail(facetOptionId);
+
+  facetOption.status = status;
+  await facetOption.save();
+
+  return FacetOption.findById(facetOption._id)
+    .populate("category", "name parentCategory vehicleFormType status")
+    .lean();
+};
+
+export const deleteFacetOptionService = async (facetOptionId) => {
+  const facetOption = await findFacetOptionOrFail(facetOptionId);
+
+  facetOption.status = "INACTIVE";
+  facetOption.isDeleted = true;
+  await facetOption.save();
+
+  return null;
+};
+
+/*
+|--------------------------------------------------------------------------
 | Catalog overview
 |--------------------------------------------------------------------------
 */
@@ -1497,6 +1916,8 @@ export const getCatalogOverviewService = async () => {
     activeModels,
     totalVariants,
     activeVariants,
+    totalFacetOptions,
+    activeFacetOptions,
   ] = await Promise.all([
     Category.countDocuments({
       isDeleted: false,
@@ -1543,6 +1964,15 @@ export const getCatalogOverviewService = async () => {
       isDeleted: false,
       status: "ACTIVE",
     }),
+
+    FacetOption.countDocuments({
+      isDeleted: false,
+    }),
+
+    FacetOption.countDocuments({
+      isDeleted: false,
+      status: "ACTIVE",
+    }),
   ]);
 
   return {
@@ -1570,6 +2000,12 @@ export const getCatalogOverviewService = async () => {
       total: totalVariants,
       active: activeVariants,
       inactive: totalVariants - activeVariants,
+    },
+
+    bodyTypes: {
+      total: totalFacetOptions,
+      active: activeFacetOptions,
+      inactive: totalFacetOptions - activeFacetOptions,
     },
   };
 };
@@ -1599,6 +2035,7 @@ export const getCatalogMegaMenuService = async () => {
         parentCategory: 1,
         status: 1,
         categoryImage: 1,
+        megaMenuImage: 1,
       },
     },
   ]);
@@ -1642,6 +2079,28 @@ export const getCatalogMegaMenuService = async () => {
     return result;
   }, new Map());
 
+  const facetOptions = await FacetOption.find({
+    isDeleted: false,
+    status: "ACTIVE",
+    facetKey: "type",
+    category: { $in: categoryIds },
+  })
+    .sort({ label: 1 })
+    .select("category label value")
+    .lean();
+
+  const facetOptionsByCategory = facetOptions.reduce((result, option) => {
+    const categoryId = String(option.category);
+
+    if (!result.has(categoryId)) {
+      result.set(categoryId, []);
+    }
+
+    result.get(categoryId).push(getFacetOptionPayload(option));
+
+    return result;
+  }, new Map());
+
   const groups = CATALOG_MENU_GROUPS.map((groupConfig) => {
     const category = getMenuCategoryNames(groupConfig)
       .map((name) => categoryByName.get(normalizeLookupValue(name)))
@@ -1653,6 +2112,14 @@ export const getCatalogMegaMenuService = async () => {
 
     const categoryId = String(category._id);
     const categoryBrands = brandsByCategory.get(categoryId) || [];
+    const dynamicFacetOptions = facetOptionsByCategory.get(categoryId) || [];
+    const fallbackFacetOptions = getFallbackFacetOptions({
+      categoryKey: groupConfig.key,
+      categoryId,
+    }).map(getFacetOptionPayload);
+    const menuFacetOptions = dynamicFacetOptions.length
+      ? dynamicFacetOptions
+      : fallbackFacetOptions;
     const baseParams = {
       category: groupConfig.key,
       categoryId,
@@ -1680,6 +2147,7 @@ export const getCatalogMegaMenuService = async () => {
       categoryId,
       parentCategory: category.parentCategory,
       categoryImage: category.categoryImage || null,
+      megaMenuImage: category.megaMenuImage || null,
       viewAllHref: createSearchHref(baseParams),
       tabs: [
         ...brandTabs,
@@ -1693,8 +2161,8 @@ export const getCatalogMegaMenuService = async () => {
             ...baseParams,
             facet: groupConfig.facetLabel,
           }),
-          items: createFacetItems({
-            facets: groupConfig.facets,
+          items: mapFacetOptionsToMenuItems({
+            options: menuFacetOptions,
             categoryKey: groupConfig.key,
             categoryId,
             facet: groupConfig.facetLabel,

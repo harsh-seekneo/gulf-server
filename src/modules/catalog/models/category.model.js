@@ -51,6 +51,11 @@ const categorySchema = new Schema(
       default: null,
     },
 
+    megaMenuImage: {
+      type: categoryImageSchema,
+      default: null,
+    },
+
     isDeleted: {
       type: Boolean,
       default: false,

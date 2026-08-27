@@ -39,6 +39,40 @@ export const uploadSingleFile =
     }
   };
 
+export const uploadNamedFiles =
+  ({ folder, fieldNames = [] }) =>
+  async (req, res, next) => {
+    try {
+      if (!folder) {
+        throw new Error(
+          "Storage folder is required in uploadNamedFiles middleware",
+        );
+      }
+
+      req.uploadedFiles = {};
+
+      await Promise.all(
+        fieldNames.map(async (fieldName) => {
+          const file = req.files?.[fieldName]?.[0];
+
+          if (!file) {
+            req.uploadedFiles[fieldName] = null;
+            return;
+          }
+
+          req.uploadedFiles[fieldName] = await uploadFile({
+            file,
+            folder,
+          });
+        }),
+      );
+
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  };
+
 /**
  * Deletes a newly uploaded file when any middleware,
  * controller or service after uploadSingleFile fails.
@@ -60,6 +94,23 @@ export const cleanupUploadedFileOnError = async (
         cleanupError,
       );
     }
+  }
+
+  if (req.uploadedFiles) {
+    const uploadedFiles = Object.values(req.uploadedFiles).filter(Boolean);
+
+    await Promise.all(
+      uploadedFiles.map((file) =>
+        file?.key
+          ? deleteFile(file.key).catch((cleanupError) => {
+              console.error(
+                "[cleanupUploadedFileOnError]",
+                cleanupError,
+              );
+            })
+          : Promise.resolve(),
+      ),
+    );
   }
 
   return next(error);

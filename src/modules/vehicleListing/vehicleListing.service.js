@@ -120,7 +120,10 @@ const parseCsv = (value) =>
 
 const createLooseRegex = (value) => {
   const normalized = humanizeSlug(value).replace(/\([^)]*\)/g, "").trim();
-  const pattern = escapeRegex(normalized || value).replace(/\s+/g, "[-_\\s]+");
+  const tokens = String(normalized || value).match(/[a-z0-9]+/gi) || [];
+  const pattern = tokens.length
+    ? tokens.map(escapeRegex).join("[^a-z0-9]+")
+    : escapeRegex(normalized || value).replace(/\s+/g, "[-_\\s]+");
   return new RegExp(pattern, "i");
 };
 

@@ -7,6 +7,7 @@ import { corsOptions } from "./config/cors.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import {
   apiLimiter,
+  publicReadLimiter,
   secureHeaders,
 } from "./middlewares/security.middleware.js";
 
@@ -131,6 +132,7 @@ app.use(
 
 app.use(
   "/api/v1/catalog",
+  publicReadLimiter,
   catalogPublicRoutes
 );
 
@@ -173,6 +175,7 @@ app.use(
 
 app.use(
   "/api/v1/advertisements",
+  publicReadLimiter,
   advertisementPublicRoutes
 );
 
@@ -216,6 +219,7 @@ app.use(
 
 app.use(
   "/api/v1/seo",
+  publicReadLimiter,
   seoPublicRoutes
 );
 
@@ -271,6 +275,7 @@ app.use(
 
 app.use(
   "/api/v1/vehicle-listings",
+  publicReadLimiter,
   vehicleListingRoutes
 );
 

@@ -11,6 +11,7 @@ import upload from "../../middlewares/upload.middleware.js";
 
 import {
   uploadSingleFile,
+  uploadNamedFiles,
   cleanupUploadedFileOnError,
 } from "../../middlewares/fileStorage.middleware.js";
 
@@ -35,6 +36,11 @@ import {
   variantIdParamSchema,
   variantListQuerySchema,
   variantOptionsQuerySchema,
+  createFacetOptionSchema,
+  updateFacetOptionSchema,
+  facetOptionIdParamSchema,
+  facetOptionListQuerySchema,
+  facetOptionOptionsQuerySchema,
   updateStatusSchema,
 } from "./catalog.validation.js";
 
@@ -69,6 +75,12 @@ import {
   updateVariant,
   updateVariantStatus,
   deleteVariant,
+  createFacetOption,
+  getFacetOptions,
+  getFacetOptionOptions,
+  updateFacetOption,
+  updateFacetOptionStatus,
+  deleteFacetOption,
 } from "./catalog.controller.js";
 
 const router = express.Router();
@@ -115,12 +127,16 @@ router
      * Multer first because multipart/form-data fields
      * become available in req.body after Multer parses them.
      */
-    upload.single("categoryImage"),
+    upload.fields([
+      { name: "categoryImage", maxCount: 1 },
+      { name: "megaMenuImage", maxCount: 1 },
+    ]),
 
     validateRequest(createCategorySchema, "body"),
 
-    uploadSingleFile({
+    uploadNamedFiles({
       folder: "catalog/categories",
+      fieldNames: ["categoryImage", "megaMenuImage"],
     }),
 
     createCategory,
@@ -142,12 +158,16 @@ router
 
     validateRequest(categoryIdParamSchema, "params"),
 
-    upload.single("categoryImage"),
+    upload.fields([
+      { name: "categoryImage", maxCount: 1 },
+      { name: "megaMenuImage", maxCount: 1 },
+    ]),
 
     validateRequest(updateCategorySchema, "body"),
 
-    uploadSingleFile({
+    uploadNamedFiles({
       folder: "catalog/categories",
+      fieldNames: ["categoryImage", "megaMenuImage"],
     }),
 
     updateCategory,
@@ -308,6 +328,49 @@ router
     allowCatalogWrite,
     validateRequest(variantIdParamSchema, "params"),
     deleteVariant,
+  );
+
+/*
+|--------------------------------------------------------------------------
+| Body type / facet option routes
+|--------------------------------------------------------------------------
+*/
+
+router.get(
+  "/facet-options/options",
+  validateRequest(facetOptionOptionsQuerySchema, "query"),
+  getFacetOptionOptions,
+);
+
+router
+  .route("/facet-options")
+  .get(validateRequest(facetOptionListQuerySchema, "query"), getFacetOptions)
+  .post(
+    allowCatalogWrite,
+    validateRequest(createFacetOptionSchema, "body"),
+    createFacetOption,
+  );
+
+router.patch(
+  "/facet-options/:facetOptionId/status",
+  allowCatalogWrite,
+  validateRequest(facetOptionIdParamSchema, "params"),
+  validateRequest(updateStatusSchema, "body"),
+  updateFacetOptionStatus,
+);
+
+router
+  .route("/facet-options/:facetOptionId")
+  .patch(
+    allowCatalogWrite,
+    validateRequest(facetOptionIdParamSchema, "params"),
+    validateRequest(updateFacetOptionSchema, "body"),
+    updateFacetOption,
+  )
+  .delete(
+    allowCatalogWrite,
+    validateRequest(facetOptionIdParamSchema, "params"),
+    deleteFacetOption,
   );
 
 /*

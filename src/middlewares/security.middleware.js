@@ -45,13 +45,43 @@ export const secureHeaders = (req, res, next) => {
   next();
 };
 
+const getRequestPath = (req) => {
+  const requestPath = req.originalUrl || req.url || "";
+
+  return requestPath.split("?")[0];
+};
+
+const isPublicReadRequest = (req) => {
+  if (req.method !== "GET") {
+    return false;
+  }
+
+  const requestPath = getRequestPath(req);
+
+  return [
+    "/api/v1/catalog",
+    "/api/v1/seo",
+  ].some((path) => requestPath === path || requestPath.startsWith(`${path}/`)) ||
+    [
+      "/api/v1/advertisements",
+      "/api/v1/vehicle-listings/search",
+      "/api/v1/vehicle-listings/featured-dealers",
+      "/api/v1/vehicle-listings/category-type-counts",
+    ].some((path) => requestPath === path);
+};
+
 export const createRateLimiter = ({
   windowMs,
   max,
   keyPrefix,
   message = "Too many requests. Please try again later.",
+  skip,
 }) => {
   return (req, res, next) => {
+    if (skip?.(req)) {
+      return next();
+    }
+
     const now = Date.now();
     cleanupExpiredEntries(now);
 
@@ -105,8 +135,16 @@ export const requireAllowedOrigin = (req, res, next) => {
 
 export const apiLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 600,
+  max: 1200,
   keyPrefix: "api",
+  skip: isPublicReadRequest,
+});
+
+export const publicReadLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 3000,
+  keyPrefix: "public-read",
+  skip: (req) => !isPublicReadRequest(req),
 });
 
 export const authLimiter = createRateLimiter({

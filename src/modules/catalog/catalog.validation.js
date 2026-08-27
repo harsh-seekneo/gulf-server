@@ -119,6 +119,11 @@ export const updateCategorySchema = Joi.object({
     .falsy("false")
     .default(false),
 
+  removeMegaMenuImage: Joi.boolean()
+    .truthy("true")
+    .falsy("false")
+    .default(false),
+
 })
   .min(1)
   .messages({
@@ -349,3 +354,74 @@ export const variantOptionsQuerySchema = Joi.object({
 
   excludeVariantId: objectId.optional(),
 });
+
+/*
+|--------------------------------------------------------------------------
+| Body type / facet option validation
+|--------------------------------------------------------------------------
+*/
+
+export const createFacetOptionSchema = Joi.object({
+  label: Joi.string().trim().min(1).max(120).required().messages({
+    "string.empty": "Body type name is required",
+    "string.max": "Body type name cannot exceed 120 characters",
+    "any.required": "Body type name is required",
+  }),
+
+  value: Joi.string().trim().max(140).allow("").optional(),
+
+  category: objectId.required().messages({
+    "any.required": "Category is required",
+  }),
+
+  facetKey: Joi.string().trim().lowercase().max(40).default("type"),
+
+  status: statusSchema.default("ACTIVE"),
+});
+
+export const updateFacetOptionSchema = Joi.object({
+  label: Joi.string().trim().min(1).max(120),
+
+  value: Joi.string().trim().max(140).allow(""),
+
+  category: objectId,
+
+  facetKey: Joi.string().trim().lowercase().max(40),
+
+  status: statusSchema,
+})
+  .min(1)
+  .messages({
+    "object.min": "At least one field is required to update body type",
+  });
+
+export const facetOptionIdParamSchema = Joi.object({
+  facetOptionId: objectId.required().messages({
+    "any.required": "Body type option ID is required",
+  }),
+});
+
+export const facetOptionListQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+
+  limit: Joi.number().integer().min(1).max(100).default(10),
+
+  search: Joi.string().trim().allow("").default(""),
+
+  status: statusSchema.optional(),
+
+  category: objectId.optional(),
+
+  facetKey: Joi.string().trim().lowercase().max(40).default("type"),
+
+});
+
+export const facetOptionOptionsQuerySchema = Joi.object({
+  category: objectId.optional(),
+
+  categoryKey: Joi.string().trim().lowercase().max(80).optional(),
+
+  facetKey: Joi.string().trim().lowercase().max(40).default("type"),
+
+  status: statusSchema.default("ACTIVE"),
+}).or("category", "categoryKey");

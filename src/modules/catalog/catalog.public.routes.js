@@ -6,6 +6,7 @@ import {
   categoryOptionsQuerySchema,
   brandOptionsQuerySchema,
   catalogModelOptionsQuerySchema,
+  facetOptionOptionsQuerySchema,
   variantOptionsQuerySchema,
 } from "./catalog.validation.js";
 
@@ -14,6 +15,7 @@ import {
   getCategoryOptions,
   getBrandOptions,
   getCatalogModelOptions,
+  getFacetOptionOptions,
   getVariantOptions,
 } from "./catalog.controller.js";
 
@@ -44,6 +46,12 @@ router.get(
   "/variants/options",
   validateRequest(variantOptionsQuerySchema, "query"),
   getVariantOptions
+);
+
+router.get(
+  "/facet-options/options",
+  validateRequest(facetOptionOptionsQuerySchema, "query"),
+  getFacetOptionOptions
 );
 
 export default router;

@@ -30,6 +30,12 @@ import {
   updateVariantStatusService,
   deleteVariantService,
   getVariantOptionsService,
+  createFacetOptionService,
+  getFacetOptionsService,
+  getFacetOptionOptionsService,
+  updateFacetOptionService,
+  updateFacetOptionStatusService,
+  deleteFacetOptionService,
   getCatalogOverviewService,
   getCatalogMegaMenuService,
 } from "./catalog.service.js";
@@ -43,7 +49,8 @@ import {
 export const createCategory = asyncHandler(async (req, res) => {
   const category = await createCategoryService({
     ...req.validated.body,
-    categoryImage: req.uploadedFile,
+    categoryImage: req.uploadedFiles?.categoryImage,
+    megaMenuImage: req.uploadedFiles?.megaMenuImage,
   });
 
   return ApiResponse(
@@ -101,7 +108,8 @@ export const updateCategory = asyncHandler(
       req.validated.params.categoryId,
       {
         ...req.validated.body,
-        newCategoryImage: req.uploadedFile,
+        newCategoryImage: req.uploadedFiles?.categoryImage,
+        newMegaMenuImage: req.uploadedFiles?.megaMenuImage,
       },
     );
 
@@ -472,6 +480,84 @@ export const deleteVariant = asyncHandler(
     );
   },
 );
+
+/*
+|--------------------------------------------------------------------------
+| Body type / facet option controllers
+|--------------------------------------------------------------------------
+*/
+
+export const createFacetOption = asyncHandler(async (req, res) => {
+  const facetOption = await createFacetOptionService(req.validated.body);
+
+  return ApiResponse(
+    res,
+    201,
+    facetOption,
+    "Body type option created successfully",
+  );
+});
+
+export const getFacetOptions = asyncHandler(async (req, res) => {
+  const result = await getFacetOptionsService(req.validated.query);
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Body type options fetched successfully",
+  );
+});
+
+export const getFacetOptionOptions = asyncHandler(async (req, res) => {
+  const options = await getFacetOptionOptionsService(req.validated.query);
+
+  return ApiResponse(
+    res,
+    200,
+    options,
+    "Body type option list fetched successfully",
+  );
+});
+
+export const updateFacetOption = asyncHandler(async (req, res) => {
+  const facetOption = await updateFacetOptionService(
+    req.validated.params.facetOptionId,
+    req.validated.body,
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    facetOption,
+    "Body type option updated successfully",
+  );
+});
+
+export const updateFacetOptionStatus = asyncHandler(async (req, res) => {
+  const facetOption = await updateFacetOptionStatusService(
+    req.validated.params.facetOptionId,
+    req.validated.body.status,
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    facetOption,
+    "Body type option status updated successfully",
+  );
+});
+
+export const deleteFacetOption = asyncHandler(async (req, res) => {
+  await deleteFacetOptionService(req.validated.params.facetOptionId);
+
+  return ApiResponse(
+    res,
+    200,
+    null,
+    "Body type option deleted successfully",
+  );
+});
 
 /*
 |--------------------------------------------------------------------------

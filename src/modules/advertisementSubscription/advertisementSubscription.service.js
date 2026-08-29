@@ -1,6 +1,7 @@
 import AdvertisementSubscription from "./advertisementSubscription.model.js";
 import {
   ADVERTISEMENT_CATEGORY_LABELS,
+  ADVERTISEMENT_CATEGORY_LABELS_BY_LANGUAGE,
   ADVERTISEMENT_DURATIONS,
 } from "./advertisementSubscription.constants.js";
 import ApiError from "../../utils/ApiError.js";
@@ -19,14 +20,18 @@ const normalizePricingTiers = (pricingTiers) => {
   }));
 };
 
-const attachLabel = (subscription) => {
+const attachLabel = (subscription, language = "en") => {
   if (!subscription) {
     return subscription;
   }
 
+  const labels =
+    ADVERTISEMENT_CATEGORY_LABELS_BY_LANGUAGE[language] ||
+    ADVERTISEMENT_CATEGORY_LABELS;
+
   return {
     ...subscription,
-    categoryLabel: ADVERTISEMENT_CATEGORY_LABELS[subscription.category],
+    categoryLabel: labels[subscription.category],
   };
 };
 
@@ -65,7 +70,7 @@ export const createAdvertisementSubscriptionService = async (payload) => {
   return attachLabel(subscription.toObject());
 };
 
-export const getAdvertisementSubscriptionsService = async () => {
+export const getAdvertisementSubscriptionsService = async (language = "en") => {
   const subscriptions = await AdvertisementSubscription.aggregate([
     { $match: { isDeleted: false } },
     { $sort: { category: 1 } },
@@ -81,7 +86,7 @@ export const getAdvertisementSubscriptionsService = async () => {
     },
   ]);
 
-  return subscriptions.map(attachLabel);
+  return subscriptions.map((subscription) => attachLabel(subscription, language));
 };
 
 export const getAdvertisementSubscriptionByCategoryService = async (

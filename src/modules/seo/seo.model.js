@@ -13,6 +13,10 @@ const seoSettingSchema = new mongoose.Schema(
     keywords: { type: String, default: "" },
     canonicalUrl: { type: String, default: "" },
     schemaType: { type: String, default: "" },
+    translations: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
   },
   { timestamps: true }
 );

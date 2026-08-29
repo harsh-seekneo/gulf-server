@@ -13,6 +13,7 @@ import {
   markWithdrawalRequestPaidService,
   rejectWithdrawalRequestService,
 } from "./wallet.service.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 
 export const getMyWallet = asyncHandler(async (req, res) => {
   const wallet = await getMyWalletService(req.auth.userId);
@@ -24,6 +25,7 @@ export const getMyWalletTransactions = asyncHandler(async (req, res) => {
   const result = await getWalletTransactionsService({
     userId: req.auth.userId,
     query: req.validated.query,
+    language: resolveLanguage(req),
   });
 
   return ApiResponse(
@@ -52,6 +54,7 @@ export const getMyWithdrawalRequests = asyncHandler(async (req, res) => {
   const result = await getMyWithdrawalRequestsService({
     userId: req.auth.userId,
     query: req.validated.query,
+    language: resolveLanguage(req),
   });
 
   return ApiResponse(

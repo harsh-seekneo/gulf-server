@@ -37,6 +37,10 @@ const facetOptionSchema = new Schema(
       default: false,
       index: true,
     },
+    translations: {
+      type: Schema.Types.Mixed,
+      default: {},
+    },
   },
   { timestamps: true },
 );

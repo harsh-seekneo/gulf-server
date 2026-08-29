@@ -9,6 +9,7 @@ import {
   getReceivedLeadsService,
   getSentLeadsService,
 } from "./lead.service.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 const csvEscape = (value = "") => {
   const text = String(value ?? "");
   return `"${text.replace(/"/g, '""')}"`;
@@ -49,13 +50,21 @@ export const createSellerLead = asyncHandler(async (req, res) => {
 });
 
 export const getSentLeads = asyncHandler(async (req, res) => {
-  const result = await getSentLeadsService(req.user, req.validated.query);
+  const result = await getSentLeadsService(
+    req.user,
+    req.validated.query,
+    resolveLanguage(req),
+  );
 
   return ApiResponse(res, 200, result, "Enquiries fetched successfully");
 });
 
 export const getReceivedLeads = asyncHandler(async (req, res) => {
-  const result = await getReceivedLeadsService(req.user._id, req.validated.query);
+  const result = await getReceivedLeadsService(
+    req.user._id,
+    req.validated.query,
+    resolveLanguage(req),
+  );
 
   return ApiResponse(res, 200, result, "Received leads fetched successfully");
 });

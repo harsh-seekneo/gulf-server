@@ -270,6 +270,11 @@ const advertisementSchema = new mongoose.Schema(
       default: false,
       select: false,
     },
+
+    translations: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
   },
   {
     timestamps: true,

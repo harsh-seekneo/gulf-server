@@ -5,9 +5,14 @@ import {
   removeSavedVehicleService,
   saveVehicleService,
 } from "./savedVehicle.service.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 
 export const getSavedVehicles = asyncHandler(async (req, res) => {
-  const result = await getSavedVehiclesService(req.auth.userId, req.validated.query);
+  const result = await getSavedVehiclesService(
+    req.auth.userId,
+    req.validated.query,
+    resolveLanguage(req),
+  );
 
   return ApiResponse(res, 200, result, "Saved vehicles fetched successfully");
 });

@@ -1,5 +1,6 @@
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 
 import {
   searchPublicListingsService,
@@ -32,6 +33,7 @@ export const searchPublicListings = asyncHandler(async (req, res) => {
   const result = await searchPublicListingsService(
     req.validated.query,
     req.auth?.userId,
+    resolveLanguage(req),
   );
 
   return ApiResponse(res, 200, result, "Marketplace listings fetched successfully");
@@ -43,7 +45,7 @@ export const getPublicListingById = asyncHandler(async (req, res) => {
     userId: req.auth?.userId,
     accountType: req.auth?.accountType,
     ip: req.ip,
-  });
+  }, resolveLanguage(req));
 
   return ApiResponse(res, 200, listing, "Listing fetched successfully");
 });
@@ -60,13 +62,17 @@ export const createListingReport = asyncHandler(async (req, res) => {
 });
 
 export const getRecentViewedListings = asyncHandler(async (req, res) => {
-  const result = await getRecentViewedListingsService(req.auth.userId, req.validated.query);
+  const result = await getRecentViewedListingsService(
+    req.auth.userId,
+    req.validated.query,
+    resolveLanguage(req),
+  );
 
   return ApiResponse(res, 200, result, "Recently viewed listings fetched successfully");
 });
 
 export const getFeaturedDealers = asyncHandler(async (req, res) => {
-  const result = await getFeaturedDealersService(req.validated.query);
+  const result = await getFeaturedDealersService(req.validated.query, resolveLanguage(req));
 
   return ApiResponse(res, 200, result, "Dealers fetched successfully");
 });
@@ -81,6 +87,7 @@ export const comparePublicListings = asyncHandler(async (req, res) => {
   const result = await comparePublicListingsService(
     req.validated.body.vehicleIds,
     req.auth?.userId,
+    resolveLanguage(req),
   );
 
   return ApiResponse(res, 200, result, "Listings comparison fetched successfully");
@@ -91,6 +98,7 @@ export const getPublicSellerProfile = asyncHandler(async (req, res) => {
     sellerId: req.validated.params.sellerId,
     query: req.validated.query,
     userId: req.auth?.userId,
+    language: resolveLanguage(req),
   });
 
   return ApiResponse(res, 200, result, "Seller profile fetched successfully");

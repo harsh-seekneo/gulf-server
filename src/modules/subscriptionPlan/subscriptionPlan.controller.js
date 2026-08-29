@@ -1,5 +1,6 @@
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 
 import {
   bulkDeleteSubscriptionPlansService,
@@ -104,7 +105,7 @@ export const bulkDeleteSubscriptionPlans = asyncHandler(async (req, res) => {
 export const getPublicPlansByCategory = asyncHandler(async (req, res) => {
   const { category } = req.query;
 
-  const plans = await getPublicPlansByCategoryService(category);
+  const plans = await getPublicPlansByCategoryService(category, resolveLanguage(req));
 
   return ApiResponse(
     res,

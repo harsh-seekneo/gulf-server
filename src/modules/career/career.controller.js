@@ -2,6 +2,7 @@ import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import ApiError from "../../utils/ApiError.js";
 import * as careerService from "./career.service.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 
 export const createPosition = asyncHandler(async (req, res) => {
   const { title, description } = req.body;
@@ -20,7 +21,7 @@ export const getOpenPositions = asyncHandler(async (req, res) => {
 
 // Public: unpaginated, no auth — consumed by the user-facing career page
 export const getPublicPositions = asyncHandler(async (req, res) => {
-  const positions = await careerService.getPublicOpenPositions();
+  const positions = await careerService.getPublicOpenPositions(resolveLanguage(req));
   return ApiResponse(res, 200, positions, "Open positions fetched");
 });
 

@@ -1,5 +1,6 @@
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 
 import {
   createCategoryService,
@@ -76,6 +77,7 @@ export const getCategoryOptions = asyncHandler(
   async (req, res) => {
     const categories = await getCategoryOptionsService(
       req.validated.query,
+      resolveLanguage(req),
     );
 
     return ApiResponse(
@@ -188,6 +190,7 @@ export const getBrandOptions = asyncHandler(
   async (req, res) => {
     const brands = await getBrandOptionsService(
       req.validated.query,
+      resolveLanguage(req),
     );
 
     return ApiResponse(
@@ -298,6 +301,7 @@ export const getCatalogModelOptions = asyncHandler(
   async (req, res) => {
     const models = await getCatalogModelOptionsService(
       req.validated.query,
+      resolveLanguage(req),
     );
 
     return ApiResponse(
@@ -408,6 +412,7 @@ export const getVariantOptions = asyncHandler(
   async (req, res) => {
     const variants = await getVariantOptionsService(
       req.validated.query,
+      resolveLanguage(req),
     );
 
     return ApiResponse(
@@ -510,7 +515,10 @@ export const getFacetOptions = asyncHandler(async (req, res) => {
 });
 
 export const getFacetOptionOptions = asyncHandler(async (req, res) => {
-  const options = await getFacetOptionOptionsService(req.validated.query);
+  const options = await getFacetOptionOptionsService(
+    req.validated.query,
+    resolveLanguage(req),
+  );
 
   return ApiResponse(
     res,
@@ -585,7 +593,7 @@ export const getCatalogOverview = asyncHandler(
 */
 
 export const getCatalogMegaMenu = asyncHandler(async (req, res) => {
-  const menu = await getCatalogMegaMenuService();
+  const menu = await getCatalogMegaMenuService(resolveLanguage(req));
 
   return ApiResponse(
     res,

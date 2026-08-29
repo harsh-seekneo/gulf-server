@@ -121,6 +121,11 @@ const walletTransactionSchema = new mongoose.Schema(
       default: {},
     },
 
+    translations: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+
     createdByAdmin: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Admin",
@@ -258,6 +263,11 @@ const withdrawalRequestSchema = new mongoose.Schema(
     reviewedAt: {
       type: Date,
       default: null,
+    },
+
+    translations: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
     },
 
     paidBy: {

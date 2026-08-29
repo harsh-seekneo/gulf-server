@@ -34,4 +34,5 @@ export const savedVehicleListQuerySchema = Joi.object({
   maxYear: Joi.number().integer().min(1900).max(new Date().getFullYear() + 2),
   minMileage: Joi.number().min(0),
   maxMileage: Joi.number().min(0),
+  lang: Joi.string().valid("en", "ar").optional(),
 });

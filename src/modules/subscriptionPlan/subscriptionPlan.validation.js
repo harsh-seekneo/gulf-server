@@ -199,6 +199,7 @@ export const categoryQuerySchema = Joi.object({
       "any.only": "Invalid category",
       "any.required": "Category query param is required",
     }),
+  lang: Joi.string().valid("en", "ar").optional(),
 });
 
 

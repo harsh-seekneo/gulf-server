@@ -39,6 +39,7 @@ export const checkActiveSubscriptionQuerySchema = Joi.object({
       "any.only": "Invalid category",
       "any.required": "Category query param is required",
     }),
+  lang: Joi.string().valid("en", "ar").optional(),
 });
 
 export const consumeListingSlotSchema = Joi.object({

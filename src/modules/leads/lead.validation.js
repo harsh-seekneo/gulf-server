@@ -65,4 +65,5 @@ export const leadListQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(100).default(50),
   search: Joi.string().trim().max(120).allow(""),
   listingId: objectId,
+  lang: Joi.string().valid("en", "ar").optional(),
 });

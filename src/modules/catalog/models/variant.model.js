@@ -40,6 +40,11 @@ const variantSchema = new Schema(
       default: false,
       select: false,
     },
+
+    translations: {
+      type: Schema.Types.Mixed,
+      default: {},
+    },
   },
   {
     timestamps: true,

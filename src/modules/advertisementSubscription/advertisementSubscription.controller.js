@@ -1,5 +1,6 @@
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 import {
   createAdvertisementSubscriptionService,
   deleteAdvertisementSubscriptionService,
@@ -24,7 +25,9 @@ export const createAdvertisementSubscription = asyncHandler(
 
 export const getAdvertisementSubscriptions = asyncHandler(
   async (req, res) => {
-    const subscriptions = await getAdvertisementSubscriptionsService();
+    const subscriptions = await getAdvertisementSubscriptionsService(
+      resolveLanguage(req),
+    );
 
     return ApiResponse(
       res,

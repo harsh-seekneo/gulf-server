@@ -1,5 +1,6 @@
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 
 import {
   getMySubscriptionsService,
@@ -30,7 +31,7 @@ export const purchasePlan = asyncHandler(async (req, res) => {
 export const getMySubscriptions = asyncHandler(async (req, res) => {
   const userId = req.user._id;
 
-  const subscriptions = await getMySubscriptionsService(userId);
+  const subscriptions = await getMySubscriptionsService(userId, resolveLanguage(req));
 
   return ApiResponse(
     res,
@@ -46,7 +47,8 @@ export const checkActiveSubscription = asyncHandler(async (req, res) => {
 
   const usableSubscription = await getUsableSubscriptionService(
     userId,
-    category
+    category,
+    resolveLanguage(req),
   );
 
   return ApiResponse(
@@ -64,7 +66,11 @@ export const getUsableSubscriptionsList = asyncHandler(async (req, res) => {
   const { category } = req.validated.query;
   const userId = req.user._id;
 
-  const subscriptions = await getUsableSubscriptionsListService(userId, category);
+  const subscriptions = await getUsableSubscriptionsListService(
+    userId,
+    category,
+    resolveLanguage(req),
+  );
 
   return ApiResponse(
     res,

@@ -92,6 +92,10 @@ const notificationSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    translations: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
   },
   {
     timestamps: true,

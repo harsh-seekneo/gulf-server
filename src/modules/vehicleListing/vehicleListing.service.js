@@ -13,6 +13,7 @@ import DealerSubscription from "../dealerSubscription/dealerSubscription.model.j
 import Dealer from "../dealer/dealer.model.js";
 import VehicleListing, { ViewLog } from "./vehicleListing.model.js";
 import ListingReport from "./listingReport.model.js";
+import { translateDocument, translateDocuments } from "../translation/translation.service.js";
 import {
   notifySafely,
   sendListingLimitReachedNotification,
@@ -191,6 +192,7 @@ const getJoinedPublicVisibleListingMatch = (now = new Date()) => ({
 const publicListingCardProject = {
   _id: 0,
   id: { $toString: "$_id" },
+  translations: 1,
   listingId: 1,
   status: 1,
   isActive: 1,
@@ -340,6 +342,56 @@ const publicListingCardProject = {
   },
   publishedAt: { $ifNull: ["$publishedAt", "$createdAt"] },
 };
+
+export const PUBLIC_LISTING_CARD_TRANSLATION_PATHS = [
+  "title",
+  "brand",
+  "model",
+  "type",
+  "fuelType",
+  "transmission",
+  "exteriorColor",
+  "bodyType",
+  "driveType",
+  "location",
+  "country",
+  "dealer",
+];
+
+export const PUBLIC_LISTING_DETAIL_TRANSLATION_PATHS = [
+  "vehicleInfo.title",
+  "vehicleInfo.description",
+  "vehicleInfo.variantTrim",
+  "vehicleInfo.bodyType",
+  "vehicleInfo.fuelType",
+  "vehicleInfo.transmission",
+  "vehicleInfo.exteriorColor",
+  "vehicleInfo.interiorColor",
+  "vehicleInfo.seatUpholstery",
+  "vehicleInfo.registrationCountry",
+  "vehicleInfo.companyName",
+  "vehicleInfo.plateType",
+  "vehicleInfo.plateCategory",
+  "vehicleInfo.numberPattern",
+  "specs.driveType",
+  "specs.engineType",
+  "specs.vehicleClass",
+  "specs.serviceHistory",
+  "specs.accidentHistory",
+  "specs.warranty",
+  "specs.originalPaintCondition",
+  "specs.driveConfiguration",
+  "specs.emissionStandard",
+  "specs.fuelType",
+  "specs.transmission",
+  "specs.sampleEquipment",
+  "specs.coolingSystem",
+  "specs.registrationCountry",
+  "location.country",
+  "location.governorate",
+  "location.city",
+  "location.area",
+];
 
 const HOME_CATEGORY_TYPE_COUNT_CONFIG = {
   cars: {
@@ -1481,7 +1533,7 @@ const getFeaturedListingsSortStages = () => [
 | Public marketplace search
 |--------------------------------------------------------------------------
 */
-export const searchPublicListingsService = async (query, userId = null) => {
+export const searchPublicListingsService = async (query, userId = null, language = "en") => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 12;
   const skip = (page - 1) * limit;
@@ -1848,6 +1900,12 @@ export const searchPublicListingsService = async (query, userId = null) => {
   const [aggregateResult = {}] = await VehicleListing.aggregate(pipeline);
   const items = aggregateResult.items || [];
   const totalItems = aggregateResult.metadata?.[0]?.total || 0;
+  await translateDocuments({
+    documents: items,
+    model: VehicleListing,
+    language,
+    paths: PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
+  });
 
   return {
     items,
@@ -1865,7 +1923,7 @@ export const searchPublicListingsService = async (query, userId = null) => {
   };
 };
 
-export const getPublicListingByIdService = async (listingId, viewContext = {}) => {
+export const getPublicListingByIdService = async (listingId, viewContext = {}, language = "en") => {
   const userId = viewContext?.userId || null;
   const [listing] = await VehicleListing.aggregate([
     {
@@ -1943,6 +2001,13 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}) =
     listing.viewCount = Number(listing.viewCount || 0) + 1;
   }
 
+  await translateDocument({
+    document: listing,
+    model: VehicleListing,
+    language,
+    paths: PUBLIC_LISTING_DETAIL_TRANSLATION_PATHS,
+  });
+
   return listing;
 };
 
@@ -1971,7 +2036,7 @@ export const createListingReportService = async (listingId, payload = {}, userId
   };
 };
 
-export const comparePublicListingsService = async (vehicleIds, userId = null) => {
+export const comparePublicListingsService = async (vehicleIds, userId = null, language = "en") => {
   const objectIds = vehicleIds.map((id) => new mongoose.Types.ObjectId(id));
   const requestedOrder = vehicleIds.map(String);
 
@@ -2061,6 +2126,12 @@ export const comparePublicListingsService = async (vehicleIds, userId = null) =>
   }
 
   const formType = getCategoryFormType(firstListing.category);
+  await translateDocuments({
+    documents: orderedListings,
+    model: VehicleListing,
+    language,
+    paths: PUBLIC_LISTING_DETAIL_TRANSLATION_PATHS,
+  });
 
   return {
     count: orderedListings.length,
@@ -2107,6 +2178,7 @@ export const getPublicSellerProfileService = async ({
   sellerId,
   query = {},
   userId = null,
+  language = "en",
 }) => {
   const isPlatformSeller = String(sellerId).toLowerCase() === "gulfincart";
   const sellerObjectId = isPlatformSeller ? null : new mongoose.Types.ObjectId(sellerId);
@@ -2300,6 +2372,12 @@ export const getPublicSellerProfileService = async ({
 
   const items = aggregateResult.items || [];
   const totalItems = aggregateResult.metadata?.[0]?.total || 0;
+  await translateDocuments({
+    documents: items,
+    model: VehicleListing,
+    language,
+    paths: PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
+  });
   const dealerBusiness = publicDealer?.business || {};
   const dealerLocation = publicDealer?.location || {};
   const sellerName =
@@ -2318,7 +2396,7 @@ export const getPublicSellerProfileService = async ({
     .filter(Boolean)
     .join(", ");
 
-  return {
+  const response = {
     seller: {
       id: String(seller._id),
       isPlatform: isPlatformSeller,
@@ -2521,7 +2599,7 @@ const recordListingView = async (listing, viewContext = {}) => {
   return { counted: true };
 };
 
-export const getRecentViewedListingsService = async (userId, query = {}) => {
+export const getRecentViewedListingsService = async (userId, query = {}, language = "en") => {
   const limit = Number(query.limit) || 4;
   const userObjectId = toObjectId(userId);
 
@@ -2595,6 +2673,7 @@ export const getRecentViewedListingsService = async (userId, query = {}) => {
       $project: {
         _id: 0,
         id: { $toString: "$listing._id" },
+        translations: "$listing.translations",
         listingId: "$listing.listingId",
         title: {
           $ifNull: [
@@ -2685,12 +2764,28 @@ export const getRecentViewedListingsService = async (userId, query = {}) => {
     },
   ]);
 
+  await translateDocuments({
+    documents: items,
+    model: VehicleListing,
+    language,
+    paths: PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
+  });
+
   return {
     items,
   };
+
+  await translateDocument({
+    document: response.seller,
+    model: null,
+    language,
+    paths: ["name", "fullName", "companyName", "location", "address", "city", "about", "dealerPlan.name"],
+  });
+
+  return response;
 };
 
-export const getFeaturedDealersService = async (query = {}) => {
+export const getFeaturedDealersService = async (query = {}, language = "en") => {
   const page = Math.max(Number(query.page) || 1, 1);
   const limit = Math.min(Math.max(Number(query.limit) || 4, 1), 48);
   const skip = (page - 1) * limit;
@@ -2797,6 +2892,7 @@ export const getFeaturedDealersService = async (query = {}) => {
       $project: {
         _id: 0,
         id: { $toString: "$_id" },
+        translations: 1,
         sellerId: { $toString: "$user" },
         name: "$business.name",
         category: "$business.category",
@@ -2849,6 +2945,13 @@ export const getFeaturedDealersService = async (query = {}) => {
 
   const items = result?.items || [];
   const totalItems = result?.total?.[0]?.count || 0;
+
+  await translateDocuments({
+    documents: items,
+    model: Dealer,
+    language,
+    paths: ["name", "category", "description", "location"],
+  });
 
   return {
     items,

@@ -7,6 +7,7 @@ import mongoose from "mongoose";
 
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/fileStorage.js";
+import { translateDocuments } from "../translation/translation.service.js";
 
 export const CATALOG_MENU_GROUPS = [
   {
@@ -211,6 +212,34 @@ export const CATALOG_MENU_GROUPS = [
     ],
   },
 ];
+
+const ARABIC_MENU_LABELS = {
+  cars: { label: "السيارات", singularLabel: "سيارة", facetLabel: "نوع الهيكل" },
+  bikes: { label: "الدراجات", singularLabel: "دراجة", facetLabel: "فئة الدراجة" },
+  "commercial-vehicles": {
+    label: "المركبات التجارية",
+    singularLabel: "مركبة تجارية",
+    facetLabel: "نوع الهيكل",
+  },
+  "heavy-equipments": {
+    label: "المعدات الثقيلة",
+    singularLabel: "معدات ثقيلة",
+    facetLabel: "نوع المعدات",
+  },
+  buggy: { label: "الباغي", singularLabel: "باغي", facetLabel: "نوع الباغي" },
+  caravan: { label: "الكرفانات", singularLabel: "كرفان", facetLabel: "نوع الكرفان" },
+  new: "جديد",
+  used: "مستعمل",
+  rental: "إيجار",
+};
+
+const getMenuLabels = (groupConfig, language = "en") =>
+  language === "ar"
+    ? {
+        ...groupConfig,
+        ...(ARABIC_MENU_LABELS[groupConfig.key] || {}),
+      }
+    : groupConfig;
 
 /*
 |--------------------------------------------------------------------------
@@ -739,7 +768,7 @@ export const deleteCategoryService =
   };
 
 export const getCategoryOptionsService =
-  async (query) => {
+  async (query, language = "en") => {
     const filter = {
       isDeleted: false,
       status:
@@ -751,7 +780,7 @@ export const getCategoryOptionsService =
         query.parentCategory;
     }
 
-    return Category.aggregate([
+    const categories = await Category.aggregate([
       { $match: filter },
       { $sort: { parentCategory: 1, name: 1 } },
       {
@@ -761,9 +790,17 @@ export const getCategoryOptionsService =
           status: 1,
           categoryImage: 1,
           vehicleFormType: 1,
+          translations: 1,
         },
       },
     ]);
+
+    return translateDocuments({
+      documents: categories,
+      model: Category,
+      language,
+      paths: ["name"],
+    });
   };
 
 /*
@@ -1000,7 +1037,7 @@ export const deleteBrandService = async (brandId) => {
   return null;
 };
 
-export const getBrandOptionsService = async (query) => {
+export const getBrandOptionsService = async (query, language = "en") => {
   const filter = {
     isDeleted: false,
     status: query.status || "ACTIVE",
@@ -1016,7 +1053,7 @@ export const getBrandOptionsService = async (query) => {
     };
   }
 
-  return Brand.aggregate([
+  const brands = await Brand.aggregate([
     { $match: filter },
     { $sort: { name: 1 } },
     {
@@ -1025,9 +1062,17 @@ export const getBrandOptionsService = async (query) => {
         category: 1,
         status: 1,
         brandLogo: 1,
+        translations: 1,
       },
     },
   ]);
+
+  return translateDocuments({
+    documents: brands,
+    model: Brand,
+    language,
+    paths: ["name"],
+  });
 };
 
 /*
@@ -1290,7 +1335,7 @@ export const deleteCatalogModelService = async (catalogModelId) => {
   return null;
 };
 
-export const getCatalogModelOptionsService = async (query) => {
+export const getCatalogModelOptionsService = async (query, language = "en") => {
   const filter = {
     isDeleted: false,
     status: query.status || "ACTIVE",
@@ -1310,7 +1355,7 @@ export const getCatalogModelOptionsService = async (query) => {
     };
   }
 
-  return CatalogModel.aggregate([
+  const models = await CatalogModel.aggregate([
     { $match: filter },
     { $sort: { name: 1 } },
     {
@@ -1319,9 +1364,17 @@ export const getCatalogModelOptionsService = async (query) => {
         category: 1,
         brand: 1,
         status: 1,
+        translations: 1,
       },
     },
   ]);
+
+  return translateDocuments({
+    documents: models,
+    model: CatalogModel,
+    language,
+    paths: ["name"],
+  });
 };
 
 /*
@@ -1593,7 +1646,7 @@ export const deleteVariantService = async (variantId) => {
   return null;
 };
 
-export const getVariantOptionsService = async (query) => {
+export const getVariantOptionsService = async (query, language = "en") => {
   const filter = {
     isDeleted: false,
     status: query.status || "ACTIVE",
@@ -1617,7 +1670,7 @@ export const getVariantOptionsService = async (query) => {
     };
   }
 
-  return Variant.aggregate([
+  const variants = await Variant.aggregate([
     { $match: filter },
     { $sort: { name: 1 } },
     {
@@ -1627,9 +1680,17 @@ export const getVariantOptionsService = async (query) => {
         brand: 1,
         catalogModel: 1,
         status: 1,
+        translations: 1,
       },
     },
   ]);
+
+  return translateDocuments({
+    documents: variants,
+    model: Variant,
+    language,
+    paths: ["name"],
+  });
 };
 
 /*
@@ -1815,13 +1876,22 @@ export const getFacetOptionsService = async (query) => {
   });
 };
 
-export const getFacetOptionOptionsService = async (query) => {
+export const getFacetOptionOptionsService = async (query, language = "en") => {
   const category = await resolveMenuCategoryForFacetOptions(query);
   const categoryKey = query.categoryKey || getMenuGroupForCategory(category)?.key || "";
   const categoryId = category?._id ? String(category._id) : "";
 
   if (!category) {
-    return getFallbackFacetOptions({ categoryKey });
+    const fallbackOptions = getFallbackFacetOptions({ categoryKey });
+
+    await translateDocuments({
+      documents: fallbackOptions,
+      model: null,
+      language,
+      paths: ["label"],
+    });
+
+    return fallbackOptions;
   }
 
   const options = await FacetOption.find({
@@ -1831,16 +1901,30 @@ export const getFacetOptionOptionsService = async (query) => {
     status: query.status || "ACTIVE",
   })
     .sort({ label: 1 })
-    .select("category facetKey label value status")
+    .select("category facetKey label value status translations")
     .lean();
 
   if (options.length) {
+    await translateDocuments({
+      documents: options,
+      model: FacetOption,
+      language,
+      paths: ["label"],
+    });
+
     return options.map(getFacetOptionPayload);
   }
 
-  return getFallbackFacetOptions({ categoryKey, categoryId }).map(
-    getFacetOptionPayload,
-  );
+  const fallbackOptions = getFallbackFacetOptions({ categoryKey, categoryId });
+
+  await translateDocuments({
+    documents: fallbackOptions,
+    model: null,
+    language,
+    paths: ["label"],
+  });
+
+  return fallbackOptions.map(getFacetOptionPayload);
 };
 
 export const updateFacetOptionService = async (facetOptionId, payload) => {
@@ -2016,7 +2100,7 @@ export const getCatalogOverviewService = async () => {
 |--------------------------------------------------------------------------
 */
 
-export const getCatalogMegaMenuService = async () => {
+export const getCatalogMegaMenuService = async (language = "en") => {
   const menuCategoryNames = CATALOG_MENU_GROUPS.flatMap(getMenuCategoryNames);
 
   const categories = await Category.aggregate([
@@ -2036,6 +2120,7 @@ export const getCatalogMegaMenuService = async () => {
         status: 1,
         categoryImage: 1,
         megaMenuImage: 1,
+        translations: 1,
       },
     },
   ]);
@@ -2063,6 +2148,7 @@ export const getCatalogMegaMenuService = async () => {
         category: 1,
         status: 1,
         brandLogo: 1,
+        translations: 1,
       },
     },
   ]);
@@ -2086,8 +2172,29 @@ export const getCatalogMegaMenuService = async () => {
     category: { $in: categoryIds },
   })
     .sort({ label: 1 })
-    .select("category label value")
+    .select("category label value translations")
     .lean();
+
+  await Promise.all([
+    translateDocuments({
+      documents: categories,
+      model: Category,
+      language,
+      paths: ["name"],
+    }),
+    translateDocuments({
+      documents: brands,
+      model: Brand,
+      language,
+      paths: ["name"],
+    }),
+    translateDocuments({
+      documents: facetOptions,
+      model: FacetOption,
+      language,
+      paths: ["label"],
+    }),
+  ]);
 
   const facetOptionsByCategory = facetOptions.reduce((result, option) => {
     const categoryId = String(option.category);
@@ -2101,7 +2208,8 @@ export const getCatalogMegaMenuService = async () => {
     return result;
   }, new Map());
 
-  const groups = CATALOG_MENU_GROUPS.map((groupConfig) => {
+  const groups = CATALOG_MENU_GROUPS.map((rawGroupConfig) => {
+    const groupConfig = getMenuLabels(rawGroupConfig, language);
     const category = getMenuCategoryNames(groupConfig)
       .map((name) => categoryByName.get(normalizeLookupValue(name)))
       .find(Boolean);
@@ -2125,10 +2233,16 @@ export const getCatalogMegaMenuService = async () => {
       categoryId,
     };
 
-    const brandTabs = ["new", "used", "rental"].map((listingType) => ({
+    const brandTabs = ["new", "used", "rental"].map((listingType) => {
+      const listingTypeLabel =
+        language === "ar"
+          ? ARABIC_MENU_LABELS[listingType]
+          : `${listingType[0].toUpperCase()}${listingType.slice(1)}`;
+
+      return {
       key: listingType,
-      label: `${listingType[0].toUpperCase()}${listingType.slice(1)} ${groupConfig.singularLabel}`,
-      contentTitle: `${listingType[0].toUpperCase()}${listingType.slice(1)} ${groupConfig.singularLabel}`,
+      label: `${listingTypeLabel} ${groupConfig.singularLabel}`,
+      contentTitle: `${listingTypeLabel} ${groupConfig.singularLabel}`,
       contentType: "brands",
       columnCount: groupConfig.brandColumns,
       viewAllHref: createSearchHref({
@@ -2139,7 +2253,8 @@ export const getCatalogMegaMenuService = async () => {
         ...baseParams,
         listingType,
       }),
-    }));
+      };
+    });
 
     return {
       key: groupConfig.key,

@@ -1,6 +1,7 @@
 import CareerPosition from "./career.model.js";
 import CareerApplication from "./careerApplication.model.js";
 import { getNextSequence } from "../../shared/counter/counter.service.js";
+import { translateDocuments } from "../translation/translation.service.js";
 
 export const createPosition = async (data) => {
   return CareerPosition.create(data);
@@ -45,7 +46,7 @@ export const getOpenPositions = async (page, limit) => {
 };
 
 // Public, unpaginated, mapped to { id, title, description } for the user-facing career page
-export const getPublicOpenPositions = async () => {
+export const getPublicOpenPositions = async (language = "en") => {
   const positions = await CareerPosition.aggregate([
     { $match: { isDeleted: false } },
     { $sort: { createdAt: -1 } },
@@ -53,9 +54,17 @@ export const getPublicOpenPositions = async () => {
       $project: {
         title: 1,
         description: 1,
+        translations: 1,
       },
     },
   ]);
+
+  await translateDocuments({
+    documents: positions,
+    model: CareerPosition,
+    language,
+    paths: ["title", "description"],
+  });
 
   return positions.map((p) => ({
     id: p._id,

@@ -20,6 +20,10 @@ const leadSchema = new Schema(
     countryCode: { type: String, trim: true },
     city: { type: String, trim: true },
     message: { type: String, trim: true },
+    translations: {
+      type: Schema.Types.Mixed,
+      default: {},
+    },
     status: {
       type: String,
       enum: ["new", "contacted", "closed"],

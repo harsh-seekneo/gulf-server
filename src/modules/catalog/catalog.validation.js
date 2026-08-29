@@ -41,6 +41,8 @@ const commonListQueryFields = {
     .default("createdAt"),
 
   sortOrder: Joi.string().lowercase().valid("asc", "desc").default("desc"),
+
+  lang: Joi.string().valid("en", "ar").optional(),
 };
 
 /*
@@ -158,6 +160,8 @@ export const categoryListQuerySchema = Joi.object({
 export const categoryOptionsQuerySchema = Joi.object({
   status: statusSchema.default("ACTIVE"),
 
+  lang: Joi.string().valid("en", "ar").optional(),
+
    parentCategory:
       Joi.string()
       .trim()
@@ -220,6 +224,8 @@ export const brandListQuerySchema = Joi.object({
 export const brandOptionsQuerySchema = Joi.object({
   category: objectId.optional(),
 
+  lang: Joi.string().valid("en", "ar").optional(),
+
   status: statusSchema.default("ACTIVE"),
 
   excludeBrandId: objectId.optional(),
@@ -277,6 +283,8 @@ export const catalogModelListQuerySchema = Joi.object({
 
 export const catalogModelOptionsQuerySchema = Joi.object({
   category: objectId.optional(),
+
+  lang: Joi.string().valid("en", "ar").optional(),
 
   brand: objectId.optional(),
 
@@ -345,6 +353,8 @@ export const variantListQuerySchema = Joi.object({
 
 export const variantOptionsQuerySchema = Joi.object({
   category: objectId.optional(),
+
+  lang: Joi.string().valid("en", "ar").optional(),
 
   brand: objectId.optional(),
 
@@ -418,6 +428,8 @@ export const facetOptionListQuerySchema = Joi.object({
 
 export const facetOptionOptionsQuerySchema = Joi.object({
   category: objectId.optional(),
+
+  lang: Joi.string().valid("en", "ar").optional(),
 
   categoryKey: Joi.string().trim().lowercase().max(80).optional(),
 

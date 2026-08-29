@@ -17,6 +17,7 @@ import {
   notifySafely,
   sendWithdrawalStatusNotification,
 } from "../notifications/notification.service.js";
+import { translateDocuments } from "../translation/translation.service.js";
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 const WALLET_TRANSACTION_COUNTER_KEY = "WALLET_TRANSACTION";
@@ -152,7 +153,7 @@ export const getMyWalletService = async (userId) => {
   return Wallet.findById(wallet._id).lean();
 };
 
-export const getWalletTransactionsService = async ({ userId, query = {} }) => {
+export const getWalletTransactionsService = async ({ userId, query = {}, language = "en" }) => {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 20);
   const skip = (page - 1) * limit;
@@ -192,6 +193,7 @@ export const getWalletTransactionsService = async ({ userId, query = {} }) => {
               feeAmount: 1,
               currency: 1,
               description: 1,
+              translations: 1,
               referenceType: 1,
               referenceId: 1,
               metadata: 1,
@@ -205,6 +207,13 @@ export const getWalletTransactionsService = async ({ userId, query = {} }) => {
   ]);
   const items = result.items || [];
   const totalItems = result.metadata?.[0]?.totalItems || 0;
+
+  await translateDocuments({
+    documents: items,
+    model: WalletTransaction,
+    language,
+    paths: ["description"],
+  });
 
   return createPaginationResponse({
     items,
@@ -710,7 +719,11 @@ export const createWithdrawalRequestService = async ({ userId, payload }) => {
   }
 };
 
-export const getMyWithdrawalRequestsService = async ({ userId, query = {} }) => {
+export const getMyWithdrawalRequestsService = async ({
+  userId,
+  query = {},
+  language = "en",
+}) => {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 20);
   const skip = (page - 1) * limit;
@@ -734,6 +747,7 @@ export const getMyWithdrawalRequestsService = async ({ userId, query = {} }) => 
               payoutDetails: 1,
               paymentReference: 1,
               adminNote: 1,
+              translations: 1,
               reviewedAt: 1,
               paidAt: 1,
               createdAt: 1,
@@ -746,6 +760,13 @@ export const getMyWithdrawalRequestsService = async ({ userId, query = {} }) => 
   ]);
   const items = result.items || [];
   const totalItems = result.metadata?.[0]?.totalItems || 0;
+
+  await translateDocuments({
+    documents: items,
+    model: WalletWithdrawalRequest,
+    language,
+    paths: ["payoutDetails.note", "adminNote"],
+  });
 
   return createPaginationResponse({
     items,

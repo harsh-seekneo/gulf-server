@@ -13,6 +13,7 @@ import {
   WalletTransaction,
   WalletWithdrawalRequest,
 } from "../wallet/wallet.model.js";
+import { translateDocuments } from "../translation/translation.service.js";
 import Notification from "./notification.model.js";
 import NotificationToken from "./notificationToken.model.js";
 
@@ -1130,6 +1131,7 @@ export const listUserNotifications = async ({
   type = "",
   search = "",
   unreadOnly = false,
+  language = "en",
 }) => {
   const safePage = Math.max(Number(page) || 1, 1);
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 50);
@@ -1158,6 +1160,7 @@ export const listUserNotifications = async ({
                 type: 1,
                 title: 1,
                 body: 1,
+                translations: 1,
                 link: 1,
                 data: 1,
                 readAt: 1,
@@ -1175,6 +1178,13 @@ export const listUserNotifications = async ({
   const pageResult = result[0] || {};
   const items = pageResult.items || [];
   const total = pageResult.metadata?.[0]?.total || 0;
+
+  await translateDocuments({
+    documents: items,
+    model: Notification,
+    language,
+    paths: ["title", "body"],
+  });
 
   return {
     items,

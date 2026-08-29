@@ -2,7 +2,11 @@ import mongoose from "mongoose";
 
 import ApiError from "../../utils/ApiError.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
-import { mapPublicListing } from "../vehicleListing/vehicleListing.service.js";
+import {
+  mapPublicListing,
+  PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
+} from "../vehicleListing/vehicleListing.service.js";
+import { translateDocuments } from "../translation/translation.service.js";
 import SavedVehicle from "./savedVehicle.model.js";
 
 const MAX_SAVED_VEHICLES = 50;
@@ -186,7 +190,7 @@ export const removeSavedVehicleService = async (userId, listingId) => {
   return { listingId, isSaved: false };
 };
 
-export const getSavedVehiclesService = async (userId, query) => {
+export const getSavedVehiclesService = async (userId, query, language = "en") => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 12;
   const skip = (page - 1) * limit;
@@ -281,13 +285,21 @@ export const getSavedVehiclesService = async (userId, query) => {
   const [aggregateResult = {}] = await SavedVehicle.aggregate(pipeline);
   const items = aggregateResult.items || [];
   const totalItems = aggregateResult.metadata?.[0]?.total || 0;
+  const mappedItems = items.map((item) => ({
+    ...mapPublicListing(item.listing),
+    isSaved: true,
+    savedAt: item.createdAt,
+  }));
+
+  await translateDocuments({
+    documents: mappedItems,
+    model: VehicleListing,
+    language,
+    paths: PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
+  });
 
   return {
-    items: items.map((item) => ({
-      ...mapPublicListing(item.listing),
-      isSaved: true,
-      savedAt: item.createdAt,
-    })),
+    items: mappedItems,
     pagination: {
       page,
       limit,

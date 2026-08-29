@@ -10,6 +10,7 @@ import {
   revokeNotificationToken,
   sendManualAdminNotification,
 } from "./notification.service.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 
 const manualNotificationAudiences = new Set([
   "all",
@@ -54,6 +55,7 @@ export const getMyNotifications = asyncHandler(async (req, res) => {
     type: req.query?.type,
     search: req.query?.search,
     unreadOnly: req.query?.unreadOnly === "true",
+    language: resolveLanguage(req),
   });
 
   return ApiResponse(res, 200, result, "Notifications fetched");

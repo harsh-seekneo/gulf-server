@@ -10,6 +10,9 @@ import {
   notifySafely,
   sendLeadNotification,
 } from "../notifications/notification.service.js";
+import { translateDocuments } from "../translation/translation.service.js";
+
+const USER_LEAD_TRANSLATION_PATHS = ["message", "city", "vehicleTitle"];
 
 const LEAD_SERVICE_COUNTRIES = [
   {
@@ -177,7 +180,7 @@ const populateLeadQuery = (query) =>
     })
     .populate("buyerId", "fullName email phone countryCode profileImage");
 
-const getLeadList = async (filter, query = {}) => {
+const getLeadList = async (filter, query = {}, language = "en") => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 50;
   const skip = (page - 1) * limit;
@@ -327,6 +330,7 @@ const getLeadList = async (filter, query = {}) => {
               email: { $ifNull: ["$email", ""] },
               city: { $ifNull: ["$city", ""] },
               message: { $ifNull: ["$message", "Is it available?"] },
+              translations: 1,
               status: 1,
               createdAt: 1,
               listingId: { $ifNull: ["$listing._id", null] },
@@ -383,6 +387,13 @@ const getLeadList = async (filter, query = {}) => {
   const leads = result.leads || [];
   const totalCount = result.total?.[0]?.count || 0;
   const newTodayCount = result.today?.[0]?.count || 0;
+
+  await translateDocuments({
+    documents: leads,
+    model: Lead,
+    language,
+    paths: USER_LEAD_TRANSLATION_PATHS,
+  });
 
   return {
     leads,
@@ -516,7 +527,7 @@ export const createLeadService = async (buyer, listingId, payload) => {
   return mapLead(await populateLeadQuery(Lead.findById(lead._id)).lean());
 };
 
-export const getSentLeadsService = (buyer, query) => {
+export const getSentLeadsService = (buyer, query, language = "en") => {
   const buyerId = buyer?._id || buyer;
   const phoneValues = [
     buyer?.phone,
@@ -531,11 +542,11 @@ export const getSentLeadsService = (buyer, query) => {
     ],
   };
 
-  return getLeadList(sentFilter, query);
+  return getLeadList(sentFilter, query, language);
 };
 
-export const getReceivedLeadsService = (sellerId, query) =>
-  getLeadList({ sellerId }, query);
+export const getReceivedLeadsService = (sellerId, query, language = "en") =>
+  getLeadList({ sellerId }, query, language);
 
 export const getDealerLeadsService = async (userId, query) => {
   const dealer = await Dealer.findOne({ user: userId }).select("_id");

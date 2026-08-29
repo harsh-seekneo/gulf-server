@@ -8,6 +8,7 @@ import User from "../user/user.model.js";
 import Admin from "../admin/admin.model.js";
 import {
   ADVERTISEMENT_CATEGORY_LABELS,
+  ADVERTISEMENT_CATEGORY_LABELS_BY_LANGUAGE,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/storage.service.js";
@@ -22,6 +23,7 @@ import {
   sendAdvertisementStatusNotification,
   sendRefundProcessedNotification,
 } from "../notifications/notification.service.js";
+import { translateDocuments } from "../translation/translation.service.js";
 
 const escapeRegex = (value = "") => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -43,10 +45,24 @@ const createPaginationResponse = ({ items, page, limit, totalItems }) => {
   };
 };
 
-const attachCategoryLabel = (advertisement) => ({
-  ...advertisement,
-  categoryLabel: ADVERTISEMENT_CATEGORY_LABELS[advertisement.category],
-});
+const ADVERTISEMENT_TRANSLATION_PATHS = [
+  "name",
+  "details.businessName",
+  "details.tagline",
+  "rejectionReason",
+  "rejectionRemark",
+];
+
+const attachCategoryLabel = (advertisement, language = "en") => {
+  const labels =
+    ADVERTISEMENT_CATEGORY_LABELS_BY_LANGUAGE[language] ||
+    ADVERTISEMENT_CATEGORY_LABELS;
+
+  return {
+    ...advertisement,
+    categoryLabel: labels[advertisement.category],
+  };
+};
 
 const getAdvertisementPrice = async ({ category, durationDays }) => {
   const subscription = await AdvertisementSubscription.findOne({
@@ -745,7 +761,7 @@ export const getAdvertisementsService = async (query) => {
   });
 };
 
-export const getPublicAdvertisementsService = async (query = {}) => {
+export const getPublicAdvertisementsService = async (query = {}, language = "en") => {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 10);
   const skip = (page - 1) * limit;
@@ -789,16 +805,26 @@ export const getPublicAdvertisementsService = async (query = {}) => {
   ]);
   const items = result.items || [];
   const totalItems = result.metadata?.[0]?.total || 0;
+  await translateDocuments({
+    documents: items,
+    model: Advertisement,
+    language,
+    paths: ADVERTISEMENT_TRANSLATION_PATHS,
+  });
 
   return createPaginationResponse({
-    items: items.map(attachCategoryLabel),
+    items: items.map((item) => attachCategoryLabel(item, language)),
     page,
     limit,
     totalItems,
   });
 };
 
-export const getUserAdvertisementsService = async ({ userId, query = {} }) => {
+export const getUserAdvertisementsService = async ({
+  userId,
+  query = {},
+  language = "en",
+}) => {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 20);
   const skip = (page - 1) * limit;
@@ -857,6 +883,15 @@ export const getUserAdvertisementsService = async ({ userId, query = {} }) => {
               viewCount: 1,
               clickCount: 1,
               rejectionReason: 1,
+              rejectionRemark: 1,
+              details: {
+                businessName: "$details.businessName",
+                tagline: "$details.tagline",
+                phones: "$details.phones",
+                website: "$details.website",
+                email: "$details.email",
+              },
+              translations: 1,
               createdAt: 1,
               updatedAt: 1,
             },
@@ -868,9 +903,15 @@ export const getUserAdvertisementsService = async ({ userId, query = {} }) => {
   ]);
   const items = result.items || [];
   const totalItems = result.metadata?.[0]?.totalItems || 0;
+  await translateDocuments({
+    documents: items,
+    model: Advertisement,
+    language,
+    paths: ADVERTISEMENT_TRANSLATION_PATHS,
+  });
 
   return createPaginationResponse({
-    items: items.map(attachCategoryLabel),
+    items: items.map((item) => attachCategoryLabel(item, language)),
     page,
     limit,
     totalItems,
@@ -880,6 +921,7 @@ export const getUserAdvertisementsService = async ({ userId, query = {} }) => {
 export const getUserAdvertisementByIdService = async ({
   advertisementId,
   userId,
+  language = "en",
 }) => {
   const advertisement = await Advertisement.findOne({
     _id: advertisementId,
@@ -891,7 +933,14 @@ export const getUserAdvertisementByIdService = async ({
     throw ApiError(404, "Advertisement not found");
   }
 
-  return attachCategoryLabel(advertisement);
+  await translateDocuments({
+    documents: [advertisement],
+    model: Advertisement,
+    language,
+    paths: ADVERTISEMENT_TRANSLATION_PATHS,
+  });
+
+  return attachCategoryLabel(advertisement, language);
 };
 
 export const getDealerAdvertisementSummaryService = async ({ userId }) => {

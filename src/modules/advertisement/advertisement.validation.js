@@ -63,6 +63,7 @@ export const advertisementListQuerySchema = Joi.object({
 export const userAdvertisementListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
+  lang: Joi.string().valid("en", "ar").optional(),
   search: Joi.string().trim().allow("", null).default(""),
   category: Joi.string()
     .valid(...ADVERTISEMENT_CATEGORIES)
@@ -75,6 +76,7 @@ export const userAdvertisementListQuerySchema = Joi.object({
 export const publicAdvertisementListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(20).default(10),
+  lang: Joi.string().valid("en", "ar").optional(),
   category: Joi.string()
     .valid(...ADVERTISEMENT_CATEGORIES)
     .allow("", null),

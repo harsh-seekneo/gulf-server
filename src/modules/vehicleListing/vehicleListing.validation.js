@@ -257,6 +257,7 @@ const csvText = Joi.string().trim().max(500).allow("");
 export const publicListingSearchQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(60).default(12),
+  lang: Joi.string().valid("en", "ar").optional(),
 
   q: Joi.string().trim().max(120).allow(""),
   keyword: Joi.string().trim().max(120).allow(""),
@@ -306,13 +307,16 @@ export const publicListingSearchQuerySchema = Joi.object({
 
 export const recentViewedListingsQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(12).default(4),
+  lang: Joi.string().valid("en", "ar").optional(),
 });
 
 export const featuredDealersQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(48).default(4),
+  lang: Joi.string().valid("en", "ar").optional(),
   q: Joi.string().trim().max(120).allow("").default(""),
   city: Joi.string().trim().max(120).allow("").default(""),
+  lang: Joi.string().valid("en", "ar").optional(),
   country: Joi.string().trim().max(120).allow("").default(""),
   selectedCountry: Joi.string().trim().max(120).allow("").default(""),
   countryName: Joi.string().trim().max(120).allow("").default(""),
@@ -369,6 +373,7 @@ export const publicSellerListingsQuerySchema = Joi.object({
   sort: Joi.string()
     .valid("newest", "price-low", "price-high", "views")
     .default("newest"),
+  lang: Joi.string().valid("en", "ar").optional(),
 });
 
 

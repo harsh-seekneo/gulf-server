@@ -417,6 +417,11 @@ const vehicleListingSchema = new Schema(
     },
 
     isDeleted: { type: Boolean, default: false, select: false },
+
+    translations: {
+      type: Schema.Types.Mixed,
+      default: {},
+    },
   },
   {
     timestamps: true,

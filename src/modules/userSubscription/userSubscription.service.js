@@ -9,7 +9,10 @@ import { initiateUserSubscriptionPaymentService } from "../payment/payment.servi
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import User from "../user/user.model.js";
+import { translateDocument, translateDocuments } from "../translation/translation.service.js";
 import UserSubscription from "./userSubscription.model.js";
+
+const USER_SUBSCRIPTION_TRANSLATION_PATHS = ["planNameSnapshot", "featuresSnapshot"];
 
 const isPackageExpired = (subscription) =>
   subscription.expiresAt && new Date(subscription.expiresAt) <= new Date();
@@ -93,9 +96,9 @@ export const purchasePlanService = async (
     addOnPlanIds,
   });
 
-export const getMySubscriptionsService = async (userId) => {
+export const getMySubscriptionsService = async (userId, language = "en") => {
   try {
-    return UserSubscription.aggregate([
+    const subscriptions = await UserSubscription.aggregate([
       { $match: { user: new mongoose.Types.ObjectId(userId) } },
       { $sort: { purchasedAt: -1 } },
       {
@@ -119,11 +122,19 @@ export const getMySubscriptionsService = async (userId) => {
           purchasedAt: 1,
           payment: 1,
           paymentStatus: 1,
+          translations: 1,
           createdAt: 1,
           updatedAt: 1,
         },
       },
     ]);
+
+    return translateDocuments({
+      documents: subscriptions,
+      model: UserSubscription,
+      language,
+      paths: USER_SUBSCRIPTION_TRANSLATION_PATHS,
+    });
   } catch (error) {
     console.error(
       error.stack ||
@@ -133,7 +144,7 @@ export const getMySubscriptionsService = async (userId) => {
   }
 };
 
-export const getUsableSubscriptionService = async (userId, category) => {
+export const getUsableSubscriptionService = async (userId, category, language = "en") => {
   try {
     const candidates = await UserSubscription.find({
       user: userId,
@@ -156,7 +167,12 @@ export const getUsableSubscriptionService = async (userId, category) => {
       usable = candidates.find((subscription) => hasRemainingSubscriptionQuota(subscription));
     }
 
-    return usable || null;
+    return translateDocument({
+      document: usable || null,
+      model: UserSubscription,
+      language,
+      paths: USER_SUBSCRIPTION_TRANSLATION_PATHS,
+    });
   } catch (error) {
     console.error(
       error.stack ||
@@ -233,7 +249,7 @@ export const consumeListingSlotService = async (userId, subscriptionId) => {
   }
 };
 
-export const getUsableSubscriptionsListService = async (userId, category) => {
+export const getUsableSubscriptionsListService = async (userId, category, language = "en") => {
   try {
     const candidates = await UserSubscription.aggregate([
       {
@@ -265,6 +281,7 @@ export const getUsableSubscriptionsListService = async (userId, category) => {
           purchasedAt: 1,
           payment: 1,
           paymentStatus: 1,
+          translations: 1,
           createdAt: 1,
           updatedAt: 1,
         },
@@ -272,7 +289,16 @@ export const getUsableSubscriptionsListService = async (userId, category) => {
     ]);
 
     if (category !== "BULK_LISTING") {
-      return candidates.filter((subscription) => hasRemainingSubscriptionQuota(subscription));
+      const usableCandidates = candidates.filter((subscription) =>
+        hasRemainingSubscriptionQuota(subscription),
+      );
+
+      return translateDocuments({
+        documents: usableCandidates,
+        model: UserSubscription,
+        language,
+        paths: USER_SUBSCRIPTION_TRANSLATION_PATHS,
+      });
     }
 
     const withRemaining = [];
@@ -287,7 +313,12 @@ export const getUsableSubscriptionsListService = async (userId, category) => {
       }
     }
 
-    return withRemaining;
+    return translateDocuments({
+      documents: withRemaining,
+      model: UserSubscription,
+      language,
+      paths: USER_SUBSCRIPTION_TRANSLATION_PATHS,
+    });
   } catch (error) {
     console.error(
       error.stack ||

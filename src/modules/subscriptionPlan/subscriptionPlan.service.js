@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import SubscriptionPlan from "./subscriptionPlan.model.js";
 import ApiError from "../../utils/ApiError.js";
+import { translateDocuments } from "../translation/translation.service.js";
 
 const ACTIVE_LISTING_ALLOWED_CATEGORIES = ["BULK_LISTING", "BUSINESS_PAGE"];
 const AD_SPACE_ALLOWED_CATEGORIES = ["BUSINESS_PAGE", "ADVERTISEMENT"];
@@ -272,7 +273,7 @@ export const bulkDeleteSubscriptionPlansService = async (ids) => {
   }
 };
 
-export const getPublicPlansByCategoryService = async (category) => {
+export const getPublicPlansByCategoryService = async (category, language = "en") => {
   try {
     const plans = await SubscriptionPlan.aggregate([
       {
@@ -325,11 +326,17 @@ export const getPublicPlansByCategoryService = async (category) => {
           launchOfferFirstPurchaseOnly: 1,
           createdAt: 1,
           updatedAt: 1,
+          translations: 1,
         },
       },
     ]);
 
-    return plans;
+    return translateDocuments({
+      documents: plans,
+      model: SubscriptionPlan,
+      language,
+      paths: ["planName", "description", "features"],
+    });
   } catch (error) {
     console.error(
       error.stack || "[subscriptionPlan.service.js: getPublicPlansByCategoryService] Unknown error"

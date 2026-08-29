@@ -166,6 +166,11 @@ const userSubscriptionSchema = new mongoose.Schema(
       default: null,
     },
 
+    translations: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+
     purchasedAt: {
       type: Date,
       default: Date.now,

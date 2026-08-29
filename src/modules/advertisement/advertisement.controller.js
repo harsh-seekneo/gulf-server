@@ -2,6 +2,7 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile, uploadFile } from "../../utils/storage.service.js";
+import { resolveLanguage } from "../translation/translation.service.js";
 import {
   createAdvertisementService,
   approveAdvertisementService,
@@ -177,7 +178,10 @@ export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
 });
 
 export const getPublicAdvertisements = asyncHandler(async (req, res) => {
-  const result = await getPublicAdvertisementsService(req.validated.query);
+  const result = await getPublicAdvertisementsService(
+    req.validated.query,
+    resolveLanguage(req),
+  );
 
   return ApiResponse(
     res,
@@ -191,6 +195,7 @@ export const getUserAdvertisements = asyncHandler(async (req, res) => {
   const result = await getUserAdvertisementsService({
     userId: req.auth?.userId,
     query: req.validated?.query || req.query,
+    language: resolveLanguage(req),
   });
 
   return ApiResponse(
@@ -232,6 +237,7 @@ export const getUserAdvertisementById = asyncHandler(async (req, res) => {
   const advertisement = await getUserAdvertisementByIdService({
     advertisementId: req.validated.params.advertisementId,
     userId: req.auth?.userId,
+    language: resolveLanguage(req),
   });
 
   return ApiResponse(

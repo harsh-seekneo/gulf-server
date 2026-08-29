@@ -461,6 +461,11 @@ const dealerSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+
+    translations: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
   },
   {
     timestamps: true,

@@ -28,6 +28,7 @@ export const walletTransactionQuerySchema = Joi.object({
   status: Joi.string()
     .valid("PENDING", "COMPLETED", "REJECTED", "CANCELLED")
     .allow("", null),
+  lang: Joi.string().valid("en", "ar").optional(),
 });
 
 export const createWithdrawalRequestSchema = Joi.object({
@@ -51,6 +52,7 @@ export const withdrawalListQuerySchema = Joi.object({
   status: Joi.string()
     .valid("PENDING", "APPROVED", "REJECTED", "PAID", "CANCELLED")
     .allow("", null),
+  lang: Joi.string().valid("en", "ar").optional(),
 });
 
 export const userIdParamSchema = Joi.object({

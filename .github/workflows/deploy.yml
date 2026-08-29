@@ -90,6 +90,7 @@ jobs:
           FIREBASE_PRIVATE_KEY: ${{ secrets.FIREBASE_PRIVATE_KEY }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           USER_FRONTEND_URL: ${{ secrets.USER_FRONTEND_URL }}
+          GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY }}
         run: |
           required_variables=(
             NODE_ENV
@@ -122,6 +123,7 @@ jobs:
             FIREBASE_PROJECT_ID
             ADMIN_FRONTEND_URL
             CORS_ORIGINS
+            GOOGLE_TRANSLATE_API_KEY
           )
 
           for variable_name in "${required_variables[@]}"; do
@@ -170,6 +172,7 @@ jobs:
 
             printf 'FRONTEND_URL=%s\n' "$FRONTEND_URL"
             printf 'CORS_ORIGINS=%s\n' "$CORS_ORIGINS"
+            printf 'GOOGLE_TRANSLATE_API_KEY=%s\n' "$GOOGLE_TRANSLATE_API_KEY"
             } > production.env
 
           chmod 600 production.env

@@ -26,23 +26,22 @@ export const walletTransactionQuerySchema = Joi.object({
     .allow("", null),
   direction: Joi.string().valid("CREDIT", "DEBIT").allow("", null),
   status: Joi.string()
-    .valid("PENDING", "COMPLETED", "REJECTED", "CANCELLED")
+    .valid(
+      "PENDING",
+      "PROCESSING",
+      "COMPLETED",
+      "PARTIALLY_COMPLETED",
+      "FAILED",
+      "REJECTED",
+      "CANCELLED",
+    )
     .allow("", null),
   lang: Joi.string().valid("en", "ar").optional(),
 });
 
 export const createWithdrawalRequestSchema = Joi.object({
   amount: Joi.number().positive().precision(3).required(),
-  payoutMethod: Joi.string()
-    .valid("BANK_TRANSFER", "CASH", "OTHER")
-    .default("BANK_TRANSFER"),
-  payoutDetails: Joi.object({
-    accountHolderName: Joi.string().trim().max(120).allow("", null).default(""),
-    bankName: Joi.string().trim().max(120).allow("", null).default(""),
-    accountNumber: Joi.string().trim().max(80).allow("", null).default(""),
-    iban: Joi.string().trim().max(80).allow("", null).default(""),
-    note: Joi.string().trim().max(500).allow("", null).default(""),
-  }).default({}),
+  note: Joi.string().trim().max(500).allow("", null).default(""),
 });
 
 export const withdrawalListQuerySchema = Joi.object({
@@ -50,7 +49,17 @@ export const withdrawalListQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(100).default(20),
   search: Joi.string().trim().max(120).allow("", null).default(""),
   status: Joi.string()
-    .valid("PENDING", "APPROVED", "REJECTED", "PAID", "CANCELLED")
+    .valid(
+      "PENDING",
+      "PROCESSING",
+      "COMPLETED",
+      "PARTIALLY_COMPLETED",
+      "FAILED",
+      "APPROVED",
+      "REJECTED",
+      "PAID",
+      "CANCELLED",
+    )
     .allow("", null),
   lang: Joi.string().valid("en", "ar").optional(),
 });

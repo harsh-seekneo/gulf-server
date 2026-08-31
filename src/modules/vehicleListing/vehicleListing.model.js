@@ -153,6 +153,7 @@ const locationSchema = new Schema(
 const pricingSchema = new Schema(
   {
     price: { type: Number, default: null },
+    currency: { type: String, trim: true, uppercase: true, default: null },
     isNegotiable: { type: Boolean, default: false },
   },
   { _id: false }

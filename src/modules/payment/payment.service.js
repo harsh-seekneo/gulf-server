@@ -14,6 +14,7 @@ import {
   captureWalletPaymentHoldService,
   getOrCreateWalletService,
   holdWalletForPaymentService,
+  processTapRefundWebhookService,
   releaseWalletPaymentHoldService,
 } from "../wallet/wallet.service.js";
 import {
@@ -339,6 +340,7 @@ const releaseHeldWalletIfNeeded = async ({ paymentIntent, session }) => {
   return releaseWalletPaymentHoldService({
     userId: paymentIntent.user,
     amount: paymentIntent.walletAmount,
+    sourceAllocations: paymentIntent.metadata?.walletSourceAllocations || [],
     session,
   });
 };
@@ -415,6 +417,8 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
             totalAmount: lockedIntent.amount,
             walletAmountUsed: lockedIntent.walletAmount,
             onlineAmountPaid: lockedIntent.onlineAmount,
+            walletSourceAllocations:
+              lockedIntent.metadata?.walletSourceAllocations || [],
           },
           session,
         });
@@ -541,6 +545,8 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
         paymentIntent: paymentIntent.publicId,
         advertisementId: advertisement.advertisementId,
         totalAmount: paymentIntent.amount,
+        walletSourceAllocations:
+          paymentIntent.metadata?.walletSourceAllocations || [],
       },
       session,
     });
@@ -821,18 +827,20 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
         referenceModel: "ListingPlanPurchase",
         referenceId: null,
         description: `Listing plan payment for ${plan.planName}`,
-        metadata: {
-          paymentIntent: lockedIntent.publicId,
-          tapChargeId: charge?.id || "",
-          listingId: String(listing._id),
+          metadata: {
+            paymentIntent: lockedIntent.publicId,
+            tapChargeId: charge?.id || "",
+            listingId: String(listing._id),
           planId: String(plan._id),
           planName: plan.planName,
           category: plan.category,
           totalAmount: lockedIntent.amount,
           walletAmountUsed: lockedIntent.walletAmount,
-          onlineAmountPaid: lockedIntent.onlineAmount,
-          paymentMethod: getPaymentMethodFromIntent(lockedIntent),
-        },
+            onlineAmountPaid: lockedIntent.onlineAmount,
+            paymentMethod: getPaymentMethodFromIntent(lockedIntent),
+            walletSourceAllocations:
+              lockedIntent.metadata?.walletSourceAllocations || [],
+          },
         session,
       });
 
@@ -986,17 +994,19 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
         referenceModel: "UserSubscription",
         referenceId: null,
         description: `Plan purchase wallet payment for ${plan.planName}`,
-        metadata: {
-          paymentIntent: lockedIntent.publicId,
-          tapChargeId: charge?.id || "",
-          planId: String(plan._id),
+          metadata: {
+            paymentIntent: lockedIntent.publicId,
+            tapChargeId: charge?.id || "",
+            planId: String(plan._id),
           planName: plan.planName,
           category: plan.category,
           totalAmount: lockedIntent.amount,
           walletAmountUsed: lockedIntent.walletAmount,
-          onlineAmountPaid: lockedIntent.onlineAmount,
-          paymentMethod: getPaymentMethodFromIntent(lockedIntent),
-        },
+            onlineAmountPaid: lockedIntent.onlineAmount,
+            paymentMethod: getPaymentMethodFromIntent(lockedIntent),
+            walletSourceAllocations:
+              lockedIntent.metadata?.walletSourceAllocations || [],
+          },
         session,
       });
 
@@ -1191,16 +1201,18 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
         referenceModel: "DealerSubscription",
         referenceId: null,
         description: `Dealer subscription payment for ${dealer.selectedPlan.planNameSnapshot}`,
-        metadata: {
-          paymentIntent: lockedIntent.publicId,
-          tapChargeId: charge?.id || "",
-          dealerId: String(dealer._id),
+          metadata: {
+            paymentIntent: lockedIntent.publicId,
+            tapChargeId: charge?.id || "",
+            dealerId: String(dealer._id),
           planId: String(dealer.selectedPlan.plan),
           totalAmount: lockedIntent.amount,
           addOnAmount: selectedDealerAddOnAmount,
-          walletAmountUsed: lockedIntent.walletAmount,
-          onlineAmountPaid: lockedIntent.onlineAmount,
-        },
+            walletAmountUsed: lockedIntent.walletAmount,
+            onlineAmountPaid: lockedIntent.onlineAmount,
+            walletSourceAllocations:
+              lockedIntent.metadata?.walletSourceAllocations || [],
+          },
         session,
       });
 
@@ -1494,10 +1506,13 @@ export const initiateAdvertisementPaymentService = async ({
   try {
     session.startTransaction();
 
+    let walletHold = null;
+
     if (walletAmount > 0) {
-      await holdWalletForPaymentService({
+      walletHold = await holdWalletForPaymentService({
         userId,
         amount: walletAmount,
+        currency: getPaymentCurrency(),
         session,
       });
     }
@@ -1525,6 +1540,7 @@ export const initiateAdvertisementPaymentService = async ({
             advertisementId: advertisement.advertisementId,
             category: advertisement.category,
             durationDays: advertisement.durationDays,
+            walletSourceAllocations: walletHold?.sourceAllocations || [],
           },
         },
       ],
@@ -1640,10 +1656,13 @@ const createAndStartPaymentIntent = async ({
   try {
     session.startTransaction();
 
+    let walletHold = null;
+
     if (walletAmount > 0) {
-      await holdWalletForPaymentService({
+      walletHold = await holdWalletForPaymentService({
         userId,
         amount: walletAmount,
+        currency: getPaymentCurrency(),
         session,
       });
     }
@@ -1667,7 +1686,10 @@ const createAndStartPaymentIntent = async ({
           status: PAYMENT_STATUSES.CREATED,
           idempotencyKey: `${purpose}:${targetId}:${Date.now()}:${crypto.randomUUID()}`,
           expiresAt,
-          metadata,
+          metadata: {
+            ...(metadata || {}),
+            walletSourceAllocations: walletHold?.sourceAllocations || [],
+          },
         },
       ],
       { session },
@@ -2096,10 +2118,16 @@ export const processTapWebhookService = async ({ payload, headers }) => {
     receivedHash,
   });
 
+  const isRefundEvent =
+    String(payload?.object || payload?.type || "").toLowerCase().includes("refund") ||
+    Boolean(payload?.charge_id || payload?.charge?.id);
+
   const event = await PaymentEvent.create({
     provider: PAYMENT_PROVIDERS.TAP,
     eventType: payload?.object || payload?.type || "charge",
-    providerChargeId: payload?.id || "",
+    providerChargeId: isRefundEvent
+      ? payload?.charge_id || payload?.charge?.id || ""
+      : payload?.id || "",
     status: isValid
       ? PAYMENT_EVENT_STATUSES.VERIFIED
       : PAYMENT_EVENT_STATUSES.REJECTED,
@@ -2118,6 +2146,14 @@ export const processTapWebhookService = async ({ payload, headers }) => {
   }
 
   try {
+    if (isRefundEvent) {
+      await processTapRefundWebhookService(payload);
+      event.status = PAYMENT_EVENT_STATUSES.PROCESSED;
+      event.processedAt = new Date();
+      await event.save();
+      return { success: true };
+    }
+
     const charge = await retrieveTapCharge(payload.id);
     const paymentIntent = await findPaymentIntentForCharge(charge);
 

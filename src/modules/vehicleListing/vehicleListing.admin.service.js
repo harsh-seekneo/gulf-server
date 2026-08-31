@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 
 import VehicleListing from "./vehicleListing.model.js";
 import ListingReport from "./listingReport.model.js";
-import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
@@ -15,7 +14,31 @@ import {
   notifySafely,
   sendListingReviewNotification,
 } from "../notifications/notification.service.js";
-import { creditWalletService } from "../wallet/wallet.service.js";
+
+const COUNTRY_CURRENCY_MAP = {
+  Bahrain: "BHD",
+  BH: "BHD",
+  "+973": "BHD",
+  "Saudi Arabia": "SAR",
+  SA: "SAR",
+  "+966": "SAR",
+  "United Arab Emirates": "AED",
+  UAE: "AED",
+  AE: "AED",
+  "+971": "AED",
+  Kuwait: "KWD",
+  KW: "KWD",
+  "+965": "KWD",
+  Oman: "OMR",
+  OM: "OMR",
+  "+968": "OMR",
+  Qatar: "QAR",
+  QA: "QAR",
+  "+974": "QAR",
+};
+
+const getCurrencyForListingCountry = (country) =>
+  COUNTRY_CURRENCY_MAP[String(country || "").trim()] || "BHD";
 
 const populateListingRefs = (query) => {
   return query
@@ -93,16 +116,6 @@ const activateBulkPackageForApprovedListing = async (listing, approvedAt) => {
 
   await subscription.save();
   return subscription;
-};
-
-const getRefundableListingAmount = (listing) => {
-  const planAmount = Number(listing.planLimitsSnapshot?.priceSnapshot || 0);
-  const addOnAmount = (listing.addOns || []).reduce(
-    (sum, addOn) => sum + Number(addOn.priceSnapshot || 0),
-    0
-  );
-
-  return Number((planAmount + addOnAmount).toFixed(3));
 };
 
 /*
@@ -650,42 +663,7 @@ export const rejectListingService = async (
       }
     }
 
-    const refundAmount = getRefundableListingAmount(listing);
-
-    if (listing.owner && refundAmount > 0) {
-      await creditWalletService({
-        userId: listing.owner,
-        amount: refundAmount,
-        type: "LISTING_REFUND",
-        referenceModel: "VehicleListing",
-        referenceId: listing._id,
-        description: `Refund for rejected listing ${listing.listingId}`,
-        metadata: {
-          listingId: listing.listingId,
-          planName: listing.planLimitsSnapshot?.planNameSnapshot || "",
-          planAmount: listing.planLimitsSnapshot?.priceSnapshot || 0,
-          addOns: (listing.addOns || []).map((addOn) => ({
-            planName: addOn.planNameSnapshot,
-            amount: addOn.priceSnapshot,
-            promotionType: addOn.promotionTypeSnapshot,
-          })),
-        },
-        adminId,
-        session,
-      });
-    }
-
-    if (listing.listingPlanPurchase && refundAmount > 0) {
-      await ListingPlanPurchase.updateOne(
-        { _id: listing.listingPlanPurchase },
-        { $set: { status: "REFUNDED" } },
-        { session }
-      );
-      listing.listingPlanPurchase = null;
-      listing.resubmissionPaymentRequired = true;
-    } else {
-      listing.resubmissionPaymentRequired = false;
-    }
+    listing.resubmissionPaymentRequired = false;
 
     listing.status = "REJECTED";
     listing.rejectionReasonCategory = rejectionReasonCategory;
@@ -839,6 +817,13 @@ export const createListingByAdminService = async (adminId, payload) => {
   const listingId = `VL-${new Date().getFullYear()}-${Math.floor(
     10000 + Math.random() * 90000
   )}`;
+  const location = payload.location || {};
+  const pricing = {
+    ...(payload.pricing || {}),
+    currency:
+      payload.pricing?.currency ||
+      getCurrencyForListingCountry(location.country),
+  };
 
   const listing = await VehicleListing.create({
     listingId,
@@ -854,8 +839,8 @@ export const createListingByAdminService = async (adminId, payload) => {
     specs: payload.specs || {},
     features: payload.features || {},
     media: payload.media || {},
-    location: payload.location || {},
-    pricing: payload.pricing || {},
+    location,
+    pricing,
 
     planLimitsSnapshot: payload.planLimitsSnapshot || null,
 

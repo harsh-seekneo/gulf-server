@@ -126,6 +126,7 @@ export const createListingByAdminSchema = Joi.object({
 
   pricing: Joi.object({
     price: Joi.number().min(0).required(),
+    currency: Joi.string().trim().uppercase().length(3).allow("", null),
     isNegotiable: Joi.boolean().default(false),
   }).required(),
 });

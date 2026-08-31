@@ -1101,7 +1101,7 @@ export const sendRefundProcessedNotification = async ({ transactionId }) => {
 
 export const sendWithdrawalStatusNotification = async ({ withdrawalId }) => {
   const withdrawal = await WalletWithdrawalRequest.findById(withdrawalId).select(
-    "user status amount withdrawalId"
+    "user status amount completedAmount returnedAmount currency withdrawalId"
   );
 
   if (!withdrawal?.user) {
@@ -1119,6 +1119,9 @@ export const sendWithdrawalStatusNotification = async ({ withdrawalId }) => {
       publicWithdrawalId: withdrawal.withdrawalId,
       status: withdrawal.status,
       amount: withdrawal.amount,
+      completedAmount: withdrawal.completedAmount,
+      returnedAmount: withdrawal.returnedAmount,
+      currency: withdrawal.currency || "BHD",
     },
   });
 };

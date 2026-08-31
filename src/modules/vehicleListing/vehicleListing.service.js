@@ -21,6 +21,31 @@ import {
   sendNotificationToUser,
 } from "../notifications/notification.service.js";
 
+const COUNTRY_CURRENCY_MAP = {
+  Bahrain: "BHD",
+  BH: "BHD",
+  "+973": "BHD",
+  "Saudi Arabia": "SAR",
+  SA: "SAR",
+  "+966": "SAR",
+  "United Arab Emirates": "AED",
+  UAE: "AED",
+  AE: "AED",
+  "+971": "AED",
+  Kuwait: "KWD",
+  KW: "KWD",
+  "+965": "KWD",
+  Oman: "OMR",
+  OM: "OMR",
+  "+968": "OMR",
+  Qatar: "QAR",
+  QA: "QAR",
+  "+974": "QAR",
+};
+
+const getCurrencyForListingCountry = (country) =>
+  COUNTRY_CURRENCY_MAP[String(country || "").trim()] || "BHD";
+
 
 const SEARCH_CATEGORY_CONFIG = {
   cars: {
@@ -1057,6 +1082,7 @@ export const mapPublicListing = (listing) => {
     numberPattern: vehicleInfo.numberPattern || "",
     numberOfDigits: vehicleInfo.numberOfDigits || "",
     price: pricing.price,
+    currency: pricing.currency || getCurrencyForListingCountry(location.country),
     isNegotiable: pricing.isNegotiable,
     location: [location.city, location.governorate, location.country].filter(Boolean).join(", "),
     country: location.country || "",
@@ -1429,7 +1455,7 @@ const mapCompareVehicle = (listing) => {
     priceLabel:
       summary.price == null
         ? null
-        : `${summary.price}${listing.listingType === "RENT" ? "/day" : ""}`,
+        : `${summary.currency} ${summary.price}${listing.listingType === "RENT" ? "/day" : ""}`,
     locationParts: {
       country: listing.location?.country || "",
       governorate: listing.location?.governorate || "",
@@ -3164,6 +3190,7 @@ export const getMyListingsService = async (userId, query) => {
               },
               pricing: {
                 price: "$pricing.price",
+                currency: "$pricing.currency",
               },
             },
           },
@@ -3225,9 +3252,18 @@ const stepFieldMap = {
   },
   8: (listing, data) => {
     listing.location = { ...data };
+    if (listing.pricing?.price !== null && listing.pricing?.price !== undefined) {
+      listing.pricing = {
+        ...(listing.pricing?.toObject?.() || listing.pricing || {}),
+        currency: getCurrencyForListingCountry(data.country),
+      };
+    }
   },
   9: (listing, data) => {
-    listing.pricing = { ...data };
+    listing.pricing = {
+      ...data,
+      currency: getCurrencyForListingCountry(listing.location?.country),
+    };
   },
 };
 

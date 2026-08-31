@@ -83,12 +83,13 @@ const buildCustomerPayload = (user) => {
   };
 };
 
-const tapRequest = async ({ method, path, body }) => {
+const tapRequest = async ({ method, path, body, idempotencyKey = "" }) => {
   const response = await fetch(`${getTapBaseUrl()}${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${getTapSecretKey()}`,
       "Content-Type": "application/json",
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -159,6 +160,50 @@ export const retrieveTapCharge = async (chargeId) => {
   return tapRequest({
     method: "GET",
     path: `/charges/${encodeURIComponent(chargeId)}`,
+  });
+};
+
+export const createTapRefund = async ({
+  chargeId,
+  amount,
+  currency,
+  reason = "Wallet withdrawal refund",
+  metadata = {},
+  idempotencyKey = "",
+}) => {
+  if (!chargeId) {
+    throw ApiError(400, "Tap charge id is required for refund");
+  }
+
+  const payload = {
+    charge_id: chargeId,
+    amount,
+    currency,
+    reason,
+    metadata,
+    reference: {
+      merchant: idempotencyKey || metadata.withdrawalId || "",
+    },
+  };
+
+  const refund = await tapRequest({
+    method: "POST",
+    path: "/refunds/",
+    body: payload,
+    idempotencyKey,
+  });
+
+  return { payload, refund };
+};
+
+export const retrieveTapRefund = async (refundId) => {
+  if (!refundId) {
+    throw ApiError(400, "Tap refund id is required");
+  }
+
+  return tapRequest({
+    method: "GET",
+    path: `/refunds/${encodeURIComponent(refundId)}`,
   });
 };
 

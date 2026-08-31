@@ -10,9 +10,12 @@ import {
 } from "../../shared/counter/counter.service.js";
 import {
   Wallet,
+  WalletRefundSource,
   WalletTransaction,
   WalletWithdrawalRequest,
 } from "./wallet.model.js";
+import { PaymentIntent } from "../payment/payment.model.js";
+import { createTapRefund } from "../payment/providers/tap.provider.js";
 import {
   notifySafely,
   sendWithdrawalStatusNotification,
@@ -23,6 +26,10 @@ const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 const WALLET_TRANSACTION_COUNTER_KEY = "WALLET_TRANSACTION";
 const WALLET_TRANSACTION_ID_PREFIX = "WTX";
 const WALLET_TRANSACTION_ID_PATTERN = /^WTX-(\d{8})$/;
+const WALLET_SOURCE_ALLOCATION_KEY = "walletSourceAllocations";
+
+export const getWalletCurrency = () =>
+  String(process.env.PAYMENT_DEFAULT_CURRENCY || "BHD").trim().toUpperCase();
 
 const escapeRegex = (value = "") => {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -124,12 +131,331 @@ const generateWithdrawalId = async () => {
   return `WWD-${String(sequence).padStart(8, "0")}`;
 };
 
+const normalizeSourceAllocation = (source) => ({
+  source: source.source ? String(source.source) : null,
+  tapChargeId: String(source.tapChargeId || "").trim(),
+  amount: roundMoney(source.amount),
+  currency: String(source.currency || getWalletCurrency()).trim().toUpperCase(),
+});
+
+const buildSourceStatus = (source) =>
+  roundMoney(source.availableAmount) + roundMoney(source.heldAmount) > 0
+    ? "ACTIVE"
+    : "EXHAUSTED";
+
+const getWithdrawableWalletBalance = async ({
+  userId,
+  currency = getWalletCurrency(),
+  session = null,
+}) => {
+  const [result = {}] = await WalletRefundSource.aggregate([
+    {
+      $match: {
+        user: new mongoose.Types.ObjectId(userId),
+        currency,
+        tapChargeId: { $ne: "" },
+        availableAmount: { $gt: 0 },
+      },
+    },
+    { $group: { _id: null, amount: { $sum: "$availableAmount" } } },
+  ]).session(session);
+
+  return roundMoney(result.amount || 0);
+};
+
+const createWalletRefundSources = async ({
+  wallet,
+  transaction,
+  advertisement = null,
+  paymentIntent = null,
+  sources = [],
+  session = null,
+}) => {
+  const validSourcesMap = sources
+    .map(normalizeSourceAllocation)
+    .filter((source) => source.tapChargeId && source.amount > 0)
+    .reduce((accumulator, source) => {
+      const existingSource = accumulator.get(source.tapChargeId);
+      accumulator.set(source.tapChargeId, {
+        ...source,
+        amount: roundMoney((existingSource?.amount || 0) + source.amount),
+      });
+      return accumulator;
+    }, new Map());
+  const validSources = [...validSourcesMap.values()];
+
+  if (!validSources.length) {
+    return [];
+  }
+
+  const createdSources = [];
+
+  for (const source of validSources) {
+    const existingSource = await WalletRefundSource.findOne({
+      sourceTransaction: transaction._id,
+      tapChargeId: source.tapChargeId,
+    }).session(session);
+
+    if (existingSource) {
+      createdSources.push(existingSource);
+      continue;
+    }
+
+    const [createdSource] = await WalletRefundSource.create(
+      [
+        {
+          wallet: wallet._id,
+          user: wallet.user,
+          sourceTransaction: transaction._id,
+          advertisement: advertisement?._id || null,
+          paymentIntent: paymentIntent?._id || null,
+          tapChargeId: source.tapChargeId,
+          currency: source.currency,
+          amount: source.amount,
+          availableAmount: source.amount,
+          metadata: {
+            advertisementId: advertisement?.advertisementId || "",
+            paymentIntent: paymentIntent?.publicId || "",
+          },
+        },
+      ],
+      { session },
+    );
+
+    createdSources.push(createdSource);
+  }
+
+  return createdSources;
+};
+
+export const allocateWalletRefundSourcesForHold = async ({
+  userId,
+  amount,
+  currency = getWalletCurrency(),
+  session = null,
+}) => {
+  let remainingAmount = roundMoney(amount);
+
+  if (remainingAmount <= 0) {
+    return [];
+  }
+
+  const sources = await WalletRefundSource.find({
+    user: userId,
+    currency,
+    tapChargeId: { $ne: "" },
+    availableAmount: { $gt: 0 },
+  })
+    .sort({ createdAt: 1, _id: 1 })
+    .session(session);
+
+  const allocations = [];
+
+  for (const source of sources) {
+    if (remainingAmount <= 0) {
+      break;
+    }
+
+    const amountFromSource = roundMoney(
+      Math.min(remainingAmount, Number(source.availableAmount || 0)),
+    );
+
+    if (amountFromSource <= 0) {
+      continue;
+    }
+
+    source.availableAmount = roundMoney(source.availableAmount - amountFromSource);
+    source.heldAmount = roundMoney(source.heldAmount + amountFromSource);
+    source.status = buildSourceStatus(source);
+    await source.save({ session });
+
+    allocations.push({
+      source: String(source._id),
+      tapChargeId: source.tapChargeId,
+      amount: amountFromSource,
+      currency: source.currency,
+    });
+
+    remainingAmount = roundMoney(remainingAmount - amountFromSource);
+  }
+
+  if (remainingAmount > 0) {
+    throw ApiError(
+      400,
+      "Requested wallet amount is not available from refundable Tap payments",
+    );
+  }
+
+  return allocations;
+};
+
+const restoreWalletRefundSourceAllocations = async ({
+  allocations = [],
+  mode = "hold",
+  session = null,
+}) => {
+  for (const allocation of allocations.map(normalizeSourceAllocation)) {
+    if (!allocation.source || allocation.amount <= 0) {
+      continue;
+    }
+
+    const source = await WalletRefundSource.findById(allocation.source).session(session);
+
+    if (!source) {
+      continue;
+    }
+
+    if (mode === "hold") {
+      source.heldAmount = roundMoney(
+        Math.max(0, source.heldAmount - allocation.amount),
+      );
+    }
+
+    source.availableAmount = roundMoney(source.availableAmount + allocation.amount);
+    source.status = buildSourceStatus(source);
+    await source.save({ session });
+  }
+};
+
+const consumeWithdrawalSourceAllocations = async ({
+  allocations = [],
+  session = null,
+}) => {
+  for (const allocation of allocations.map(normalizeSourceAllocation)) {
+    if (!allocation.source || allocation.amount <= 0) {
+      continue;
+    }
+
+    const source = await WalletRefundSource.findById(allocation.source).session(session);
+
+    if (!source) {
+      continue;
+    }
+
+    source.heldAmount = roundMoney(Math.max(0, source.heldAmount - allocation.amount));
+    source.refundedAmount = roundMoney(source.refundedAmount + allocation.amount);
+    source.status = buildSourceStatus(source);
+    await source.save({ session });
+  }
+};
+
+const getPaymentIntentForAdvertisement = async ({ advertisement, session = null }) => {
+  if (advertisement.paymentIntent) {
+    return PaymentIntent.findById(advertisement.paymentIntent).session(session);
+  }
+
+  if (advertisement.paymentReference) {
+    return PaymentIntent.findOne({
+      providerChargeId: String(advertisement.paymentReference).split("+").pop(),
+    }).session(session);
+  }
+
+  return null;
+};
+
+const buildAdvertisementRefundSources = async ({
+  advertisement,
+  paymentIntent,
+  session = null,
+}) => {
+  const sources = [];
+  const onlineAmount = roundMoney(
+    advertisement.onlineAmountPaid || paymentIntent?.onlineAmount || 0,
+  );
+  const tapChargeId = paymentIntent?.providerChargeId || "";
+
+  if (onlineAmount > 0 && tapChargeId) {
+    sources.push({
+      tapChargeId,
+      amount: onlineAmount,
+      currency: paymentIntent.currency || getWalletCurrency(),
+    });
+  }
+
+  if (advertisement.walletTransaction) {
+    const walletTransaction = await WalletTransaction.findById(
+      advertisement.walletTransaction,
+    )
+      .select("metadata")
+      .session(session);
+    const walletSources =
+      walletTransaction?.metadata?.[WALLET_SOURCE_ALLOCATION_KEY] ||
+      paymentIntent?.metadata?.[WALLET_SOURCE_ALLOCATION_KEY] ||
+      [];
+
+    sources.push(...walletSources);
+  }
+
+  return sources;
+};
+
+const isTapRefundSuccessful = (refund = {}) =>
+  ["REFUNDED", "SUCCESS", "SUCCEEDED", "COMPLETED", "CAPTURED"].includes(
+    String(refund.status || "").toUpperCase(),
+  );
+
+const buildRefundItemsFromAllocations = ({ allocations = [], withdrawalId = "" }) =>
+  allocations.map((allocation, index) => ({
+    source: allocation.source,
+    tapChargeId: allocation.tapChargeId,
+    amount: allocation.amount,
+    currency: allocation.currency || getWalletCurrency(),
+    status: "PENDING",
+    idempotencyKey: [
+      "wallet-withdrawal",
+      withdrawalId || "pending",
+      allocation.tapChargeId,
+      index,
+    ].join(":"),
+  }));
+
+const returnFailedWithdrawalAmount = async ({
+  withdrawalRequest,
+  wallet,
+  failedItems,
+  session,
+}) => {
+  const failedAmount = roundMoney(
+    failedItems.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+  );
+
+  if (failedAmount <= 0) {
+    return 0;
+  }
+
+  wallet.holdBalance = roundMoney(Math.max(0, wallet.holdBalance - failedAmount));
+  wallet.balance = roundMoney(wallet.balance + failedAmount);
+
+  await restoreWalletRefundSourceAllocations({
+    allocations: failedItems.map((item) => ({
+      source: item.source,
+      tapChargeId: item.tapChargeId,
+      amount: item.amount,
+      currency: item.currency,
+    })),
+    mode: "hold",
+    session,
+  });
+
+  withdrawalRequest.returnedAmount = failedAmount;
+  await wallet.save({ session });
+
+  return failedAmount;
+};
+
 export const getOrCreateWalletService = async (userId, options = {}) => {
   const existingWallet = await Wallet.findOne({ user: userId }).session(
     options.session || null,
   );
 
   if (existingWallet) {
+    const walletCurrency = getWalletCurrency();
+
+    if (existingWallet.currency !== walletCurrency) {
+      existingWallet.currency = walletCurrency;
+      await existingWallet.save({ session: options.session });
+    }
+
     return existingWallet;
   }
 
@@ -137,6 +463,7 @@ export const getOrCreateWalletService = async (userId, options = {}) => {
     [
       {
         user: userId,
+        currency: getWalletCurrency(),
       },
     ],
     {
@@ -149,8 +476,17 @@ export const getOrCreateWalletService = async (userId, options = {}) => {
 
 export const getMyWalletService = async (userId) => {
   const wallet = await getOrCreateWalletService(userId);
+  const withdrawableBalance = await getWithdrawableWalletBalance({
+    userId,
+    currency: wallet.currency,
+  });
 
-  return Wallet.findById(wallet._id).lean();
+  const walletData = await Wallet.findById(wallet._id).lean();
+
+  return {
+    ...walletData,
+    withdrawableBalance,
+  };
 };
 
 export const getWalletTransactionsService = async ({ userId, query = {}, language = "en" }) => {
@@ -298,6 +634,7 @@ export const getAdminWalletTransactionsService = async (query = {}) => {
           type: 1,
           direction: 1,
           amount: 1,
+          currency: 1,
           balanceAfter: 1,
           status: 1,
           description: 1,
@@ -369,6 +706,7 @@ export const creditWalletService = async ({
   userId,
   amount,
   type,
+  currency = getWalletCurrency(),
   referenceModel = "",
   referenceId = null,
   description = "",
@@ -383,6 +721,10 @@ export const creditWalletService = async ({
   }
 
   const wallet = await getOrCreateWalletService(userId, { session });
+  const walletCurrency = String(currency || wallet.currency || getWalletCurrency())
+    .trim()
+    .toUpperCase();
+  wallet.currency = walletCurrency;
 
   if (referenceId) {
     const existingTransaction = await WalletTransaction.findOne({
@@ -416,6 +758,7 @@ export const creditWalletService = async ({
         user: userId,
         type,
         direction: "CREDIT",
+        currency: walletCurrency,
         amount: creditAmount,
         netAmount: creditAmount,
         balanceAfter: wallet.balance,
@@ -448,9 +791,19 @@ export const creditAdvertisementRefundService = async ({
     return null;
   }
 
-  return creditWalletService({
+  const paymentIntent = await getPaymentIntentForAdvertisement({
+    advertisement,
+    session,
+  });
+  const sources = await buildAdvertisementRefundSources({
+    advertisement,
+    paymentIntent,
+    session,
+  });
+  const creditResult = await creditWalletService({
     userId: advertisement.createdByUser,
     amount: advertisement.totalAmount,
+    currency: paymentIntent?.currency || getWalletCurrency(),
     type: "ADVERTISEMENT_REFUND",
     referenceModel: "Advertisement",
     referenceId: advertisement._id,
@@ -463,16 +816,31 @@ export const creditAdvertisementRefundService = async ({
       totalAmount: advertisement.totalAmount,
       originalPaymentMethod: advertisement.paymentMethod,
       originalPaymentReference: advertisement.paymentReference,
+      tapChargeSources: sources,
     },
     adminId,
     session,
   });
+
+  if (!creditResult.alreadyProcessed) {
+    await createWalletRefundSources({
+      wallet: creditResult.wallet,
+      transaction: creditResult.transaction,
+      advertisement,
+      paymentIntent,
+      sources,
+      session,
+    });
+  }
+
+  return creditResult;
 };
 
 export const debitWalletForPaymentService = async ({
   userId,
   amount,
   type = "PAYMENT",
+  currency = getWalletCurrency(),
   referenceModel = "",
   referenceId = null,
   description = "",
@@ -486,6 +854,9 @@ export const debitWalletForPaymentService = async ({
   }
 
   const wallet = await getOrCreateWalletService(userId, { session });
+  const walletCurrency = String(currency || wallet.currency || getWalletCurrency())
+    .trim()
+    .toUpperCase();
 
   if (wallet.balance < debitAmount) {
     throw ApiError(400, "Insufficient wallet balance");
@@ -504,6 +875,7 @@ export const debitWalletForPaymentService = async ({
         user: userId,
         type,
         direction: "DEBIT",
+        currency: walletCurrency,
         amount: debitAmount,
         netAmount: debitAmount,
         balanceAfter: wallet.balance,
@@ -528,6 +900,7 @@ export const debitWalletForPaymentService = async ({
 export const holdWalletForPaymentService = async ({
   userId,
   amount,
+  currency = getWalletCurrency(),
   session = null,
 }) => {
   const holdAmount = roundMoney(amount);
@@ -537,22 +910,36 @@ export const holdWalletForPaymentService = async ({
   }
 
   const wallet = await getOrCreateWalletService(userId, { session });
+  const walletCurrency = String(currency || wallet.currency || getWalletCurrency())
+    .trim()
+    .toUpperCase();
 
   if (wallet.balance < holdAmount) {
     throw ApiError(400, "Insufficient wallet balance");
   }
+
+  const sourceAllocations = await allocateWalletRefundSourcesForHold({
+    userId,
+    amount: holdAmount,
+    currency: walletCurrency,
+    session,
+  });
 
   wallet.balance = roundMoney(wallet.balance - holdAmount);
   wallet.holdBalance = roundMoney(wallet.holdBalance + holdAmount);
 
   await wallet.save({ session });
 
-  return wallet;
+  return {
+    wallet,
+    sourceAllocations,
+  };
 };
 
 export const releaseWalletPaymentHoldService = async ({
   userId,
   amount,
+  sourceAllocations = [],
   session = null,
 }) => {
   const releaseAmount = roundMoney(amount);
@@ -566,6 +953,12 @@ export const releaseWalletPaymentHoldService = async ({
   wallet.holdBalance = roundMoney(Math.max(0, wallet.holdBalance - releaseAmount));
   wallet.balance = roundMoney(wallet.balance + releaseAmount);
 
+  await restoreWalletRefundSourceAllocations({
+    allocations: sourceAllocations,
+    mode: "hold",
+    session,
+  });
+
   await wallet.save({ session });
 
   return wallet;
@@ -575,6 +968,7 @@ export const captureWalletPaymentHoldService = async ({
   userId,
   amount,
   type = "PAYMENT",
+  currency = getWalletCurrency(),
   referenceModel = "",
   referenceId = null,
   description = "",
@@ -588,6 +982,9 @@ export const captureWalletPaymentHoldService = async ({
   }
 
   const wallet = await getOrCreateWalletService(userId, { session });
+  const walletCurrency = String(currency || wallet.currency || getWalletCurrency())
+    .trim()
+    .toUpperCase();
 
   if (wallet.holdBalance < captureAmount) {
     throw ApiError(400, "Wallet hold balance is not enough for this payment");
@@ -625,6 +1022,7 @@ export const captureWalletPaymentHoldService = async ({
         user: userId,
         type,
         direction: "DEBIT",
+        currency: walletCurrency,
         amount: captureAmount,
         netAmount: captureAmount,
         balanceAfter: wallet.balance,
@@ -658,10 +1056,31 @@ export const createWithdrawalRequestService = async ({ userId, payload }) => {
     const feeAmount = roundMoney(amount * feeRate);
     const netAmount = roundMoney(amount - feeAmount);
     const wallet = await getOrCreateWalletService(userId, { session });
+    const currency = wallet.currency || getWalletCurrency();
 
     if (wallet.balance < amount) {
       throw ApiError(400, "Insufficient wallet balance for withdrawal");
     }
+
+    const withdrawableBalance = await getWithdrawableWalletBalance({
+      userId,
+      currency,
+      session,
+    });
+
+    if (withdrawableBalance < amount) {
+      throw ApiError(
+        400,
+        "Withdrawal is available only for wallet credits linked to Tap payments",
+      );
+    }
+
+    const sourceAllocations = await allocateWalletRefundSourcesForHold({
+      userId,
+      amount,
+      currency,
+      session,
+    });
 
     wallet.balance = roundMoney(wallet.balance - amount);
     wallet.holdBalance = roundMoney(wallet.holdBalance + amount);
@@ -676,6 +1095,7 @@ export const createWithdrawalRequestService = async ({ userId, payload }) => {
           user: userId,
           type: "WITHDRAWAL_REQUEST",
           direction: "DEBIT",
+          currency,
           amount,
           feeAmount,
           netAmount,
@@ -683,7 +1103,8 @@ export const createWithdrawalRequestService = async ({ userId, payload }) => {
           status: "PENDING",
           description: "Wallet withdrawal requested",
           metadata: {
-            payoutMethod: payload.payoutMethod,
+            refundMethod: "TAP_ORIGINAL_PAYMENT_METHOD",
+            sourceAllocations,
           },
         },
       ],
@@ -698,17 +1119,36 @@ export const createWithdrawalRequestService = async ({ userId, payload }) => {
           user: userId,
           transaction: transaction._id,
           amount,
+          currency,
           feeRate,
           feeAmount,
           netAmount,
-          payoutMethod: payload.payoutMethod,
-          payoutDetails: payload.payoutDetails,
+          payoutMethod: "OTHER",
+          payoutDetails: {
+            note:
+              payload.note ||
+              "Refund will be sent to the original Tap payment method.",
+          },
+          refundItems: buildRefundItemsFromAllocations({
+            allocations: sourceAllocations,
+          }),
         },
       ],
       { session },
     );
 
+    withdrawalRequest.refundItems = buildRefundItemsFromAllocations({
+      allocations: sourceAllocations,
+      withdrawalId: withdrawalRequest.withdrawalId,
+    });
+    await withdrawalRequest.save({ session });
+
     await session.commitTransaction();
+
+    await notifySafely(
+      () => sendWithdrawalStatusNotification({ withdrawalId: withdrawalRequest._id }),
+      "notification:wallet:withdrawal-submitted"
+    );
 
     return withdrawalRequest;
   } catch (error) {
@@ -740,11 +1180,16 @@ export const getMyWithdrawalRequestsService = async ({
             $project: {
               withdrawalId: 1,
               amount: 1,
+              currency: 1,
               feeAmount: 1,
               netAmount: 1,
+              completedAmount: 1,
+              failedAmount: 1,
+              returnedAmount: 1,
               status: 1,
               payoutMethod: 1,
               payoutDetails: 1,
+              refundItems: 1,
               paymentReference: 1,
               adminNote: 1,
               translations: 1,
@@ -815,6 +1260,7 @@ export const getAdminWalletsService = async (query = {}) => {
           user: 1,
           balance: 1,
           holdBalance: 1,
+          currency: 1,
           totalCredited: 1,
           totalDebited: 1,
           totalWithdrawn: 1,
@@ -937,12 +1383,18 @@ export const getAdminWithdrawalRequestsService = async (query = {}) => {
           wallet: 1,
           transaction: 1,
           amount: 1,
+          currency: 1,
           feeAmount: 1,
           netAmount: 1,
+          completedAmount: 1,
+          failedAmount: 1,
+          returnedAmount: 1,
           status: 1,
           payoutMethod: 1,
           payoutDetails: 1,
+          refundItems: 1,
           paymentReference: 1,
+          adminNote: 1,
           reviewedBy: 1,
           reviewedAt: 1,
           paidBy: 1,
@@ -978,7 +1430,11 @@ export const approveWithdrawalRequestService = async ({
     throw ApiError(400, "Only pending withdrawal requests can be approved");
   }
 
-  withdrawalRequest.status = "APPROVED";
+  if (!withdrawalRequest.refundItems?.length) {
+    throw ApiError(400, "This withdrawal has no Tap charge sources to refund");
+  }
+
+  withdrawalRequest.status = "PROCESSING";
   withdrawalRequest.adminNote = adminNote;
   withdrawalRequest.reviewedBy = adminId;
   withdrawalRequest.reviewedAt = new Date();
@@ -987,10 +1443,168 @@ export const approveWithdrawalRequestService = async ({
 
   await notifySafely(
     () => sendWithdrawalStatusNotification({ withdrawalId: withdrawalRequest._id }),
-    "notification:wallet:withdrawal-approved"
+    "notification:wallet:withdrawal-processing"
   );
 
-  return withdrawalRequest;
+  const nextRefundItems = [];
+
+  for (const item of withdrawalRequest.refundItems) {
+    if (["SUCCEEDED", "PROCESSING"].includes(item.status)) {
+      nextRefundItems.push(item);
+      continue;
+    }
+
+    const idempotencyKey =
+      item.idempotencyKey ||
+      [
+        "wallet-withdrawal",
+        withdrawalRequest.withdrawalId,
+        item.tapChargeId,
+        String(item._id),
+      ].join(":");
+
+    try {
+      const { refund } = await createTapRefund({
+        chargeId: item.tapChargeId,
+        amount: item.amount,
+        currency: item.currency || withdrawalRequest.currency || getWalletCurrency(),
+        reason: "Wallet withdrawal refund",
+        metadata: {
+          withdrawalId: withdrawalRequest.withdrawalId,
+          withdrawalRequestId: String(withdrawalRequest._id),
+          walletId: String(withdrawalRequest.wallet),
+          userId: String(withdrawalRequest.user),
+          sourceId: item.source ? String(item.source) : "",
+        },
+        idempotencyKey,
+      });
+
+      item.tapRefundId = refund.id || item.tapRefundId || "";
+      item.status = isTapRefundSuccessful(refund) ? "SUCCEEDED" : "PROCESSING";
+      item.idempotencyKey = idempotencyKey;
+      item.failureReason = "";
+      item.providerResponse = refund;
+      item.processedAt = new Date();
+      nextRefundItems.push(item);
+    } catch (error) {
+      item.status = "FAILED";
+      item.idempotencyKey = idempotencyKey;
+      item.failureReason = error.message || "Tap refund failed";
+      item.processedAt = new Date();
+      nextRefundItems.push(item);
+    }
+  }
+
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const lockedWithdrawal = await WalletWithdrawalRequest.findById(
+      withdrawalRequest._id,
+    ).session(session);
+    const wallet = await Wallet.findById(withdrawalRequest.wallet).session(session);
+
+    if (!lockedWithdrawal || !wallet) {
+      throw ApiError(404, "Withdrawal request or wallet not found");
+    }
+
+    lockedWithdrawal.refundItems = nextRefundItems;
+
+    const succeededItems = nextRefundItems.filter(
+      (item) => item.status === "SUCCEEDED",
+    );
+    const failedItems = nextRefundItems.filter((item) => item.status === "FAILED");
+    const processingItems = nextRefundItems.filter(
+      (item) => item.status === "PROCESSING",
+    );
+    const completedAmount = roundMoney(
+      succeededItems.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+    );
+    const failedAmount = roundMoney(
+      failedItems.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+    );
+
+    if (completedAmount > 0) {
+      await consumeWithdrawalSourceAllocations({
+        allocations: succeededItems.map((item) => ({
+          source: item.source,
+          tapChargeId: item.tapChargeId,
+          amount: item.amount,
+          currency: item.currency,
+        })),
+        session,
+      });
+      wallet.holdBalance = roundMoney(
+        Math.max(0, wallet.holdBalance - completedAmount),
+      );
+      wallet.totalDebited = roundMoney(wallet.totalDebited + completedAmount);
+      wallet.totalWithdrawn = roundMoney(wallet.totalWithdrawn + completedAmount);
+    }
+
+    const returnedAmount = await returnFailedWithdrawalAmount({
+      withdrawalRequest: lockedWithdrawal,
+      wallet,
+      failedItems,
+      session,
+    });
+
+    lockedWithdrawal.completedAmount = completedAmount;
+    lockedWithdrawal.failedAmount = failedAmount;
+    lockedWithdrawal.returnedAmount = returnedAmount;
+    lockedWithdrawal.paymentReference = nextRefundItems
+      .map((item) => item.tapRefundId)
+      .filter(Boolean)
+      .join(",");
+
+    if (processingItems.length) {
+      lockedWithdrawal.status =
+        completedAmount > 0 || failedAmount > 0 ? "PARTIALLY_COMPLETED" : "PROCESSING";
+    } else if (failedAmount > 0 && completedAmount > 0) {
+      lockedWithdrawal.status = "PARTIALLY_COMPLETED";
+    } else if (failedAmount > 0) {
+      lockedWithdrawal.status = "FAILED";
+    } else {
+      lockedWithdrawal.status = "COMPLETED";
+      lockedWithdrawal.paidBy = adminId;
+      lockedWithdrawal.paidAt = new Date();
+    }
+
+    await wallet.save({ session });
+    await lockedWithdrawal.save({ session });
+    await WalletTransaction.findByIdAndUpdate(
+      lockedWithdrawal.transaction,
+      {
+        status: lockedWithdrawal.status,
+        balanceAfter: wallet.balance,
+        metadata: {
+          refundMethod: "TAP_ORIGINAL_PAYMENT_METHOD",
+          refundItems: nextRefundItems.map((item) => ({
+            tapChargeId: item.tapChargeId,
+            tapRefundId: item.tapRefundId,
+            amount: item.amount,
+            currency: item.currency,
+            status: item.status,
+          })),
+        },
+      },
+      { session },
+    );
+
+    await session.commitTransaction();
+
+    await notifySafely(
+      () => sendWithdrawalStatusNotification({ withdrawalId: lockedWithdrawal._id }),
+      `notification:wallet:withdrawal-${lockedWithdrawal.status.toLowerCase()}`
+    );
+
+    return lockedWithdrawal;
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
 };
 
 export const rejectWithdrawalRequestService = async ({
@@ -1011,8 +1625,8 @@ export const rejectWithdrawalRequestService = async ({
       throw ApiError(404, "Withdrawal request not found");
     }
 
-    if (!["PENDING", "APPROVED"].includes(withdrawalRequest.status)) {
-      throw ApiError(400, "Only pending or approved withdrawal requests can be rejected");
+    if (withdrawalRequest.status !== "PENDING") {
+      throw ApiError(400, "Only pending withdrawal requests can be rejected");
     }
 
     const wallet = await Wallet.findById(withdrawalRequest.wallet).session(session);
@@ -1025,6 +1639,17 @@ export const rejectWithdrawalRequestService = async ({
       Math.max(0, wallet.holdBalance - withdrawalRequest.amount),
     );
     wallet.balance = roundMoney(wallet.balance + withdrawalRequest.amount);
+
+    await restoreWalletRefundSourceAllocations({
+      allocations: withdrawalRequest.refundItems.map((item) => ({
+        source: item.source,
+        tapChargeId: item.tapChargeId,
+        amount: item.amount,
+        currency: item.currency,
+      })),
+      mode: "hold",
+      session,
+    });
 
     await wallet.save({ session });
 
@@ -1045,6 +1670,7 @@ export const rejectWithdrawalRequestService = async ({
           user: withdrawalRequest.user,
           type: "WITHDRAWAL_REJECTED",
           direction: "CREDIT",
+          currency: withdrawalRequest.currency || getWalletCurrency(),
           amount: withdrawalRequest.amount,
           netAmount: withdrawalRequest.amount,
           balanceAfter: wallet.balance,
@@ -1086,6 +1712,13 @@ export const markWithdrawalRequestPaidService = async ({
   paymentReference = "",
   adminNote = "",
 }) => {
+  throw ApiError(
+    400,
+    "Manual withdrawal payout is disabled. Confirm withdrawal to process Tap refunds to original payment methods.",
+  );
+
+  // Legacy payout code is intentionally unreachable and kept only to avoid
+  // changing old imports/routes until the admin UI fully stops calling it.
   const session = await mongoose.startSession();
 
   try {
@@ -1150,6 +1783,156 @@ export const markWithdrawalRequestPaidService = async ({
     );
 
     return withdrawalRequest;
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
+export const processTapRefundWebhookService = async (payload = {}) => {
+  const refundId = payload.id || payload.refund?.id || "";
+  const refundStatus = String(payload.status || payload.refund?.status || "")
+    .trim()
+    .toUpperCase();
+
+  if (!refundId) {
+    return null;
+  }
+
+  const withdrawalRequest = await WalletWithdrawalRequest.findOne({
+    "refundItems.tapRefundId": refundId,
+  });
+
+  if (!withdrawalRequest) {
+    return null;
+  }
+
+  const item = withdrawalRequest.refundItems.find(
+    (refundItem) => refundItem.tapRefundId === refundId,
+  );
+
+  if (!item || ["SUCCEEDED", "FAILED"].includes(item.status)) {
+    return withdrawalRequest;
+  }
+
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const lockedWithdrawal = await WalletWithdrawalRequest.findById(
+      withdrawalRequest._id,
+    ).session(session);
+    const wallet = await Wallet.findById(withdrawalRequest.wallet).session(session);
+
+    if (!lockedWithdrawal || !wallet) {
+      throw ApiError(404, "Withdrawal request or wallet not found");
+    }
+
+    const lockedItem = lockedWithdrawal.refundItems.find(
+      (refundItem) => refundItem.tapRefundId === refundId,
+    );
+
+    if (!lockedItem || ["SUCCEEDED", "FAILED"].includes(lockedItem.status)) {
+      await session.commitTransaction();
+      return lockedWithdrawal;
+    }
+
+    if (["REFUNDED", "SUCCESS", "SUCCEEDED", "COMPLETED"].includes(refundStatus)) {
+      lockedItem.status = "SUCCEEDED";
+      lockedItem.failureReason = "";
+      lockedItem.providerResponse = payload;
+      lockedItem.processedAt = new Date();
+
+      await consumeWithdrawalSourceAllocations({
+        allocations: [
+          {
+            source: lockedItem.source,
+            tapChargeId: lockedItem.tapChargeId,
+            amount: lockedItem.amount,
+            currency: lockedItem.currency,
+          },
+        ],
+        session,
+      });
+
+      wallet.holdBalance = roundMoney(
+        Math.max(0, wallet.holdBalance - lockedItem.amount),
+      );
+      wallet.totalDebited = roundMoney(wallet.totalDebited + lockedItem.amount);
+      wallet.totalWithdrawn = roundMoney(
+        wallet.totalWithdrawn + lockedItem.amount,
+      );
+    } else if (["FAILED", "DECLINED", "CANCELLED", "REJECTED"].includes(refundStatus)) {
+      lockedItem.status = "FAILED";
+      lockedItem.failureReason =
+        payload.response?.message || payload.message || "Tap refund failed";
+      lockedItem.providerResponse = payload;
+      lockedItem.processedAt = new Date();
+
+      await returnFailedWithdrawalAmount({
+        withdrawalRequest: lockedWithdrawal,
+        wallet,
+        failedItems: [lockedItem],
+        session,
+      });
+    }
+
+    const succeededItems = lockedWithdrawal.refundItems.filter(
+      (refundItem) => refundItem.status === "SUCCEEDED",
+    );
+    const failedItems = lockedWithdrawal.refundItems.filter(
+      (refundItem) => refundItem.status === "FAILED",
+    );
+    const processingItems = lockedWithdrawal.refundItems.filter((refundItem) =>
+      ["PENDING", "PROCESSING"].includes(refundItem.status),
+    );
+
+    lockedWithdrawal.completedAmount = roundMoney(
+      succeededItems.reduce((sum, refundItem) => sum + refundItem.amount, 0),
+    );
+    lockedWithdrawal.failedAmount = roundMoney(
+      failedItems.reduce((sum, refundItem) => sum + refundItem.amount, 0),
+    );
+    lockedWithdrawal.returnedAmount = lockedWithdrawal.failedAmount;
+
+    if (processingItems.length) {
+      lockedWithdrawal.status =
+        lockedWithdrawal.completedAmount > 0 || lockedWithdrawal.failedAmount > 0
+          ? "PARTIALLY_COMPLETED"
+          : "PROCESSING";
+    } else if (lockedWithdrawal.failedAmount > 0 && lockedWithdrawal.completedAmount > 0) {
+      lockedWithdrawal.status = "PARTIALLY_COMPLETED";
+    } else if (lockedWithdrawal.failedAmount > 0) {
+      lockedWithdrawal.status = "FAILED";
+    } else {
+      lockedWithdrawal.status = "COMPLETED";
+      lockedWithdrawal.paidAt = lockedWithdrawal.paidAt || new Date();
+    }
+
+    await wallet.save({ session });
+    await lockedWithdrawal.save({ session });
+    await WalletTransaction.findByIdAndUpdate(
+      lockedWithdrawal.transaction,
+      {
+        status: lockedWithdrawal.status,
+        balanceAfter: wallet.balance,
+      },
+      { session },
+    );
+
+    await session.commitTransaction();
+
+    if (!processingItems.length) {
+      await notifySafely(
+        () => sendWithdrawalStatusNotification({ withdrawalId: lockedWithdrawal._id }),
+        `notification:wallet:withdrawal-webhook-${lockedWithdrawal.status.toLowerCase()}`
+      );
+    }
+
+    return lockedWithdrawal;
   } catch (error) {
     await session.abortTransaction();
     throw error;

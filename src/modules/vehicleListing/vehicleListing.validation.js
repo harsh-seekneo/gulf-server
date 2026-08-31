@@ -224,6 +224,7 @@ export const step9Schema = Joi.object({
     "any.required": "Price is required",
     "number.min": "Price cannot be negative",
   }),
+  currency: Joi.string().trim().uppercase().length(3).allow("", null),
   isNegotiable: Joi.boolean().default(false),
 });
 

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
 const MONEY_DECIMAL_PLACES = 3;
+const WALLET_CURRENCY = "BHD";
 
 const moneyField = {
   type: Number,
@@ -23,7 +24,7 @@ const walletSchema = new mongoose.Schema(
       type: String,
       trim: true,
       uppercase: true,
-      default: "AED",
+      default: WALLET_CURRENCY,
     },
 
     balance: moneyField,
@@ -83,6 +84,13 @@ const walletTransactionSchema = new mongoose.Schema(
       required: true,
     },
 
+    currency: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: WALLET_CURRENCY,
+    },
+
     amount: {
       ...moneyField,
       required: true,
@@ -94,7 +102,15 @@ const walletTransactionSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["PENDING", "COMPLETED", "REJECTED", "CANCELLED"],
+      enum: [
+        "PENDING",
+        "PROCESSING",
+        "COMPLETED",
+        "PARTIALLY_COMPLETED",
+        "FAILED",
+        "REJECTED",
+        "CANCELLED",
+      ],
       default: "COMPLETED",
     },
 
@@ -185,6 +201,13 @@ const withdrawalRequestSchema = new mongoose.Schema(
       required: true,
     },
 
+    currency: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: WALLET_CURRENCY,
+    },
+
     feeRate: {
       type: Number,
       min: 0,
@@ -194,6 +217,9 @@ const withdrawalRequestSchema = new mongoose.Schema(
 
     feeAmount: moneyField,
     netAmount: moneyField,
+    completedAmount: moneyField,
+    failedAmount: moneyField,
+    returnedAmount: moneyField,
 
     payoutMethod: {
       type: String,
@@ -236,8 +262,72 @@ const withdrawalRequestSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["PENDING", "APPROVED", "REJECTED", "PAID", "CANCELLED"],
+      enum: [
+        "PENDING",
+        "PROCESSING",
+        "COMPLETED",
+        "PARTIALLY_COMPLETED",
+        "FAILED",
+        "APPROVED",
+        "REJECTED",
+        "PAID",
+        "CANCELLED",
+      ],
       default: "PENDING",
+    },
+
+    refundItems: {
+      type: [
+        {
+          source: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "WalletRefundSource",
+            default: null,
+          },
+          tapChargeId: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          tapRefundId: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          amount: moneyField,
+          currency: {
+            type: String,
+            trim: true,
+            uppercase: true,
+            default: WALLET_CURRENCY,
+          },
+          status: {
+            type: String,
+            enum: ["PENDING", "PROCESSING", "SUCCEEDED", "FAILED"],
+            default: "PENDING",
+          },
+          idempotencyKey: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          failureReason: {
+            type: String,
+            trim: true,
+            maxlength: 1000,
+            default: "",
+          },
+          providerResponse: {
+            type: mongoose.Schema.Types.Mixed,
+            default: {},
+          },
+          processedAt: {
+            type: Date,
+            default: null,
+          },
+        },
+      ],
+      default: [],
     },
 
     adminNote: {
@@ -290,6 +380,86 @@ const withdrawalRequestSchema = new mongoose.Schema(
 withdrawalRequestSchema.index({ user: 1, createdAt: -1 });
 withdrawalRequestSchema.index({ status: 1, createdAt: -1 });
 
+const walletRefundSourceSchema = new mongoose.Schema(
+  {
+    wallet: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Wallet",
+      required: true,
+      index: true,
+    },
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
+    sourceTransaction: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "WalletTransaction",
+      default: null,
+      index: true,
+    },
+    advertisement: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Advertisement",
+      default: null,
+      index: true,
+    },
+    paymentIntent: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PaymentIntent",
+      default: null,
+      index: true,
+    },
+    tapChargeId: {
+      type: String,
+      trim: true,
+      required: true,
+      index: true,
+    },
+    currency: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: WALLET_CURRENCY,
+    },
+    amount: {
+      ...moneyField,
+      required: true,
+    },
+    availableAmount: moneyField,
+    heldAmount: moneyField,
+    refundedAmount: moneyField,
+    status: {
+      type: String,
+      enum: ["ACTIVE", "EXHAUSTED"],
+      default: "ACTIVE",
+      index: true,
+    },
+    metadata: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+  },
+  {
+    timestamps: true,
+    versionKey: false,
+  },
+);
+
+walletRefundSourceSchema.index({ user: 1, currency: 1, status: 1, createdAt: 1 });
+walletRefundSourceSchema.index(
+  { sourceTransaction: 1, tapChargeId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      sourceTransaction: { $type: "objectId" },
+      tapChargeId: { $type: "string" },
+    },
+  },
+);
+
 export const Wallet = mongoose.model("Wallet", walletSchema);
 export const WalletTransaction = mongoose.model(
   "WalletTransaction",
@@ -298,6 +468,10 @@ export const WalletTransaction = mongoose.model(
 export const WalletWithdrawalRequest = mongoose.model(
   "WalletWithdrawalRequest",
   withdrawalRequestSchema,
+);
+export const WalletRefundSource = mongoose.model(
+  "WalletRefundSource",
+  walletRefundSourceSchema,
 );
 
 export default Wallet;

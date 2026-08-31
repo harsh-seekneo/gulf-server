@@ -11,6 +11,59 @@ const objectId = Joi.string()
   })
   .messages({ "objectId.invalid": "{{#label}} is invalid" });
 
+const PHONE_LENGTH_RULES = {
+  "+973": { exact: 8 },
+  "+966": { exact: 9 },
+  "+971": { exact: 9 },
+  "+965": { exact: 8 },
+  "+974": { exact: 8 },
+  "+968": { exact: 8 },
+  "+91": { exact: 10 },
+  "+92": { exact: 10 },
+  "+880": { exact: 10 },
+  "+977": { exact: 10 },
+  "+63": { exact: 10 },
+  "+20": { exact: 10 },
+  "+962": { exact: 9 },
+  "+961": { min: 7, max: 8 },
+  "+90": { exact: 10 },
+  "+44": { exact: 10 },
+  "+1": { exact: 10 },
+  "+61": { exact: 9 },
+};
+
+const normalizePhoneContact = (value) => {
+  const match = String(value || "").trim().match(/^(\+\d{1,4})\s*(\d{0,15})$/);
+  if (!match) return String(value || "").trim();
+  return `${match[1]} ${match[2]}`.trim();
+};
+
+const phoneContact = (label) =>
+  Joi.string()
+    .trim()
+    .max(40)
+    .custom((value, helpers) => {
+      const normalized = normalizePhoneContact(value);
+      const match = normalized.match(/^(\+\d{1,4})\s+(\d+)$/);
+
+      if (!match) return helpers.message(`${label} must include a valid country code`);
+
+      const [, dialCode, phone] = match;
+      const rule = PHONE_LENGTH_RULES[dialCode];
+
+      if (!rule && (phone.length < 6 || phone.length > 15)) {
+        return helpers.message(`${label} must include 6 to 15 digits for ${dialCode}`);
+      }
+      if (rule?.exact && phone.length !== rule.exact) {
+        return helpers.message(`${label} must be ${rule.exact} digits for ${dialCode}`);
+      }
+      if (rule?.min && (phone.length < rule.min || phone.length > rule.max)) {
+        return helpers.message(`${label} must be ${rule.min} to ${rule.max} digits for ${dialCode}`);
+      }
+
+      return normalized;
+    });
+
 export const listingIdParamSchema = Joi.object({
   listingId: objectId.required().messages({
     "any.required": "Listing id is required",
@@ -91,7 +144,7 @@ export const updateReportStatusSchema = Joi.object({
 export const createListingByAdminSchema = Joi.object({
   category: objectId.required().messages({ "any.required": "Category is required" }),
   listingType: Joi.string().valid("SALE", "RENT").required(),
-  condition: Joi.string().valid("NEW", "USED", "CERTIFIED").required(),
+  condition: Joi.string().valid("NEW", "USED", "CERTIFIED").allow("", null),
 
   vehicleInfo: Joi.object({
     title: Joi.string().trim().required(),
@@ -107,6 +160,11 @@ export const createListingByAdminSchema = Joi.object({
     exteriorColor: Joi.string().trim().allow("", null),
     interiorColor: Joi.string().trim().allow("", null),
     vinNumber: Joi.string().trim().uppercase().length(17).allow("", null),
+    sellerName: Joi.string().trim().max(150).required(),
+    mobileNumber: phoneContact("Mobile number").required(),
+    whatsappNumber: phoneContact("WhatsApp number").required(),
+    whatsappAvailable: Joi.boolean(),
+    contactEmail: Joi.string().trim().email().required(),
   })
     .unknown(true)
     .required(),

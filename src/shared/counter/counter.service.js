@@ -9,7 +9,8 @@ import Counter from "./counter.model.js";
  * getNextSequence("ORDER")   => 1
  */
 export const getNextSequence = async (
-  key
+  key,
+  { session = null } = {}
 ) => {
   const normalizedKey = String(key || "")
     .trim()
@@ -21,7 +22,7 @@ export const getNextSequence = async (
     );
   }
 
-  const counter = await Counter.findOneAndUpdate(
+  const query = Counter.findOneAndUpdate(
     {
       key: normalizedKey,
     },
@@ -35,7 +36,67 @@ export const getNextSequence = async (
       upsert: true,
       setDefaultsOnInsert: true,
     }
-  ).lean();
+  );
+
+  if (session) {
+    query.session(session);
+  }
+
+  const counter = await query.lean();
+
+  return counter.sequence;
+};
+
+/**
+ * Raises a counter to a minimum value without incrementing it.
+ * Useful before migrating an existing sequential id onto Counter.
+ */
+export const ensureSequenceAtLeast = async (
+  key,
+  sequence,
+  { session = null } = {}
+) => {
+  const normalizedKey = String(key || "")
+    .trim()
+    .toUpperCase();
+  const normalizedSequence = Number(sequence);
+
+  if (!normalizedKey) {
+    throw new Error(
+      "Counter key is required"
+    );
+  }
+
+  if (
+    !Number.isInteger(normalizedSequence) ||
+    normalizedSequence < 0
+  ) {
+    throw new Error(
+      "Counter sequence must be a non-negative integer"
+    );
+  }
+
+  const query = Counter.findOneAndUpdate(
+    {
+      key: normalizedKey,
+    },
+    {
+      $max: {
+        sequence: normalizedSequence,
+      },
+    },
+    {
+      new: true,
+      upsert: true,
+      setDefaultsOnInsert: true,
+    }
+  );
+
+  if (session) {
+    query.session(session);
+  }
+
+  const counter = await query.lean();
 
   return counter.sequence;
 };

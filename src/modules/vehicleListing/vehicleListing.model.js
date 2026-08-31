@@ -30,9 +30,12 @@ const vehicleInfoSchema = new Schema(
     description: { type: String, trim: true, default: null },
     images360: { type: [{ url: String, key: String }], default: [] },
     companyName: { type: String, trim: true, default: null },
+    sellerName: { type: String, trim: true, default: null },
     hasLoanOption: { type: Boolean, default: false },
-    sellerType: { type: String, enum: ["Individual", "Business"], default: null },
     googleMapLink: { type: String, trim: true, default: null },
+    mobileNumber: { type: String, trim: true, default: null },
+    whatsappNumber: { type: String, trim: true, default: null },
+    whatsappAvailable: { type: Boolean, default: false },
     contactEmail: { type: String, trim: true, lowercase: true, default: null },
     mileageMetric: { type: String, enum: ["KM", "ENGINE_HOURS"], default: "KM" },
     // Special Number — plate-specific fields
@@ -81,7 +84,7 @@ const specsSchema = new Schema(
     payloadCapacity: { type: String, trim: true, default: null },
     grossVehicleWeight: { type: String, trim: true, default: null },
     fuelTankCapacity: { type: String, trim: true, default: null },
-    seatingCapacity: { type: Number, default: null },
+    seatingCapacity: { type: String, trim: true, default: null },
     insuranceValid: { type: Boolean, default: null },
     engineCapacity: { type: String, trim: true, default: null },
     enginePowerHp: { type: String, trim: true, default: null },
@@ -97,7 +100,7 @@ const specsSchema = new Schema(
     coolingSystem: { type: String, trim: true, default: null },
     weight: { type: Number, default: null },
     registrationCountry: { type: String, trim: true, default: null },
-    numberOfOwners: { type: Number, default: null },
+    numberOfOwners: { type: String, trim: true, default: null },
     torque: { type: String, trim: true, default: null },
     seatHeight: { type: String, trim: true, default: null },
     maxLiftingHeight: { type: String, trim: true, default: null },
@@ -111,6 +114,7 @@ const specsSchema = new Schema(
 
 const featuresSchema = new Schema(
   {
+    features: { type: [String], default: [] },
     comfort: { type: [String], default: [] },
     safety: { type: [String], default: [] },
     exterior: { type: [String], default: [] },
@@ -121,7 +125,7 @@ const featuresSchema = new Schema(
     plateBenefits: { type: [String], default: [] },
     registrationFeatures: { type: [String], default: [] },
   },
-  { _id: false }
+  { _id: false, strict: false }
 );
 
 const mediaSchema = new Schema(

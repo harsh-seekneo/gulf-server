@@ -27,6 +27,58 @@ const CAR_SERVICE_HISTORY = ["Full", "Partial", "None"];
 const CAR_WARRANTY = ["Manufacturer", "Dealer", "Extended", "None"];
 const CAR_PAINT_CONDITION = ["Yes", "Partial", "No"];
 const CAR_AVAILABILITY = ["Available", "Reserved"];
+const PHONE_LENGTH_RULES = {
+  "+973": { exact: 8 },
+  "+966": { exact: 9 },
+  "+971": { exact: 9 },
+  "+965": { exact: 8 },
+  "+974": { exact: 8 },
+  "+968": { exact: 8 },
+  "+91": { exact: 10 },
+  "+92": { exact: 10 },
+  "+880": { exact: 10 },
+  "+977": { exact: 10 },
+  "+63": { exact: 10 },
+  "+20": { exact: 10 },
+  "+962": { exact: 9 },
+  "+961": { min: 7, max: 8 },
+  "+90": { exact: 10 },
+  "+44": { exact: 10 },
+  "+1": { exact: 10 },
+  "+61": { exact: 9 },
+};
+
+const normalizePhoneContact = (value) => {
+  const match = String(value || "").trim().match(/^(\+\d{1,4})\s*(\d{0,15})$/);
+  if (!match) return String(value || "").trim();
+  return `${match[1]} ${match[2]}`.trim();
+};
+
+const phoneContact = (label) =>
+  Joi.string()
+    .trim()
+    .max(40)
+    .custom((value, helpers) => {
+      const normalized = normalizePhoneContact(value);
+      const match = normalized.match(/^(\+\d{1,4})\s+(\d+)$/);
+
+      if (!match) return helpers.message(`${label} must include a valid country code`);
+
+      const [, dialCode, phone] = match;
+      const rule = PHONE_LENGTH_RULES[dialCode];
+
+      if (!rule && (phone.length < 6 || phone.length > 15)) {
+        return helpers.message(`${label} must include 6 to 15 digits for ${dialCode}`);
+      }
+      if (rule?.exact && phone.length !== rule.exact) {
+        return helpers.message(`${label} must be ${rule.exact} digits for ${dialCode}`);
+      }
+      if (rule?.min && (phone.length < rule.min || phone.length > rule.max)) {
+        return helpers.message(`${label} must be ${rule.min} to ${rule.max} digits for ${dialCode}`);
+      }
+
+      return normalized;
+    });
 
 export const vehicleListingIdParamSchema = Joi.object({
   listingId: objectId.required().messages({
@@ -118,12 +170,8 @@ export const step4Schema = Joi.object({
       "number.min": "Manufacturing year must be 1980 or later",
     }),
   bodyType: Joi.string().trim().allow("", null),
-  fuelType: Joi.string().trim().valid(...CAR_FUEL_TYPES).allow("", null).messages({
-    "any.only": "Invalid fuel type",
-  }),
-  transmission: Joi.string().trim().valid(...CAR_TRANSMISSIONS).allow("", null).messages({
-    "any.only": "Invalid transmission type",
-  }),
+  fuelType: Joi.string().trim().allow("", null),
+  transmission: Joi.string().trim().allow("", null),
   engineCapacity: Joi.string().trim().max(20).allow("", null),
   mileage: Joi.number().integer().min(0).max(2000000).messages({
     "number.min": "Mileage cannot be negative",
@@ -143,11 +191,14 @@ export const step4Schema = Joi.object({
   registrationCountry: Joi.string().trim().allow("", null),
   description: Joi.string().trim().max(2000).allow("", null),
   companyName: Joi.string().trim().max(150).allow("", null),
+  sellerName: Joi.string().trim().max(150).allow("", null),
   hasLoanOption: Joi.boolean(),
-  sellerType: Joi.string().valid("Individual", "Business").allow("", null),
   googleMapLink: Joi.string().trim().uri().allow("", null).messages({
     "string.uri": "Please enter a valid URL",
   }),
+  mobileNumber: phoneContact("Mobile number").allow("", null),
+  whatsappNumber: phoneContact("WhatsApp number").allow("", null),
+  whatsappAvailable: Joi.boolean(),
   contactEmail: Joi.string().trim().email().allow("", null).messages({
     "string.email": "Please enter a valid email address",
   }),
@@ -186,7 +237,7 @@ export const step5Schema = Joi.object({
   maxLiftingHeight: Joi.number().min(0).allow(null),
   hasWarrantyAvailable: Joi.boolean().allow(null),
   registrationNumber: Joi.string().trim().max(30).allow("", null),
-  previousOwners: Joi.string().valid(...CAR_OWNERS).allow("", null),
+  previousOwners: Joi.string().trim().allow("", null),
   serviceHistory: Joi.string().valid(...CAR_SERVICE_HISTORY).allow("", null),
   accidentHistory: Joi.string().valid(...CAR_ACCIDENT_HISTORY).allow("", null),
   warranty: Joi.string().valid(...CAR_WARRANTY).allow("", null),

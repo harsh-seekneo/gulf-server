@@ -86,6 +86,21 @@ const dealerSchema = new mongoose.Schema(
         default: "",
       },
 
+      vehicleCategories: {
+        type: [String],
+        default: [],
+      },
+
+      vehicleBrands: {
+        type: [String],
+        default: [],
+      },
+
+      businessType: {
+        type: String,
+        default: "",
+      },
+
       description: {
         type: String,
         default: "",

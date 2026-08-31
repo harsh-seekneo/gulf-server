@@ -1009,6 +1009,15 @@ export const getProfile = async (userId) => {
     category:
       dealer.business?.category || "",
 
+    businessType:
+      dealer.business?.businessType || "",
+
+    vehicleCategories:
+      dealer.business?.vehicleCategories || [],
+
+    vehicleBrands:
+      dealer.business?.vehicleBrands || [],
+
     description:
       dealer.business?.description || "",
 
@@ -1158,6 +1167,9 @@ export const updateProfile = async (userId, payload) => {
     ...(!isApprovedDealer(dealer) &&
       payload.phone !== undefined && { phone: payload.phone }),
     ...(payload.category !== undefined && { category: payload.category }),
+    ...(payload.businessType !== undefined && { businessType: payload.businessType }),
+    ...(payload.vehicleCategories !== undefined && { vehicleCategories: payload.vehicleCategories }),
+    ...(payload.vehicleBrands !== undefined && { vehicleBrands: payload.vehicleBrands }),
     ...(payload.description !== undefined && { description: payload.description }),
     ...(payload.email !== undefined && { email: payload.email }),
     ...(payload.whatsapp !== undefined && { whatsapp: payload.whatsapp }),

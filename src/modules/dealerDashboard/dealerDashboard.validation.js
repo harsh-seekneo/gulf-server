@@ -139,7 +139,6 @@ export const step4Schema = Joi.object({
   description: Joi.string().trim().max(2000).allow("", null),
   companyName: Joi.string().trim().max(150).allow("", null),
   hasLoanOption: Joi.boolean(),
-  sellerType: Joi.string().valid("Individual", "Business").allow("", null),
   googleMapLink: Joi.string().trim().uri().allow("", null).messages({
     "string.uri": "Please enter a valid URL",
   }),

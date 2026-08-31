@@ -3239,7 +3239,11 @@ const stepFieldMap = {
   },
   4: (listing, data) => {
     const existing = listing.vehicleInfo ? listing.vehicleInfo.toObject() : {};
-    listing.vehicleInfo = { ...existing, ...data };
+    const nextVehicleInfo = { ...existing, ...data };
+    if (nextVehicleInfo.whatsappAvailable) {
+      nextVehicleInfo.whatsappNumber = nextVehicleInfo.mobileNumber;
+    }
+    listing.vehicleInfo = nextVehicleInfo;
     listing.markModified("vehicleInfo");
   },
   5: (listing, data) => {
@@ -3928,6 +3932,10 @@ export const submitListingService = async (listingId, userId) => {
       ],
       [listing.vehicleInfo?.title, "Vehicle title is required"],
       ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
+      [listing.vehicleInfo?.sellerName, "Seller name is required"],
+      [listing.vehicleInfo?.mobileNumber, "Mobile number is required"],
+      [listing.vehicleInfo?.whatsappNumber, "WhatsApp number is required"],
+      [listing.vehicleInfo?.contactEmail, "Contact email is required"],
       [listing.pricing?.price, "Price is required"],
       [listing.location?.country, "Location is required"],
       [listing.media?.featuredImage, "Featured image is required"],
@@ -4209,6 +4217,9 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
     ? subscription.activeListingCountSnapshot
     : pendingPlan.activeListingCount;
   const alreadyUsed = subscription ? subscription.listingsUsed : 0;
+  const planName = subscription
+    ? subscription.planNameSnapshot
+    : pendingPlan.planName;
 
   const remaining =
     isExpired || subscription?.status === "EXHAUSTED"
@@ -4221,6 +4232,7 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
     subscription,
     pendingPlan,
     maxListings,
+    planName,
     alreadyUsed,
     draftCount: reservedCount,
     reservedCount,
@@ -4278,6 +4290,7 @@ export const getBulkSessionListingsService = async (userId, subscriptionId) => {
         owner: new mongoose.Types.ObjectId(userId),
         subscriptionUsed: new mongoose.Types.ObjectId(subscriptionId),
         isBulkListing: true,
+        status: "DRAFT",
         isDeleted: false,
       },
     },
@@ -4354,6 +4367,7 @@ export const getBulkSessionListingsService = async (userId, subscriptionId) => {
   return {
     listings,
     maxListings: quotaInfo.maxListings,
+    planName: quotaInfo.planName,
     alreadyUsed: quotaInfo.alreadyUsed,
     draftCount: quotaInfo.draftCount,
     reservedCount: quotaInfo.reservedCount,

@@ -835,7 +835,9 @@ export const createListingByAdminService = async (adminId, payload) => {
     listingType: payload.listingType,
     condition: payload.condition,
 
-    vehicleInfo: payload.vehicleInfo || {},
+    vehicleInfo: payload.vehicleInfo?.whatsappAvailable
+      ? { ...payload.vehicleInfo, whatsappNumber: payload.vehicleInfo.mobileNumber }
+      : payload.vehicleInfo || {},
     specs: payload.specs || {},
     features: payload.features || {},
     media: payload.media || {},

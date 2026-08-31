@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import ApiError from "../../utils/ApiError.js";
 import Advertisement from "../advertisement/advertisement.model.js";
 import Dealer from "../dealer/dealer.model.js";
+import { generateDealerApplicationId } from "../dealer/dealerApplicationId.service.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
@@ -1087,29 +1088,6 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
   } finally {
     session.endSession();
   }
-};
-
-const generateDealerApplicationId = async ({ session = null } = {}) => {
-  const lastDealer = await Dealer.findOne({
-    appId: {
-      $exists: true,
-      $ne: null,
-    },
-  })
-    .sort({ createdAt: -1 })
-    .session(session);
-
-  let nextNumber = 3001;
-
-  if (lastDealer?.appId) {
-    const lastNumber = Number(lastDealer.appId.replace("APP-", ""));
-
-    if (!Number.isNaN(lastNumber)) {
-      nextNumber = lastNumber + 1;
-    }
-  }
-
-  return `APP-${nextNumber}`;
 };
 
 const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null }) => {

@@ -214,6 +214,118 @@ const getJoinedPublicVisibleListingMatch = (now = new Date()) => ({
   ],
 });
 
+const firstNonEmptyExpression = (...values) =>
+  values.reduceRight(
+    (fallback, value) => ({
+      $let: {
+        vars: {
+          candidate: {
+            $trim: {
+              input: {
+                $toString: {
+                  $ifNull: [value, ""],
+                },
+              },
+            },
+          },
+        },
+        in: {
+          $cond: [{ $ne: ["$$candidate", ""] }, "$$candidate", fallback],
+        },
+      },
+    }),
+    "",
+  );
+
+const hasApprovedDealerExpression = (dealerIdExpression = "$owner.publicDealerId") => ({
+  $ne: [{ $ifNull: [dealerIdExpression, null] }, null],
+});
+
+const getApprovedDealerLookupStage = (ownerIdExpression, as = "publicDealerDetails") => ({
+  $lookup: {
+    from: "dealers",
+    let: { ownerUserId: ownerIdExpression },
+    as,
+    pipeline: [
+      {
+        $match: {
+          $expr: {
+            $and: [
+              { $eq: ["$user", "$$ownerUserId"] },
+              { $eq: ["$status", "APPROVED"] },
+              { $eq: ["$isPublished", true] },
+            ],
+          },
+        },
+      },
+      { $sort: { updatedAt: -1, createdAt: -1 } },
+      { $limit: 1 },
+      { $project: { _id: 1 } },
+    ],
+  },
+});
+
+const ownerWithApprovedDealerExpression = {
+  $mergeObjects: [
+    "$ownerDetails",
+    {
+      publicDealerId: { $first: "$publicDealerDetails._id" },
+    },
+  ],
+};
+
+const publicSellerNameExpression = {
+  $switch: {
+    branches: [
+      {
+        case: "$createdByAdmin",
+        then: "GulfInCart",
+      },
+      {
+        case: hasApprovedDealerExpression(),
+        then: firstNonEmptyExpression(
+          "$owner.dealerProfile.businessName",
+          "$vehicleInfo.companyName",
+          "$vehicleInfo.sellerName",
+          "$owner.fullName",
+          "Verified dealer",
+        ),
+      },
+    ],
+    default: firstNonEmptyExpression(
+      "$vehicleInfo.sellerName",
+      "$owner.fullName",
+      "Private seller",
+    ),
+  },
+};
+
+const recentViewedSellerNameExpression = {
+  $switch: {
+    branches: [
+      {
+        case: "$listing.createdByAdmin",
+        then: "GulfInCart",
+      },
+      {
+        case: hasApprovedDealerExpression({ $first: "$publicDealerDetails._id" }),
+        then: firstNonEmptyExpression(
+          { $first: "$owner.dealerProfile.businessName" },
+          "$listing.vehicleInfo.companyName",
+          "$listing.vehicleInfo.sellerName",
+          { $first: "$owner.fullName" },
+          "Verified dealer",
+        ),
+      },
+    ],
+    default: firstNonEmptyExpression(
+      "$listing.vehicleInfo.sellerName",
+      { $first: "$owner.fullName" },
+      "Private seller",
+    ),
+  },
+};
+
 const publicListingCardProject = {
   _id: 0,
   id: { $toString: "$_id" },
@@ -327,7 +439,7 @@ const publicListingCardProject = {
     $cond: [
       "$createdByAdmin",
       "admin",
-      { $cond: [{ $eq: ["$owner.accountType", "DEALER"] }, "dealer", "owner"] },
+      { $cond: [hasApprovedDealerExpression(), "dealer", "owner"] },
     ],
   },
   sellerId: {
@@ -337,17 +449,7 @@ const publicListingCardProject = {
       { $cond: ["$owner._id", { $toString: "$owner._id" }, null] },
     ],
   },
-  dealer: {
-    $ifNull: [
-      "$owner.dealerProfile.businessName",
-      {
-        $ifNull: [
-          "$owner.fullName",
-          { $cond: ["$createdByAdmin", "GulfInCart", "Private seller"] },
-        ],
-      },
-    ],
-  },
+  dealer: publicSellerNameExpression,
   image: {
     $ifNull: ["$media.featuredImage.url", { $first: "$media.images.url" }],
   },
@@ -1036,6 +1138,19 @@ export const mapPublicListing = (listing) => {
     Boolean(expiresAt && Number.isFinite(expiresAt.getTime()) && expiresAt <= new Date());
   const isSold = Boolean(listing.isSold);
   const unavailableReason = isSold ? "sold" : isExpired ? "expired" : "";
+  const hasApprovedDealer = Boolean(owner.dealerProfile?.dealer || owner.publicDealerId);
+  const sellerType = listing.createdByAdmin ? "admin" : hasApprovedDealer ? "dealer" : "owner";
+  const dealerProfile = owner.dealerProfile || {};
+  const sellerDisplayName =
+    sellerType === "admin"
+      ? "GulfInCart"
+      : sellerType === "dealer"
+        ? dealerProfile.businessName ||
+          vehicleInfo.companyName ||
+          vehicleInfo.sellerName ||
+          owner.fullName ||
+          "Verified dealer"
+        : vehicleInfo.sellerName || owner.fullName || "Private seller";
 
   return {
     id: String(listing._id),
@@ -1086,12 +1201,9 @@ export const mapPublicListing = (listing) => {
     isNegotiable: pricing.isNegotiable,
     location: [location.city, location.governorate, location.country].filter(Boolean).join(", "),
     country: location.country || "",
-    sellerType: listing.createdByAdmin ? "admin" : owner.accountType === "DEALER" ? "dealer" : "owner",
+    sellerType,
     sellerId: listing.createdByAdmin ? "gulfincart" : owner._id ? String(owner._id) : null,
-    dealer:
-      owner.dealerProfile?.businessName ||
-      owner.fullName ||
-      (listing.createdByAdmin ? "GulfInCart" : "Private seller"),
+    dealer: sellerDisplayName,
     image: featuredImage,
     views: listing.viewCount || 0,
     viewCount: listing.viewCount || 0,
@@ -1448,6 +1560,16 @@ const mapCompareVehicle = (listing) => {
   const specs = listing.specs || {};
   const owner = listing.owner || {};
   const dealerProfile = owner.dealerProfile || {};
+  const sellerDisplayName =
+    summary.sellerType === "admin"
+      ? "GulfInCart"
+      : summary.sellerType === "dealer"
+        ? dealerProfile.businessName ||
+          vehicleInfo.companyName ||
+          vehicleInfo.sellerName ||
+          owner.fullName ||
+          "Verified dealer"
+        : vehicleInfo.sellerName || owner.fullName || "Private seller";
 
   return {
     ...summary,
@@ -1463,12 +1585,9 @@ const mapCompareVehicle = (listing) => {
     },
     seller: {
       id: owner._id ? String(owner._id) : null,
-      name:
-        dealerProfile.businessName ||
-        owner.fullName ||
-        (listing.createdByAdmin ? "GulfInCart" : "Private seller"),
+      name: sellerDisplayName,
       type: summary.sellerType,
-      isVerified: dealerProfile.verificationStatus === "APPROVED",
+      isVerified: Boolean(dealerProfile.dealer || owner.publicDealerId),
     },
     quickSpecs: {
       year: vehicleInfo.manufacturingYear,
@@ -1811,7 +1930,7 @@ export const searchPublicListingsService = async (query, userId = null, language
     const sellerOr = [];
 
     if (sellerValues.includes("dealer")) {
-      sellerOr.push({ "owner.accountType": "DEALER" });
+      sellerOr.push({ "owner.publicDealerId": { $exists: true, $ne: null } });
       sellerOr.push({ createdByAdmin: true });
     }
 
@@ -1819,7 +1938,10 @@ export const searchPublicListingsService = async (query, userId = null, language
       sellerOr.push({
         createdByAdmin: { $ne: true },
         "owner._id": { $exists: true, $ne: null },
-        "owner.accountType": { $ne: "DEALER" },
+        $or: [
+          { "owner.publicDealerId": null },
+          { "owner.publicDealerId": { $exists: false } },
+        ],
       });
     }
 
@@ -1842,6 +1964,8 @@ export const searchPublicListingsService = async (query, userId = null, language
         { "location.city": searchRegex },
         { "vehicleInfo.brand.name": searchRegex },
         { "vehicleInfo.catalogModel.name": searchRegex },
+        { "vehicleInfo.sellerName": searchRegex },
+        { "vehicleInfo.companyName": searchRegex },
         { "owner.fullName": searchRegex },
         { "owner.dealerProfile.businessName": searchRegex },
       ],
@@ -1904,12 +2028,13 @@ export const searchPublicListingsService = async (query, userId = null, language
     { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
+    getApprovedDealerLookupStage("$ownerDetails._id"),
     {
       $set: {
         category: "$categoryDetails",
         "vehicleInfo.brand": "$brandDetails",
         "vehicleInfo.catalogModel": "$modelDetails",
-        owner: "$ownerDetails",
+        owner: ownerWithApprovedDealerExpression,
       },
     },
     ...getSavedLookupStages(userId),
@@ -2006,12 +2131,13 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}, l
     { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
+    getApprovedDealerLookupStage("$ownerDetails._id"),
     {
       $set: {
         category: "$categoryDetails",
         "vehicleInfo.brand": "$brandDetails",
         "vehicleInfo.catalogModel": "$modelDetails",
-        owner: "$ownerDetails",
+        owner: ownerWithApprovedDealerExpression,
       },
     },
     ...getSavedLookupStages(userId),
@@ -2121,12 +2247,13 @@ export const comparePublicListingsService = async (vehicleIds, userId = null, la
     { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
+    getApprovedDealerLookupStage("$ownerDetails._id"),
     {
       $set: {
         category: "$categoryDetails",
         "vehicleInfo.brand": "$brandDetails",
         "vehicleInfo.catalogModel": "$modelDetails",
-        owner: "$ownerDetails",
+        owner: ownerWithApprovedDealerExpression,
       },
     },
     ...getSavedLookupStages(userId),
@@ -2246,7 +2373,8 @@ export const getPublicSellerProfileService = async ({
   const publicDealer = !isPlatformSeller
     ? await Dealer.findOne({
         user: sellerObjectId,
-        status: { $nin: ["REJECTED", "BLOCKED"] },
+        status: "APPROVED",
+        isPublished: true,
       })
         .sort({ updatedAt: -1, createdAt: -1 })
         .lean()
@@ -2271,7 +2399,6 @@ export const getPublicSellerProfileService = async ({
   const baseMatch = {
     ...(isPlatformSeller ? { createdByAdmin: true } : { owner: sellerObjectId }),
     ...getPublicVisibleListingMatch(),
-    ...(getSelectedCountryFilter(query) || {}),
   };
 
   const match = { ...baseMatch };
@@ -2299,6 +2426,8 @@ export const getPublicSellerProfileService = async ({
         { "vehicleInfo.title": searchRegex },
         { listingId: searchRegex },
         { "vehicleInfo.variantTrim": searchRegex },
+        { "vehicleInfo.sellerName": searchRegex },
+        { "vehicleInfo.companyName": searchRegex },
         { "vehicleInfo.brand.name": searchRegex },
         { "vehicleInfo.catalogModel.name": searchRegex },
         { "location.country": searchRegex },
@@ -2307,6 +2436,11 @@ export const getPublicSellerProfileService = async ({
       ],
     });
   }
+
+  const sellerForListings = {
+    ...seller,
+    publicDealerId: publicDealer?._id ? String(publicDealer._id) : null,
+  };
 
   const lookupStages = [
     {
@@ -2350,7 +2484,7 @@ export const getPublicSellerProfileService = async ({
         category: "$categoryDetails",
         "vehicleInfo.brand": "$brandDetails",
         "vehicleInfo.catalogModel": "$modelDetails",
-        owner: { $literal: seller },
+        owner: { $literal: sellerForListings },
       },
     },
   ];
@@ -2406,9 +2540,11 @@ export const getPublicSellerProfileService = async ({
   });
   const dealerBusiness = publicDealer?.business || {};
   const dealerLocation = publicDealer?.location || {};
+  const listingSellerName = items.find((item) => item?.dealer)?.dealer || "";
   const sellerName =
     dealerBusiness.name ||
-    seller.dealerProfile?.businessName ||
+    (publicDealer ? seller.dealerProfile?.businessName : "") ||
+    (!publicDealer ? listingSellerName : "") ||
     seller.fullName ||
     "Verified seller";
   const sellerCity = dealerLocation.city || seller.currentCity || seller.locationCity || "";
@@ -2428,7 +2564,7 @@ export const getPublicSellerProfileService = async ({
       isPlatform: isPlatformSeller,
       name: sellerName,
       fullName: seller.fullName,
-      companyName: dealerBusiness.name || seller.dealerProfile?.businessName || "",
+      companyName: publicDealer ? dealerBusiness.name || seller.dealerProfile?.businessName || "" : "",
       accountType: seller.accountType,
       profileImage: publicDealer?.branding?.logoUrl
         ? { url: publicDealer.branding.logoUrl }
@@ -2492,6 +2628,8 @@ export const getPublicSellerProfileService = async ({
       q: query.q || "",
     },
   };
+
+  return response;
 };
 
 const generateListingId = () => {
@@ -2695,6 +2833,7 @@ export const getRecentViewedListingsService = async (userId, query = {}, languag
         as: "owner",
       },
     },
+    getApprovedDealerLookupStage("$listing.owner"),
     {
       $project: {
         _id: 0,
@@ -2769,19 +2908,14 @@ export const getRecentViewedListingsService = async (userId, query = {}, languag
             "admin",
             {
               $cond: [
-                { $eq: [{ $first: "$owner.accountType" }, "DEALER"] },
+                hasApprovedDealerExpression({ $first: "$publicDealerDetails._id" }),
                 "dealer",
                 "owner",
               ],
             },
           ],
         },
-        dealer: {
-          $ifNull: [
-            { $first: "$owner.dealerProfile.businessName" },
-            { $ifNull: [{ $first: "$owner.fullName" }, "Private seller"] },
-          ],
-        },
+        dealer: recentViewedSellerNameExpression,
         views: { $ifNull: ["$listing.viewCount", 0] },
         viewCount: { $ifNull: ["$listing.viewCount", 0] },
         publishedAt: { $ifNull: ["$listing.publishedAt", "$listing.createdAt"] },

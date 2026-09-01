@@ -149,8 +149,134 @@ const assertTradeLicenseCertificate = (dealer) => {
   }
 };
 
+const collectResubmitValidationErrors = (dealer) => {
+  const errors = {};
+
+  if (!dealer.business?.name?.trim()) {
+    errors.name = "Business name is required";
+  }
+
+  if (!dealer.business?.category?.trim()) {
+    errors.category = "Business category is required";
+  }
+
+  if (!dealer.business?.description?.trim()) {
+    errors.description = "Business description is required";
+  }
+
+  if (!dealer.business?.email?.trim()) {
+    errors.email = "Business email is required";
+  }
+
+  if (!dealer.business?.phone?.trim()) {
+    errors.phone = "Business phone is required";
+  }
+
+  if (!hasTradeLicenseCertificate(dealer)) {
+    errors.tradeLicenseUrl = "Trade License Certificate is required";
+  }
+
+  if (!dealer.branding?.logoUrl?.trim()) {
+    errors.logoName = "Company logo is required";
+  }
+
+  if (!dealer.branding?.coverBannerUrl?.trim()) {
+    errors.coverName = "Cover banner is required";
+  }
+
+  if (!dealer.location?.address?.trim()) {
+    errors.address = "Business address is required";
+  }
+
+  if (!dealer.location?.country?.trim()) {
+    errors.country = "Country is required";
+  }
+
+  if (!dealer.location?.state?.trim()) {
+    errors.state = "State / Governorate is required";
+  }
+
+  if (!dealer.location?.city?.trim()) {
+    errors.city = "City is required";
+  }
+
+  if (!dealer.selectedPlan?.plan) {
+    errors.plan = "A paid subscription plan is required";
+  }
+
+  if (!dealer.subscription) {
+    errors.subscription = "Paid subscription record is required";
+  }
+
+  if (dealer.payment?.status !== "PAID") {
+    errors.payment = "Payment must be completed before resubmission";
+  }
+
+  return errors;
+};
+
+const assertDealerCanResubmit = async (dealer) => {
+  const status = String(dealer?.status || "").toUpperCase();
+
+  if (!["REJECTED", "INCOMPLETE"].includes(status)) {
+    throw new ApiError(
+      409,
+      "Only rejected or incomplete dealer applications can be resubmitted"
+    );
+  }
+
+  const errors = collectResubmitValidationErrors(dealer);
+
+  if (dealer.subscription) {
+    const subscription = await DealerSubscription.findById(dealer.subscription);
+
+    if (!subscription) {
+      errors.subscription = "Paid subscription record is required";
+    } else if (
+      !["PENDING_ACTIVATION", "ACTIVE"].includes(subscription.status)
+    ) {
+      errors.subscription = "Subscription is not eligible for resubmission";
+    }
+  }
+
+  if (Object.keys(errors).length) {
+    const error = new ApiError(
+      400,
+      "Please complete the required dealer details before resubmitting"
+    );
+    error.errors = errors;
+    throw error;
+  }
+};
+
 const isApprovedDealer = (dealer) =>
   String(dealer?.status || "").toUpperCase() === "APPROVED";
+
+const normalizeOptionalObjectId = (value) => value || null;
+
+const normalizeSelectedPlanPayload = (selectedPlan) => {
+  if (!selectedPlan || typeof selectedPlan !== "object") return selectedPlan;
+
+  return {
+    ...selectedPlan,
+    plan: normalizeOptionalObjectId(selectedPlan.plan),
+  };
+};
+
+const normalizeSelectedAddOnsPayload = (selectedAddOns) => {
+  if (!Array.isArray(selectedAddOns)) return [];
+
+  return selectedAddOns
+    .map((addOn) => {
+      if (!addOn || typeof addOn !== "object") return addOn;
+
+      return {
+        ...addOn,
+        plan: addOn.plan || addOn.addOn || addOn.planId || null,
+      };
+    })
+    .filter((addOn) => (typeof addOn === "object" ? addOn.plan : addOn));
+};
 
 const hasActiveFeaturedDealerAddOn = (dealer) => {
   const now = new Date();
@@ -204,6 +330,11 @@ export const saveDraft = async (
     throw new ApiError(404, "Dealer profile not found");
   }
 
+  const locksPlanAndPayment =
+    ["REJECTED", "INCOMPLETE"].includes(
+      String(dealer.status || "").toUpperCase()
+    ) && dealer.payment?.status === "PAID";
+
 
 
   if (payload.business) {
@@ -253,21 +384,25 @@ export const saveDraft = async (
 
 
 
-  if (payload.plan) {
+  if (payload.plan && !locksPlanAndPayment) {
     dealer.plan = {
       ...(dealer.plan || {}),
       ...payload.plan,
     };
   }
 
-  if (payload.selectedPlan) {
+  if (payload.selectedPlan && !locksPlanAndPayment) {
     dealer.selectedPlan = {
       ...(dealer.selectedPlan || {}),
-      ...payload.selectedPlan,
+      ...normalizeSelectedPlanPayload(payload.selectedPlan),
     };
   }
 
-  if (payload.payment) {
+  if (Array.isArray(payload.selectedAddOns) && !locksPlanAndPayment) {
+    dealer.selectedAddOns = normalizeSelectedAddOnsPayload(payload.selectedAddOns);
+  }
+
+  if (payload.payment && !locksPlanAndPayment) {
     dealer.payment = {
       ...(dealer.payment || {}),
       ...payload.payment,
@@ -457,6 +592,16 @@ export const submitPlan = async (
     throw new ApiError(404, "Dealer draft not found");
   }
 
+  if (
+    ["REJECTED", "INCOMPLETE"].includes(String(dealer.status || "").toUpperCase()) &&
+    dealer.payment?.status === "PAID"
+  ) {
+    throw new ApiError(
+      409,
+      "Plan cannot be changed after payment. Please resubmit your application."
+    );
+  }
+
   assertTradeLicenseCertificate(dealer);
 
   dealer.selectedPlan = {
@@ -534,6 +679,16 @@ export const processPayment = async (
       "Dealer profile has already been submitted."
     );
 
+  }
+
+  if (
+    ["REJECTED", "INCOMPLETE"].includes(String(dealer.status || "").toUpperCase()) &&
+    dealer.payment?.status === "PAID"
+  ) {
+    throw new ApiError(
+      409,
+      "Payment is already completed. Please resubmit your application."
+    );
   }
 
 
@@ -765,6 +920,32 @@ export const processPayment = async (
 
   };
 
+};
+
+export const resubmitApplication = async (userId) => {
+  const dealer = await Dealer.findOne({
+    user: userId,
+  });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer profile not found");
+  }
+
+  await assertDealerCanResubmit(dealer);
+
+  dealer.status = "PENDING_VERIFICATION";
+  dealer.currentStep = 9;
+  dealer.submittedAt = new Date();
+  dealer.isPublished = false;
+
+  await dealer.save();
+
+  await notifySafely(
+    () => sendBusinessProfileSubmittedNotification({ dealerId: dealer._id }),
+    "notification:business:resubmitted"
+  );
+
+  return dealer;
 };
 
 

@@ -24,6 +24,16 @@ export const walletTransactionQuerySchema = Joi.object({
   category: Joi.string()
     .valid("REFUND", "AD_PURCHASE", "WITHDRAWAL_REQUEST")
     .allow("", null),
+  excludeType: Joi.string()
+    .valid(
+      "ADVERTISEMENT_REFUND",
+      "LISTING_REFUND",
+      "PAYMENT",
+      "WITHDRAWAL_REQUEST",
+      "WITHDRAWAL_REJECTED",
+      "ADMIN_ADJUSTMENT",
+    )
+    .allow("", null),
   direction: Joi.string().valid("CREDIT", "DEBIT").allow("", null),
   status: Joi.string()
     .valid(

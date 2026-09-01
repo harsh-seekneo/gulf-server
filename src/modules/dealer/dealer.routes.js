@@ -79,6 +79,11 @@ router.post(
   dealerController.pay
 );
 
+router.post(
+  "/resubmit",
+  dealerController.resubmit
+);
+
 
 
 // Existing profile check

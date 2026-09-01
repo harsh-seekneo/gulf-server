@@ -264,6 +264,23 @@ export const pay = asyncHandler(async (req, res) => {
 
 });
 
+/*
+|--------------------------------------------------------------------------
+| RESUBMIT REJECTED / INCOMPLETE APPLICATION
+|--------------------------------------------------------------------------
+*/
+
+export const resubmit = asyncHandler(async (req, res) => {
+  const dealer = await dealerService.resubmitApplication(req.user._id);
+
+  return ApiResponse(
+    res,
+    200,
+    dealer,
+    "Dealer application resubmitted successfully"
+  );
+});
+
 export const checkDealerProfile = asyncHandler(
   async (req, res) => {
 

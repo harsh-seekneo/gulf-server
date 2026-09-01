@@ -576,6 +576,15 @@ export const getAdminWalletTransactionsService = async (query = {}) => {
     filter.type = query.type;
   }
 
+  if (query.excludeType) {
+    filter.type =
+      filter.type && typeof filter.type === "object"
+        ? { ...filter.type, $ne: query.excludeType }
+        : filter.type
+          ? { $eq: filter.type, $ne: query.excludeType }
+          : { $ne: query.excludeType };
+  }
+
   if (query.direction) {
     filter.direction = query.direction;
   }

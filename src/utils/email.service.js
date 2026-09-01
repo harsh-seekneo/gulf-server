@@ -1,7 +1,10 @@
 import nodemailer from "nodemailer";
 
 import { createAdvertisementRejectionEmail } from "./mailTemplates/advertisementRejection.template.js";
-import { escapeHtml } from "./mailTemplates/baseEmailTemplate.js";
+import {
+  createFigmaEmailTemplate,
+  escapeHtml,
+} from "./mailTemplates/baseEmailTemplate.js";
 
 let transporter;
 
@@ -52,23 +55,25 @@ export const sendUserEmailVerification = async ({
 
   return sendEmail({
     to,
-    subject: "Verify your GulfInCart email",
-    text: `Hi ${safeName}, verify your GulfInCart email using this link: ${verificationUrl}. This link expires in 24 hours.`,
-    html: `
-      <div style="font-family:Arial,sans-serif;line-height:1.6;color:#0f172a">
-        <h2 style="margin:0 0 12px">Verify your GulfInCart email</h2>
-        <p>Hi ${safeName},</p>
-        <p>Please verify your email address to continue setting up your GulfInCart account.</p>
-        <p>
-          <a href="${safeUrl}" style="display:inline-block;background:#070c18;color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:700">
-            Verify email
-          </a>
-        </p>
-        <p>If the button does not work, copy and paste this link into your browser:</p>
-        <p style="word-break:break-all">${safeUrl}</p>
-        <p>This link expires in 24 hours.</p>
-      </div>
-    `,
+    subject: "Welcome to GulfInCart - Verify Your Email",
+    text:
+      `Hi ${fullName || "there"}, thank you for joining GulfInCart.\n\n` +
+      "You are just one step away from accessing our marketplace for buying, selling, and renting vehicles and heavy equipment across the Gulf.\n\n" +
+      `Verify your account here: ${verificationUrl}\n\nThis link expires in 24 hours.`,
+    html: createFigmaEmailTemplate({
+      heroTitle: "Welcome to GulfInCart - Verify Your Email",
+      lead: "Complete your account setup and start exploring GulfInCart.",
+      bodyLines: [
+        `Hi ${safeName},`,
+        "Thank you for joining GulfInCart.",
+        "You're just one step away from accessing our marketplace for buying, selling, and renting vehicles and heavy equipment across the Gulf.",
+        `Use the verification link to activate your account and start using all platform features.`,
+        `<span style="font-size:14px;line-height:1.6;word-break:break-all;color:#2855df">${safeUrl}</span>`,
+        "This link expires in 24 hours.",
+      ],
+      ctaLabel: "Verify Email",
+      ctaUrl: verificationUrl,
+    }),
   });
 };
 
@@ -80,15 +85,17 @@ export const sendPasswordResetOtpEmail = async ({ to, fullName, otp }) => {
     to,
     subject: "Your GulfInCart password reset OTP",
     text: `Hi ${fullName || "there"}, your GulfInCart password reset OTP is ${otp}. It expires in 10 minutes.`,
-    html: `
-      <div style="font-family:Arial,sans-serif;line-height:1.6;color:#0f172a">
-        <h2 style="margin:0 0 12px">Password reset OTP</h2>
-        <p>Hi ${safeName},</p>
-        <p>Use this OTP to reset your GulfInCart password:</p>
-        <p style="font-size:28px;font-weight:800;letter-spacing:6px;margin:18px 0">${safeOtp}</p>
-        <p>This OTP expires in 10 minutes. If you did not request it, you can ignore this email.</p>
-      </div>
-    `,
+    html: createFigmaEmailTemplate({
+      heroTitle: "Password Reset OTP",
+      lead: "Use this OTP to reset your GulfInCart password.",
+      bodyLines: [
+        `Hi ${safeName},`,
+        "We received a request to reset your GulfInCart password.",
+        `Your OTP is <span style="color:#2855df;font-weight:700">${safeOtp}</span>.`,
+        "This OTP expires in 10 minutes.",
+        "If you did not request it, you can ignore this email.",
+      ],
+    }),
   });
 };
 

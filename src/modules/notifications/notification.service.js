@@ -2,6 +2,11 @@ import crypto from "crypto";
 import mongoose from "mongoose";
 
 import ApiError from "../../utils/ApiError.js";
+import { sendEmail } from "../../utils/email.service.js";
+import {
+  createCustomerInquiryEmail,
+  createPaymentInvoiceEmail,
+} from "../../utils/mailTemplates/transactionalEmails.template.js";
 import { getFirebaseMessaging } from "../../config/firebaseAdmin.js";
 import Advertisement from "../advertisement/advertisement.model.js";
 import Dealer from "../dealer/dealer.model.js";
@@ -119,6 +124,23 @@ export const notifySafely = async (task, context = "notification") => {
     console.error(`[${context}]`, error);
     return null;
   }
+};
+
+const sendEmailSafely = async ({ context, to, template }) => {
+  if (!to || !template) {
+    return null;
+  }
+
+  return notifySafely(
+    () =>
+      sendEmail({
+        to,
+        subject: template.subject,
+        text: template.text,
+        html: template.html,
+      }),
+    context,
+  );
 };
 
 export const registerNotificationToken = async ({
@@ -892,7 +914,7 @@ export const sendAdvertisementSubmittedNotification = async ({
 
 export const sendLeadNotification = async ({ leadId }) => {
   const lead = await Lead.findById(leadId).select(
-    "sellerId dealerId buyerId listingId name inquiryType"
+    "sellerId dealerId buyerId listingId name message inquiryType createdAt"
   );
 
   if (!lead) {
@@ -910,7 +932,7 @@ export const sendLeadNotification = async ({ leadId }) => {
     throw new ApiError(404, "Lead recipient not found");
   }
 
-  return sendNotificationToUser({
+  const result = await sendNotificationToUser({
     userId: recipientUserId,
     type: "NEW_LEAD",
     title: "New enquiry received",
@@ -922,6 +944,42 @@ export const sendLeadNotification = async ({ leadId }) => {
       inquiryType: lead.inquiryType,
     },
   });
+
+  const [recipient, listing] = await Promise.all([
+    User.findById(recipientUserId).select("fullName name email").lean(),
+    lead.listingId
+      ? VehicleListing.findById(lead.listingId)
+          .select("vehicleInfo.title vehicleInfo.manufacturingYear vehicleInfo.brand vehicleInfo.catalogModel vehicleInfo.variantTrim")
+          .populate("vehicleInfo.brand", "name")
+          .populate("vehicleInfo.catalogModel", "name")
+          .lean()
+      : null,
+  ]);
+  const listingTitle =
+    listing?.vehicleInfo?.title ||
+    [
+      listing?.vehicleInfo?.manufacturingYear,
+      listing?.vehicleInfo?.brand?.name,
+      listing?.vehicleInfo?.catalogModel?.name,
+      listing?.vehicleInfo?.variantTrim,
+    ]
+      .filter(Boolean)
+      .join(" ") ||
+    "Vehicle listing";
+
+  await sendEmailSafely({
+    context: "email:leads:new-inquiry",
+    to: recipient?.email,
+    template: createCustomerInquiryEmail({
+      sellerName: recipient?.fullName || recipient?.name,
+      listingTitle,
+      customerName: lead.name,
+      inquiryTime: lead.createdAt,
+      customerMessage: lead.message,
+    }),
+  });
+
+  return result;
 };
 
 export const sendDealerVerificationNotification = async ({
@@ -1031,7 +1089,7 @@ export const sendPaymentStatusNotification = async ({
   amount = "",
   link = "",
 }) => {
-  return sendNotificationToUser({
+  const result = await sendNotificationToUser({
     userId,
     type: `PAYMENT_${status}`,
     title: status === "SUCCESSFUL" ? "Payment successful" : "Payment failed",
@@ -1047,6 +1105,53 @@ export const sendPaymentStatusNotification = async ({
       status,
     },
   });
+
+  if (status === "SUCCESSFUL") {
+    const user = await User.findById(userId).select("fullName name email").lean();
+    let vehicleTitle = "";
+
+    if (purpose === "LISTING_PLAN_PURCHASE" && targetId) {
+      const listing = await VehicleListing.findById(targetId)
+        .select("vehicleInfo.title vehicleInfo.manufacturingYear vehicleInfo.brand vehicleInfo.catalogModel vehicleInfo.variantTrim")
+        .populate("vehicleInfo.brand", "name")
+        .populate("vehicleInfo.catalogModel", "name")
+        .lean();
+
+      vehicleTitle =
+        listing?.vehicleInfo?.title ||
+        [
+          listing?.vehicleInfo?.manufacturingYear,
+          listing?.vehicleInfo?.brand?.name,
+          listing?.vehicleInfo?.catalogModel?.name,
+          listing?.vehicleInfo?.variantTrim,
+        ]
+          .filter(Boolean)
+          .join(" ");
+    }
+
+    await sendEmailSafely({
+      context: "email:payments:invoice",
+      to: user?.email,
+      template: createPaymentInvoiceEmail({
+        fullName: user?.fullName || user?.name,
+        productName:
+          purpose === "LISTING_PLAN_PURCHASE"
+            ? "Featured Listing Plan"
+            : purpose === "DEALER_SUBSCRIPTION"
+              ? "Business Showcase Plan"
+              : purpose === "ADVERTISEMENT"
+                ? "Advertisement Plan"
+                : "Subscription Plan",
+        vehicleTitle: vehicleTitle || "GulfInCart purchase",
+        amountPaid: amount,
+        transactionId: targetId,
+        paymentDate: new Date(),
+        invoiceUrl: link,
+      }),
+    });
+  }
+
+  return result;
 };
 
 export const sendWalletTransactionNotification = async ({ transactionId }) => {

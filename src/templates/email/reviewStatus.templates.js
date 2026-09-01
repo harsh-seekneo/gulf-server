@@ -1,242 +1,257 @@
-const escapeHtml = (value) => {
-  return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-};
+import {
+  createFigmaEmailTemplate,
+  escapeHtml,
+} from "../../utils/mailTemplates/baseEmailTemplate.js";
 
 const getFrontendUrl = () => {
   return (process.env.FRONTEND_URL || "https://gulfincart.com").replace(/\/$/, "");
 };
 
-const createBaseTemplate = ({
-  title,
-  greetingName,
-  intro,
-  statusLabel,
-  statusColor,
-  details = [],
-  reason,
-  note,
-  ctaLabel,
-  ctaUrl,
-}) => {
-  const safeTitle = escapeHtml(title);
-  const safeName = escapeHtml(greetingName || "there");
-  const safeIntro = escapeHtml(intro);
-  const safeStatus = escapeHtml(statusLabel);
-  const safeCtaLabel = escapeHtml(ctaLabel || "Open GulfInCart");
-  const safeCtaUrl = escapeHtml(ctaUrl || getFrontendUrl());
-  const detailRows = details
-    .filter((item) => item.value !== undefined && item.value !== null && item.value !== "")
-    .map(
-      (item) => `
-        <tr>
-          <td style="padding:10px 0;color:#64748b;font-size:14px">${escapeHtml(item.label)}</td>
-          <td style="padding:10px 0;color:#0f172a;font-size:14px;font-weight:700;text-align:right">${escapeHtml(item.value)}</td>
-        </tr>
-      `,
-    )
-    .join("");
-  const reasonBlock = reason
-    ? `
-      <div style="margin-top:18px;padding:14px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa">
-        <p style="margin:0 0 6px;color:#9a3412;font-size:13px;font-weight:800;text-transform:uppercase">Reason</p>
-        <p style="margin:0;color:#7c2d12;font-size:14px;line-height:1.6">${escapeHtml(reason)}</p>
-      </div>
-    `
-    : "";
-  const noteBlock = note
-    ? `
-      <div style="margin-top:12px;padding:14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0">
-        <p style="margin:0 0 6px;color:#475569;font-size:13px;font-weight:800;text-transform:uppercase">Admin Note</p>
-        <p style="margin:0;color:#334155;font-size:14px;line-height:1.6">${escapeHtml(note)}</p>
-      </div>
-    `
+const getVehicleTitle = (listing) =>
+  listing?.vehicleInfo?.title ||
+  [
+    listing?.vehicleInfo?.manufacturingYear,
+    listing?.vehicleInfo?.brand?.name,
+    listing?.vehicleInfo?.catalogModel?.name,
+    listing?.vehicleInfo?.variantTrim,
+  ]
+    .filter(Boolean)
+    .join(" ") ||
+  listing?.listingId ||
+  "Vehicle listing";
+
+const getPrice = (listing) =>
+  listing?.pricing?.price ? `BHD ${Number(listing.pricing.price).toLocaleString("en-US")}` : "";
+
+const line = (label, value) =>
+  value !== undefined && value !== null && value !== ""
+    ? `${escapeHtml(label)} - ${escapeHtml(value)}`
     : "";
 
-  return `
-    <div style="margin:0;padding:0;background:#f6f8fb;font-family:Arial,sans-serif;color:#0f172a">
-      <div style="max-width:640px;margin:0 auto;padding:28px 16px">
-        <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">
-          <div style="padding:24px 26px;background:#0f172a;color:#ffffff">
-            <p style="margin:0 0 8px;color:#93c5fd;font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase">GulfInCart Review Update</p>
-            <h1 style="margin:0;font-size:24px;line-height:1.25">${safeTitle}</h1>
-          </div>
-          <div style="padding:26px">
-            <p style="margin:0 0 12px;font-size:16px">Hi ${safeName},</p>
-            <p style="margin:0 0 18px;color:#475569;font-size:15px;line-height:1.7">${safeIntro}</p>
-            <div style="display:inline-block;padding:8px 12px;border-radius:999px;background:${statusColor};color:#ffffff;font-size:12px;font-weight:800;text-transform:uppercase">
-              ${safeStatus}
-            </div>
-            ${
-              detailRows
-                ? `
-              <table style="width:100%;border-collapse:collapse;margin-top:20px;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0">
-                ${detailRows}
-              </table>
-            `
-                : ""
-            }
-            ${reasonBlock}
-            ${noteBlock}
-            <p style="margin:22px 0 0">
-              <a href="${safeCtaUrl}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:800;font-size:14px">
-                ${safeCtaLabel}
-              </a>
-            </p>
-            <p style="margin:22px 0 0;color:#64748b;font-size:13px;line-height:1.6">
-              If you have questions, please contact GulfInCart support from your account.
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-};
+const getDealerPlanName = (dealer) =>
+  dealer?.selectedPlan?.planNameSnapshot ||
+  dealer?.subscription?.planNameSnapshot ||
+  dealer?.business?.subscriptionPlan ||
+  "Prestige Page";
 
-const createTextTemplate = ({ greetingName, intro, statusLabel, details = [], reason, note }) => {
-  const rows = details
-    .filter((item) => item.value !== undefined && item.value !== null && item.value !== "")
-    .map((item) => `${item.label}: ${item.value}`)
-    .join("\n");
+const getDealerListingLimit = (dealer) =>
+  dealer?.selectedPlan?.listingLimitSnapshot ||
+  dealer?.subscription?.listingLimit ||
+  dealer?.planLimitsSnapshot?.listingLimit ||
+  "";
 
-  return [
+const createTextTemplate = ({ greetingName, intro, statusLabel, lines = [], reason, note }) =>
+  [
     `Hi ${greetingName || "there"},`,
     intro,
-    `Status: ${statusLabel}`,
-    rows,
+    statusLabel ? `Status: ${statusLabel}` : "",
+    ...lines,
     reason ? `Reason: ${reason}` : "",
     note ? `Admin note: ${note}` : "",
   ]
     .filter(Boolean)
     .join("\n\n");
-};
 
-const buildReviewTemplate = (options) => ({
-  subject: options.subject,
-  text: createTextTemplate(options),
-  html: createBaseTemplate(options),
+const buildReviewTemplate = ({
+  subject,
+  heroTitle,
+  lead,
+  greetingName,
+  intro,
+  statusLabel,
+  bodyLines,
+  reason,
+  note,
+  ctaLabel,
+  ctaUrl,
+}) => ({
+  subject,
+  text: createTextTemplate({
+    greetingName,
+    intro,
+    statusLabel,
+    lines: bodyLines.map((bodyLine) => String(bodyLine).replace(/<[^>]*>/g, "")),
+    reason,
+    note,
+  }),
+  html: createFigmaEmailTemplate({
+    heroTitle,
+    lead,
+    bodyLines,
+    ctaLabel,
+    ctaUrl,
+  }),
 });
 
 export const advertisementApprovalEmailTemplate = ({ userName, advertisement }) =>
   buildReviewTemplate({
     subject: "Your GulfInCart advertisement is approved",
-    title: "Advertisement approved",
+    heroTitle: "Advertisement Status Updated",
+    lead: "Your advertisement is now live and visible to buyers across the Gulf.",
     greetingName: userName,
     intro: "Your advertisement has been approved and is now ready to appear on GulfInCart.",
     statusLabel: "Approved",
-    statusColor: "#16a34a",
     ctaLabel: "View My Advertisements",
     ctaUrl: `${getFrontendUrl()}/profile/advertisements`,
-    details: [
-      { label: "Advertisement", value: advertisement?.name || advertisement?.advertisementId },
-      { label: "Advertisement ID", value: advertisement?.advertisementId },
-      { label: "Duration", value: advertisement?.durationDays ? `${advertisement.durationDays} days` : "" },
+    bodyLines: [
+      "Great News!",
+      `Hi ${escapeHtml(userName || "there")},`,
+      "Your advertisement has been successfully approved and is now live on GulfInCart.",
+      "Advertisement Details",
+      line("Advertisement", advertisement?.name || advertisement?.advertisementId),
+      line("Advertisement ID", advertisement?.advertisementId),
+      line("Duration", advertisement?.durationDays ? `${advertisement.durationDays} days` : ""),
+      "Interested buyers can now discover your promotion across GulfInCart.",
     ],
   });
 
 export const advertisementRejectionEmailTemplate = ({ userName, advertisement, reason }) =>
   buildReviewTemplate({
     subject: "Your GulfInCart advertisement needs changes",
-    title: "Advertisement rejected",
+    heroTitle: "Advertisement Status Updated",
+    lead: "Your advertisement needs changes before it can go live.",
     greetingName: userName,
     intro: "Your advertisement was reviewed and could not be approved in its current form.",
     statusLabel: "Rejected",
-    statusColor: "#dc2626",
     reason,
     ctaLabel: "Review Advertisement",
     ctaUrl: `${getFrontendUrl()}/profile/advertisements`,
-    details: [
-      { label: "Advertisement", value: advertisement?.name || advertisement?.advertisementId },
-      { label: "Advertisement ID", value: advertisement?.advertisementId },
+    bodyLines: [
+      "Review Update",
+      `Hi ${escapeHtml(userName || "there")},`,
+      "Your advertisement was reviewed and needs a few changes before approval.",
+      "Advertisement Details",
+      line("Advertisement", advertisement?.name || advertisement?.advertisementId),
+      line("Advertisement ID", advertisement?.advertisementId),
+      reason ? line("Reason", reason) : "",
+      "Please update the advertisement details and submit it again for review.",
     ],
   });
 
 export const vehicleApprovalEmailTemplate = ({ userName, listing }) =>
   buildReviewTemplate({
     subject: "Your GulfInCart vehicle listing is approved",
-    title: "Vehicle listing approved",
+    heroTitle: "Listing Status Updated",
+    lead: "Your listing is now live and visible to buyers across the Gulf.",
     greetingName: userName,
     intro: "Your vehicle listing has been approved and published on GulfInCart.",
-    statusLabel: "Approved",
-    statusColor: "#16a34a",
-    ctaLabel: "View My Listings",
-    ctaUrl: `${getFrontendUrl()}/my-listings`,
-    details: [
-      { label: "Listing", value: listing?.vehicleInfo?.title || listing?.listingId },
-      { label: "Listing ID", value: listing?.listingId },
-      { label: "Price", value: listing?.pricing?.price ? `BHD ${listing.pricing.price}` : "" },
+    statusLabel: "Approved & Live",
+    ctaLabel: "View My Listing",
+    ctaUrl: `${getFrontendUrl()}/profile/my-listings`,
+    bodyLines: [
+      "Great News!",
+      `Hi ${escapeHtml(userName || "there")},`,
+      "Your vehicle listing has been successfully approved and is now live on GulfInCart.",
+      "Listing Details",
+      line("Vehicle", getVehicleTitle(listing)),
+      line("Category", listing?.category?.name || listing?.category),
+      line("Price", getPrice(listing)),
+      line("Listing ID", listing?.listingId),
+      "Status - Approved & Live",
+      "Interested buyers can now discover your listing and contact you directly through Call, WhatsApp, or Email.",
     ],
   });
 
 export const vehicleRejectionEmailTemplate = ({ userName, listing, reason, note }) =>
   buildReviewTemplate({
     subject: "Your GulfInCart vehicle listing needs changes",
-    title: "Vehicle listing rejected",
+    heroTitle: "Listing Status Updated",
+    lead: "Your listing needs changes before it can go live.",
     greetingName: userName,
     intro: "Your vehicle listing was reviewed and could not be approved in its current form.",
     statusLabel: "Rejected",
-    statusColor: "#dc2626",
     reason,
     note,
-    ctaLabel: "Review My Listings",
-    ctaUrl: `${getFrontendUrl()}/my-listings`,
-    details: [
-      { label: "Listing", value: listing?.vehicleInfo?.title || listing?.listingId },
-      { label: "Listing ID", value: listing?.listingId },
+    ctaLabel: "Review My Listing",
+    ctaUrl: `${getFrontendUrl()}/profile/my-listings`,
+    bodyLines: [
+      "Review Update",
+      `Hi ${escapeHtml(userName || "there")},`,
+      "Your vehicle listing was reviewed and needs a few changes before approval.",
+      "Listing Details",
+      line("Vehicle", getVehicleTitle(listing)),
+      line("Listing ID", listing?.listingId),
+      reason ? line("Reason", reason) : "",
+      note ? line("Admin Note", note) : "",
+      "Please update your listing and submit it again for review.",
     ],
   });
 
 export const dealerApprovalEmailTemplate = ({ userName, dealer }) =>
   buildReviewTemplate({
     subject: "Your GulfInCart dealer profile is approved",
-    title: "Dealer verification approved",
+    heroTitle: "Welcome Dealer",
+    lead: "Your Business Showcase Has Been Approved",
     greetingName: userName,
     intro: "Your dealer profile has been verified and approved. You can now use dealer features on GulfInCart.",
     statusLabel: "Approved",
-    statusColor: "#16a34a",
-    ctaLabel: "Open Dealer Profile",
+    ctaLabel: "View My Listing",
     ctaUrl: `${getFrontendUrl()}/profile`,
-    details: [
-      { label: "Business", value: dealer?.business?.name },
-      { label: "Application ID", value: dealer?.appId },
+    bodyLines: [
+      "Congratulations!",
+      `Hi ${escapeHtml(dealer?.business?.name || userName || "there")},`,
+      "Your Business Showcase application has been successfully verified.",
+      "Your dealership is now visible to buyers across the Gulf.",
+      "Business Details",
+      line("Business Name", dealer?.business?.name),
+      line("Subscription Plan", getDealerPlanName(dealer)),
+      line(
+        "Active Listings",
+        getDealerListingLimit(dealer) ? `${getDealerListingLimit(dealer)} Listings` : "",
+      ),
+      "Verification Status - Approved",
+      "You can now showcase your inventory, receive customer inquiries, and promote your dealership through GulfInCart.",
     ],
   });
 
 export const dealerRejectionEmailTemplate = ({ userName, dealer, reason, note }) =>
   buildReviewTemplate({
     subject: "Your GulfInCart dealer verification was rejected",
-    title: "Dealer verification rejected",
+    heroTitle: "Dealer Status Updated",
+    lead: "Your Business Showcase needs changes before approval.",
     greetingName: userName,
-    intro: "Your dealer verification was reviewed and could not be approved in its current form.",
+    intro:
+      "Your dealer verification was reviewed and could not be approved in its current form. You can update the requested details and resubmit without another payment.",
     statusLabel: "Rejected",
-    statusColor: "#dc2626",
     reason,
     note,
-    ctaLabel: "Review Dealer Application",
+    ctaLabel: "Review Application",
     ctaUrl: `${getFrontendUrl()}/become-a-dealer/setup`,
-    details: [
-      { label: "Business", value: dealer?.business?.name },
-      { label: "Application ID", value: dealer?.appId },
+    bodyLines: [
+      "Review Update",
+      `Hi ${escapeHtml(dealer?.business?.name || userName || "there")},`,
+      "Your Business Showcase application needs changes before it can be verified.",
+      "Business Details",
+      line("Business Name", dealer?.business?.name),
+      line("Application ID", dealer?.appId),
+      reason ? line("Reason", reason) : "",
+      note ? line("Admin Note", note) : "",
+      "Please update the requested details and resubmit your application.",
     ],
   });
 
 export const dealerIncompleteEmailTemplate = ({ userName, dealer, reason, note }) =>
   buildReviewTemplate({
     subject: "Your GulfInCart dealer application needs more information",
-    title: "Dealer application incomplete",
+    heroTitle: "Dealer Status Updated",
+    lead: "Your Business Showcase needs more information.",
     greetingName: userName,
-    intro: "Your dealer application has been reviewed and needs more information before approval.",
+    intro:
+      "Your dealer application has been reviewed and needs more information before approval. You can update the requested details and resubmit without another payment.",
     statusLabel: "Incomplete",
-    statusColor: "#f59e0b",
     reason,
     note,
-    ctaLabel: "Complete Dealer Application",
+    ctaLabel: "Review Application",
     ctaUrl: `${getFrontendUrl()}/become-a-dealer/setup`,
-    details: [
-      { label: "Business", value: dealer?.business?.name },
-      { label: "Application ID", value: dealer?.appId },
+    bodyLines: [
+      "More Information Required",
+      `Hi ${escapeHtml(dealer?.business?.name || userName || "there")},`,
+      "Your Business Showcase application needs more information before it can be verified.",
+      "Business Details",
+      line("Business Name", dealer?.business?.name),
+      line("Application ID", dealer?.appId),
+      reason ? line("Reason", reason) : "",
+      note ? line("Admin Note", note) : "",
+      "Please add the missing information and resubmit your application.",
     ],
   });

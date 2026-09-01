@@ -661,6 +661,43 @@ const addRangeFilter = (filter, field, min, max) => {
   }
 };
 
+const getSeatCapacityMatchers = (values = []) => {
+  const seatNumbers = values
+    .map((item) => Number(String(item).match(/\d+/)?.[0]))
+    .filter(Number.isFinite);
+
+  const uniqueSeatNumbers = Array.from(new Set(seatNumbers));
+
+  return {
+    numbers: uniqueSeatNumbers,
+    strings: uniqueSeatNumbers.map(String),
+    labels: uniqueSeatNumbers.map(
+      (seatNumber) =>
+        new RegExp(`^\\s*0*${seatNumber}\\+?\\s*(?:seaters?|seats?|persons?)?\\s*$`, "i"),
+    ),
+  };
+};
+
+const addSeatCapacityFilter = (filter, values = []) => {
+  const { numbers, strings, labels } = getSeatCapacityMatchers(values);
+
+  if (!numbers.length) {
+    return;
+  }
+
+  const matchers = [...numbers, ...strings, ...labels];
+
+  filter.$and = [
+    ...(filter.$and || []),
+    {
+      $or: [
+        { "specs.seats": { $in: matchers } },
+        { "specs.seatingCapacity": { $in: matchers } },
+      ],
+    },
+  ];
+};
+
 const getSearchText = (query) =>
   query.q ||
   query.keyword ||
@@ -1837,22 +1874,10 @@ export const searchPublicListingsService = async (query, userId = null, language
     ];
   }
 
-  const seatValues = [...parseCsv(query.seats), ...parseCsv(query.seatingCapacity)]
-    .map((item) => Number(String(item).match(/\d+/)?.[0]))
-    .filter(Number.isFinite);
-
-  if (seatValues.length) {
-    filter.$and = [
-      ...(filter.$and || []),
-      {
-        $or: [
-          { "specs.seats": { $in: seatValues } },
-          { "specs.seatingCapacity": { $in: seatValues } },
-          { "specs.seatingCapacity": { $in: seatValues.map(String) } },
-        ],
-      },
-    ];
-  }
+  addSeatCapacityFilter(filter, [
+    ...parseCsv(query.seats),
+    ...parseCsv(query.seatingCapacity),
+  ]);
 
   const sleepingValues = parseCsv(query.sleepingCapacity)
     .map((item) => String(item).match(/\d\+?/)?.[0])

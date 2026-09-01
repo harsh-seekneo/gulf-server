@@ -91,6 +91,13 @@ jobs:
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           USER_FRONTEND_URL: ${{ secrets.USER_FRONTEND_URL }}
           GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY }}
+          AWS_SMS_CONFIGURATION_SET_NAME: ${{ secrets.AWS_SMS_CONFIGURATION_SET_NAME }}
+          AWS_SMS_PHONE_POOL_ID: ${{ secrets.AWS_SMS_PHONE_POOL_ID }}
+          AWS_SMS_ORIGINATOR_BH: ${{ secrets.AWS_SMS_ORIGINATOR_BH }}
+          AWS_SMS_ORIGINATOR_SA: ${{ secrets.AWS_SMS_ORIGINATOR_SA }}
+          AWS_SMS_ORIGINATOR_AE: ${{ secrets.AWS_SMS_ORIGINATOR_AE }}
+          AWS_SMS_ORIGINATOR_KW: ${{ secrets.AWS_SMS_ORIGINATOR_KW }}
+          AWS_SMS_ORIGINATOR_QA: ${{ secrets.AWS_SMS_ORIGINATOR_QA }}
         run: |
           required_variables=(
             NODE_ENV
@@ -124,6 +131,13 @@ jobs:
             ADMIN_FRONTEND_URL
             CORS_ORIGINS
             GOOGLE_TRANSLATE_API_KEY
+            AWS_SMS_CONFIGURATION_SET_NAME
+            AWS_SMS_PHONE_POOL_ID
+            AWS_SMS_ORIGINATOR_BH
+            AWS_SMS_ORIGINATOR_SA
+            AWS_SMS_ORIGINATOR_AE
+            AWS_SMS_ORIGINATOR_KW
+            AWS_SMS_ORIGINATOR_QA
           )
 
           for variable_name in "${required_variables[@]}"; do
@@ -173,6 +187,13 @@ jobs:
             printf 'FRONTEND_URL=%s\n' "$FRONTEND_URL"
             printf 'CORS_ORIGINS=%s\n' "$CORS_ORIGINS"
             printf 'GOOGLE_TRANSLATE_API_KEY=%s\n' "$GOOGLE_TRANSLATE_API_KEY"
+            printf 'AWS_SMS_CONFIGURATION_SET_NAME=%s\n' "$AWS_SMS_CONFIGURATION_SET_NAME"
+            printf 'AWS_SMS_PHONE_POOL_ID=%s\n' "$AWS_SMS_PHONE_POOL_ID"
+            printf 'AWS_SMS_ORIGINATOR_BH=%s\n' "$AWS_SMS_ORIGINATOR_BH"
+            printf 'AWS_SMS_ORIGINATOR_SA=%s\n' "$AWS_SMS_ORIGINATOR_SA"
+            printf 'AWS_SMS_ORIGINATOR_AE=%s\n' "$AWS_SMS_ORIGINATOR_AE"
+            printf 'AWS_SMS_ORIGINATOR_KW=%s\n' "$AWS_SMS_ORIGINATOR_KW"
+            printf 'AWS_SMS_ORIGINATOR_QA=%s\n' "$AWS_SMS_ORIGINATOR_QA"
             } > production.env
 
           chmod 600 production.env

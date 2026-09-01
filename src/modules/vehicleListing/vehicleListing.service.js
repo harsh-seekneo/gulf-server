@@ -153,6 +153,24 @@ const createLooseRegex = (value) => {
   return new RegExp(pattern, "i");
 };
 
+const createSearchTokenRegexes = (value) => {
+  const tokens = humanizeSlug(value).match(/[a-z0-9]+/gi) || [];
+  const uniqueTokens = Array.from(new Set(tokens.map((token) => token.toLowerCase())));
+
+  if (!uniqueTokens.length && value) {
+    return [createLooseRegex(value)];
+  }
+
+  return uniqueTokens.map((token) => {
+    if (token === "rental") {
+      return /rent(al)?/i;
+    }
+
+    const baseToken = token.length > 3 && token.endsWith("s") ? token.slice(0, -1) : token;
+    return new RegExp(escapeRegex(baseToken) + "s?", "i");
+  });
+};
+
 const createExactLocationRegex = (value) =>
   new RegExp(`^${escapeRegex(humanizeSlug(value))}$`, "i");
 
@@ -1951,24 +1969,38 @@ export const searchPublicListingsService = async (query, userId = null, language
   }
 
   if (searchText) {
-    const searchRegex = createLooseRegex(searchText);
+    const searchableFields = [
+      "vehicleInfo.title",
+      "vehicleInfo.variantTrim",
+      "vehicleInfo.vinNumber",
+      "vehicleInfo.bodyType",
+      "vehicleInfo.vehicleType",
+      "vehicleInfo.equipmentType",
+      "vehicleInfo.bikeCategory",
+      "vehicleInfo.bikeType",
+      "vehicleInfo.fuelType",
+      "vehicleInfo.transmission",
+      "vehicleInfo.sellerName",
+      "vehicleInfo.companyName",
+      "condition",
+      "listingType",
+      "specs.vehicleClass",
+      "specs.sampleEquipment",
+      "location.country",
+      "location.governorate",
+      "location.city",
+      "category.name",
+      "vehicleInfo.brand.name",
+      "vehicleInfo.catalogModel.name",
+      "owner.fullName",
+      "owner.dealerProfile.businessName",
+      "listingId",
+    ];
 
     postLookupMatches.push({
-      $or: [
-        { "vehicleInfo.title": searchRegex },
-        { "vehicleInfo.variantTrim": searchRegex },
-        { "vehicleInfo.vinNumber": searchRegex },
-        { listingId: searchRegex },
-        { "location.country": searchRegex },
-        { "location.governorate": searchRegex },
-        { "location.city": searchRegex },
-        { "vehicleInfo.brand.name": searchRegex },
-        { "vehicleInfo.catalogModel.name": searchRegex },
-        { "vehicleInfo.sellerName": searchRegex },
-        { "vehicleInfo.companyName": searchRegex },
-        { "owner.fullName": searchRegex },
-        { "owner.dealerProfile.businessName": searchRegex },
-      ],
+      $and: createSearchTokenRegexes(searchText).map((searchRegex) => ({
+        $or: searchableFields.map((field) => ({ [field]: searchRegex })),
+      })),
     });
   }
 

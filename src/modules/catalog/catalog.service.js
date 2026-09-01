@@ -376,7 +376,7 @@ const getFacetOptionPayload = (option) => ({
   value: option.value || createSearchValue(option.label),
 });
 
-const mapFacetOptionsToMenuItems = ({ options, categoryKey, categoryId, facet }) =>
+const mapFacetOptionsToMenuItems = ({ options, categoryKey, categoryId }) =>
   options.map((option) => ({
     id: `${categoryKey}-${option.value}`,
     label: option.label,
@@ -384,8 +384,6 @@ const mapFacetOptionsToMenuItems = ({ options, categoryKey, categoryId, facet })
     href: createSearchHref({
       category: categoryKey,
       categoryId,
-      facet,
-      value: option.label,
       type: option.value,
     }),
   }));
@@ -397,7 +395,6 @@ const mapMenuItems = (items, params) => {
     href: createSearchHref({
       ...params,
       brand: item._id,
-      brandName: item.name,
     }),
   }));
 };
@@ -2274,13 +2271,11 @@ export const getCatalogMegaMenuService = async (language = "en") => {
           columnCount: groupConfig.facetColumns,
           viewAllHref: createSearchHref({
             ...baseParams,
-            facet: groupConfig.facetLabel,
           }),
           items: mapFacetOptionsToMenuItems({
             options: menuFacetOptions,
             categoryKey: groupConfig.key,
             categoryId,
-            facet: groupConfig.facetLabel,
           }),
         },
       ],

@@ -25,7 +25,7 @@ const seedCatalog = [
     ],
   },
   {
-    name: "Bikes",
+    name: "Motorcycles",
     parentCategory: "VEHICLE",
     brands: [
       { name: "Honda", models: ["CBR 600RR", "Africa Twin", "Gold Wing"] },

@@ -327,15 +327,20 @@ export const approveListingService = async (listingId, adminId) => {
     throw ApiError(400, "Only listings pending review can be approved");
   }
 
-  if (
-    listing.resubmissionPaymentRequired &&
-    !listing.listingPlanPurchase &&
-    Number(listing.planLimitsSnapshot?.priceSnapshot || 0) > 0
-  ) {
-    throw ApiError(
-      400,
-      "This resubmitted listing requires payment before it can be approved"
-    );
+  if (listing.resubmissionPaymentRequired && Number(listing.planLimitsSnapshot?.priceSnapshot || 0) > 0) {
+    const paidPurchase = await ListingPlanPurchase.findOne({
+      _id: listing.listingPlanPurchase,
+      listing: listing._id,
+      user: listing.owner,
+      status: "PAID",
+    });
+
+    if (!paidPurchase) {
+      throw ApiError(
+        400,
+        "This resubmitted listing requires payment before it can be approved"
+      );
+    }
   }
 
   const approvedAt = new Date();
@@ -717,7 +722,7 @@ export const rejectListingService = async (
       }
     }
 
-    listing.resubmissionPaymentRequired = false;
+    listing.resubmissionPaymentRequired = refundAmount > 0;
 
     listing.status = "REJECTED";
     listing.rejectionReasonCategory = rejectionReasonCategory;

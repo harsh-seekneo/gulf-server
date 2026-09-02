@@ -48,6 +48,7 @@ import {
   saveListingMediaStep,
   saveAsDraft,
   submitListing,
+  resubmitListing,
   deleteDraftListing,
   toggleListingActive,
   createBulkDraftListing,
@@ -186,6 +187,12 @@ router.post(
   "/:listingId/submit",
   validateRequest(vehicleListingIdParamSchema, "params"),
   submitListing
+);
+
+router.post(
+  "/:listingId/resubmit",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  resubmitListing
 );
 
 router.post(

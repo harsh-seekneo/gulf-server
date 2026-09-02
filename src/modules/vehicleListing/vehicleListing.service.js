@@ -53,9 +53,9 @@ const SEARCH_CATEGORY_CONFIG = {
     names: ["Cars"],
     vehicleFormTypes: ["CAR"],
   },
-  bikes: {
+  motorcycles: {
     parentCategory: "VEHICLE",
-    names: ["Bikes", "Motorcycles", "Motorbike", "Motorbikes"],
+    names: ["Motorcycles", "Motorcycle", "Motercycle", "Motercycles"],
     vehicleFormTypes: ["MOTORBIKE"],
   },
   "commercial-vehicles": {
@@ -104,12 +104,10 @@ const categoryAliases = {
   showrooms: "cars",
   dealer: "cars",
   dealers: "cars",
-  bike: "bikes",
-  bikes: "bikes",
-  motorcycle: "bikes",
-  motorcycles: "bikes",
-  motorbike: "bikes",
-  motorbikes: "bikes",
+  motercycle: "motorcycles",
+  motercycles: "motorcycles",
+  motorcycle: "motorcycles",
+  motorcycles: "motorcycles",
   commercial: "commercial-vehicles",
   "commercial-vehicle": "commercial-vehicles",
   "commercial-vehicles": "commercial-vehicles",
@@ -551,7 +549,7 @@ const HOME_CATEGORY_TYPE_COUNT_CONFIG = {
       { type: "convertible", patterns: ["\\bconvertible\\b"] },
     ],
   },
-  bikes: {
+  motorcycles: {
     formType: "MOTORBIKE",
     fields: ["$vehicleInfo.bikeType", "$vehicleInfo.bikeCategory"],
     items: [
@@ -619,7 +617,7 @@ const buildHomeCategoryTypeAccumulator = (categoryConfig, item) => {
 const getTypeSearchRegexes = (value) => {
   const values = new Set([humanizeSlug(value)]);
   const withoutBikeSuffix = humanizeSlug(value)
-    .replace(/\b(motor)?bike(s)?\b/gi, "")
+    .replace(/\bmotercycle(s)?\b/gi, "")
     .replace(/\bmotorcycle(s)?\b/gi, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -1502,7 +1500,7 @@ const COMPARE_SECTION_CONFIG = {
       fields: [
         field("year", "Year", "vehicleInfo.manufacturingYear"),
         field("condition", "Condition", "condition"),
-        field("bikeCategory", "Bike Category", [
+        field("bikeCategory", "Motorcycle Category", [
           "vehicleInfo.bikeCategory",
           "vehicleInfo.bikeType",
           "vehicleInfo.bodyType",
@@ -1558,7 +1556,7 @@ const getCategoryFormType = (category = {}) => {
   const key = normalizeToken(category.name);
   if (key.includes("commercial")) return "COMMERCIAL";
   if (key.includes("equipment")) return "HEAVY_EQUIPMENT";
-  if (key.includes("bike") || key.includes("motorcycle")) return "MOTORBIKE";
+  if (key.includes("motercycle") || key.includes("motorcycle")) return "MOTORBIKE";
   return "CAR";
 };
 
@@ -3536,8 +3534,6 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
     throw ApiError(400, "This listing can no longer be edited");
   }
 
-  const wasRejected = listing.status === "REJECTED";
-
   if (step === 1) {
     const category = await Category.findOne({
       _id: data.category,
@@ -3574,65 +3570,7 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
     listing.currentStep = Math.min(step + 1, 11);
   }
 
-  if (wasRejected) {
-    const session = await mongoose.startSession();
-
-    try {
-      session.startTransaction();
-
-      if (listing.subscriptionUsed) {
-        const subscription = await UserSubscription.findById(
-          listing.subscriptionUsed
-        ).session(session);
-
-        if (subscription) {
-          const maxListings = subscription.activeListingCountSnapshot;
-          const hasQuota =
-            maxListings === null ||
-            maxListings === undefined ||
-            subscription.listingsUsed < maxListings;
-
-          if (!hasQuota) {
-            throw ApiError(
-              403,
-              "Your plan has no remaining listing quota to resubmit this vehicle. Please upgrade your plan or free up a slot."
-            );
-          }
-
-          subscription.listingsUsed += 1;
-
-          if (
-            maxListings !== null &&
-            maxListings !== undefined &&
-            subscription.listingsUsed >= maxListings
-          ) {
-            subscription.status = "EXHAUSTED";
-          }
-
-          await subscription.save({ session });
-        }
-      }
-
-      await consumeListingAddOns({ listing, userId, session });
-
-      listing.status = "PENDING_REVIEW";
-      listing.rejectionReason = null;
-      listing.rejectionReasonCategory = null;
-      listing.submittedAt = new Date();
-      syncListingPromotions(listing);
-
-      await listing.save({ session });
-
-      await session.commitTransaction();
-    } catch (error) {
-      await session.abortTransaction();
-      throw error;
-    } finally {
-      session.endSession();
-    }
-  } else {
-    await listing.save();
-  }
+  await listing.save();
 
   return VehicleListing.findById(listing._id)
     .populate("category", "name parentCategory categoryImage vehicleFormType")
@@ -3990,7 +3928,6 @@ export const saveListingMediaStepService = async (
    if (!["DRAFT", "PENDING_REVIEW", "REJECTED"].includes(listing.status)) {
     throw ApiError(400, "This listing can no longer be edited");
   }
-  const wasRejected = listing.status === "REJECTED";
 
   if (!listing.planLimitsSnapshot) {
     throw ApiError(400, "Please select a plan before uploading media");
@@ -4042,64 +3979,7 @@ export const saveListingMediaStepService = async (
     listing.currentStep = 8;
   }
 
-  if (wasRejected) {
-    const session = await mongoose.startSession();
-
-    try {
-      session.startTransaction();
-
-      if (listing.subscriptionUsed) {
-        const subscription = await UserSubscription.findById(listing.subscriptionUsed).session(
-          session
-        );
-
-        if (subscription) {
-          const maxListings = subscription.activeListingCountSnapshot;
-          const hasQuota =
-            maxListings === null ||
-            maxListings === undefined ||
-            subscription.listingsUsed < maxListings;
-
-          if (!hasQuota) {
-            throw ApiError(
-              403,
-              "Your plan has no remaining listing quota to resubmit this vehicle. Please upgrade your plan or free up a slot."
-            );
-          }
-
-          subscription.listingsUsed += 1;
-
-          if (
-            maxListings !== null &&
-            maxListings !== undefined &&
-            subscription.listingsUsed >= maxListings
-          ) {
-            subscription.status = "EXHAUSTED";
-          }
-
-          await subscription.save({ session });
-        }
-      }
-
-      await consumeListingAddOns({ listing, userId, session });
-
-    listing.status = "PENDING_REVIEW";
-    listing.rejectionReason = null;
-    listing.rejectionReasonCategory = null;
-    listing.submittedAt = new Date();
-      syncListingPromotions(listing);
-
-      await listing.save({ session });
-      await session.commitTransaction();
-    } catch (error) {
-      await session.abortTransaction();
-      throw error;
-    } finally {
-      session.endSession();
-    }
-  } else {
-    await listing.save();
-  }
+  await listing.save();
   
 
   return VehicleListing.findById(listing._id)
@@ -4321,6 +4201,153 @@ export const submitListingService = async (listingId, userId) => {
     }
 
     return listing;
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
+export const resubmitListingService = async (listingId, userId) => {
+  const session = await mongoose.startSession();
+  let submittedListingId = null;
+  let exhaustedSubscriptionId = null;
+
+  try {
+    session.startTransaction();
+
+    const listing = await VehicleListing.findOne({
+      _id: listingId,
+      owner: userId,
+      isDeleted: false,
+    })
+      .populate("category", "vehicleFormType")
+      .session(session);
+
+    if (!listing) {
+      throw ApiError(404, "Listing not found");
+    }
+
+    if (listing.status !== "REJECTED") {
+      throw ApiError(400, "Only rejected listings can be resubmitted");
+    }
+
+    const skipsBrandRequirement = listing.category?.vehicleFormType === "SPECIAL_NUMBER";
+    const requiredChecks = [
+      [listing.category, "Category is required"],
+      [listing.listingType, "Listing type is required"],
+      [
+        listing.subscriptionUsed || listing.listingPlanPurchase || listing.planLimitsSnapshot?.planId,
+        "A plan must be selected",
+      ],
+      [listing.vehicleInfo?.title, "Vehicle title is required"],
+      ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
+      [listing.vehicleInfo?.sellerName, "Seller name is required"],
+      [listing.vehicleInfo?.mobileNumber, "Mobile number is required"],
+      [listing.vehicleInfo?.whatsappNumber, "WhatsApp number is required"],
+      [listing.vehicleInfo?.contactEmail, "Contact email is required"],
+      [listing.pricing?.price, "Price is required"],
+      [listing.location?.country, "Location is required"],
+      [listing.media?.featuredImage, "Featured image is required"],
+    ];
+
+    for (const [value, message] of requiredChecks) {
+      if (!value) {
+        throw ApiError(400, message);
+      }
+    }
+
+    const requiredPaymentAmount = Number(
+      listing.planLimitsSnapshot?.finalPriceSnapshot ??
+        listing.planLimitsSnapshot?.priceSnapshot ??
+        0
+    );
+
+    if (listing.listingPlanPurchase) {
+      const purchase = await ListingPlanPurchase.findOne({
+        _id: listing.listingPlanPurchase,
+        user: userId,
+        listing: listing._id,
+        status: "PAID",
+      }).session(session);
+
+      if (!purchase && (listing.resubmissionPaymentRequired || requiredPaymentAmount > 0)) {
+        throw ApiError(400, "Please complete payment before resubmitting this listing");
+      }
+    } else if (listing.subscriptionUsed) {
+      const subscription = await UserSubscription.findOne({
+        _id: listing.subscriptionUsed,
+        user: userId,
+      }).session(session);
+
+      if (!subscription || subscription.status !== "ACTIVE") {
+        throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
+      }
+
+      const hasQuota =
+        subscription.activeListingCountSnapshot === null ||
+        subscription.activeListingCountSnapshot === undefined ||
+        subscription.listingsUsed < subscription.activeListingCountSnapshot;
+
+      if (!hasQuota) {
+        throw ApiError(403, "Selected plan has no remaining listing quota");
+      }
+
+      subscription.listingsUsed += 1;
+
+      if (
+        subscription.activeListingCountSnapshot !== null &&
+        subscription.activeListingCountSnapshot !== undefined &&
+        subscription.listingsUsed >= subscription.activeListingCountSnapshot
+      ) {
+        subscription.status = "EXHAUSTED";
+        exhaustedSubscriptionId = subscription._id;
+      }
+
+      await subscription.save({ session });
+    } else if (listing.planLimitsSnapshot?.planId) {
+      if (listing.resubmissionPaymentRequired || requiredPaymentAmount > 0) {
+        throw ApiError(400, "Please complete payment before resubmitting this listing");
+      }
+    } else {
+      throw ApiError(400, "A plan must be selected");
+    }
+
+    await consumeListingAddOns({ listing, userId, session });
+
+    listing.status = "PENDING_REVIEW";
+    listing.rejectionReason = null;
+    listing.rejectionReasonCategory = null;
+    listing.resubmissionPaymentRequired = false;
+    listing.submittedAt = new Date();
+    listing.currentStep = 11;
+    syncListingPromotions(listing);
+
+    await listing.save({ session });
+    await session.commitTransaction();
+
+    submittedListingId = listing._id;
+
+    await notifySafely(
+      () => sendListingSubmittedNotification({ listingId: submittedListingId }),
+      "notification:listings:resubmitted"
+    );
+
+    if (exhaustedSubscriptionId) {
+      await notifySafely(
+        () =>
+          sendListingLimitReachedNotification({
+            subscriptionId: exhaustedSubscriptionId,
+          }),
+        "notification:subscriptions:listing-limit"
+      );
+    }
+
+    return VehicleListing.findById(listing._id)
+      .populate("category", "name parentCategory categoryImage vehicleFormType")
+      .populate("vehicleInfo.brand", "name brandLogo")
+      .populate("vehicleInfo.catalogModel", "name");
   } catch (error) {
     await session.abortTransaction();
     throw error;

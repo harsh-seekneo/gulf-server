@@ -15,7 +15,7 @@ const expectedFormTypes = [
     vehicleFormType: "CAR",
   },
   {
-    names: ["Bikes", "Motorbikes", "Motorbike", "Motorcycles", "Motorcycle"],
+    names: ["Motorcycles", "Motorcycle", "Motercycle", "Motercycles"],
     parentCategory: "VEHICLE",
     vehicleFormType: "MOTORBIKE",
   },

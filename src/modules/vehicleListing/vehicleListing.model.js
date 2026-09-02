@@ -50,7 +50,7 @@ const vehicleInfoSchema = new Schema(
     _id: false,
     // Allows category-specific fields (e.g. payloadCapacity for
     // Commercial, bucketCapacity for Heavy Equipment, bikeCategory
-    // for Motorbikes) to be saved even though they aren't declared
+    // for Motorcycles) to be saved even though they aren't declared
     // above. Explicitly declared fields still get type casting;
     // anything extra is stored as-is.
     strict: false,

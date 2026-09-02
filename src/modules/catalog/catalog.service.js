@@ -19,63 +19,17 @@ export const CATALOG_MENU_GROUPS = [
     facetLabel: "Body Type",
     brandColumns: 4,
     facetColumns: 1,
-    facets: [
-      "Sedan",
-      "Hatchback",
-      "SUV",
-      "Crossover",
-      "Coupe",
-      "Convertible",
-      "Wagon",
-      "Pickup",
-      "MPV",
-      "Minivan",
-      "Van",
-      "Fastback",
-      "Liftback",
-      "Roadster",
-      "Targa",
-      "Chassis Cab",
-    ],
   },
   {
-    key: "bikes",
-    categoryName: "Bikes",
-    categoryAliases: ["Motorcycles", "Motorcycle", "Motorbike", "Motorbikes"],
-    label: "Bikes",
-    singularLabel: "Bike",
+    key: "motorcycles",
+    categoryName: "Motorcycles",
+    categoryAliases: ["Motorcycle", "Motercycle", "Motercycles"],
+    label: "Motorcycles",
+    singularLabel: "Motorcycle",
     parentCategory: "VEHICLE",
-    facetLabel: "Bike Category",
+    facetLabel: "Motorcycle Category",
     brandColumns: 3,
     facetColumns: 2,
-    facets: [
-      "Sport Bike",
-      "Naked Bike",
-      "Super Sport",
-      "Cruiser",
-      "Touring Bike",
-      "Adventure Bike (ADV)",
-      "Dual Sport",
-      "Enduro",
-      "Motocross",
-      "Dirt Bike",
-      "Supermoto",
-      "Street Bike",
-      "Cafe Racer",
-      "Scrambler",
-      "Bobber",
-      "Chopper",
-      "Scooter",
-      "Maxi Scooter",
-      "Moped",
-      "Underbone",
-      "Electric Motorcycle",
-      "Electric Scooter",
-      "Mini Bike",
-      "Pocket Bike",
-      "ATV / Quad Bike",
-      "Sidecar Motorcycle",
-    ],
   },
   {
     key: "commercial-vehicles",
@@ -87,36 +41,6 @@ export const CATALOG_MENU_GROUPS = [
     facetLabel: "Body Type",
     brandColumns: 2,
     facetColumns: 1,
-    facets: [
-      "Ambulance",
-      "Bus",
-      "Cargo Van",
-      "Car Carrier",
-      "Car Transporter",
-      "Chassis Cab",
-      "Container Truck",
-      "Crew Bus",
-      "Delivery Van",
-      "Flatbed Truck",
-      "Food Truck",
-      "Mini Bus",
-      "Mini Truck",
-      "Panel Van",
-      "Pickup Truck",
-      "Prime Mover",
-      "Refrigerated Truck",
-      "Recovery Truck",
-      "School Bus",
-      "Semi-Trailer",
-      "Service Truck",
-      "Stake Truck",
-      "Tanker Truck",
-      "Tipper Truck",
-      "Tow Truck",
-      "Tractor Head",
-      "Van",
-      "Water Tanker Truck",
-    ],
   },
   {
     key: "heavy-equipments",
@@ -128,43 +52,6 @@ export const CATALOG_MENU_GROUPS = [
     facetLabel: "Equipment Type",
     brandColumns: 2,
     facetColumns: 2,
-    facets: [
-      "Articulated Dump Truck",
-      "Asphalt Distributor",
-      "Asphalt Paver",
-      "Backhoe Loader",
-      "Boom Lift",
-      "Bulldozer",
-      "Cold Planer",
-      "Compact Track Loader",
-      "Compactor",
-      "Concrete Batching Plant",
-      "Concrete Mixer",
-      "Concrete Pump",
-      "Crawler Crane",
-      "Crawler Loader",
-      "Directional Drill",
-      "Drilling Rig",
-      "Excavator",
-      "Forklift",
-      "Generator",
-      "Mini Tractor",
-      "Mobile Crane",
-      "Motor Grader",
-      "Power Tiller",
-      "Reach Stacker",
-      "Road Roller",
-      "Scissor Lift",
-      "Skid Steer Loader",
-      "Telehandler",
-      "Tower Crane",
-      "Tractor",
-      "Trencher",
-      "Truck-Mounted Crane",
-      "Water Bowser",
-      "Wheel Loader",
-      "Wheel Tractor Scraper",
-    ],
   },
   {
     key: "buggy",
@@ -175,20 +62,6 @@ export const CATALOG_MENU_GROUPS = [
     facetLabel: "Buggy Type",
     brandColumns: 3,
     facetColumns: 2,
-    facets: [
-      "All-Terrain Vehicle (ATV)",
-      "Amphibious Buggy",
-      "Beach Buggy",
-      "Dune Buggy",
-      "Go-Kart",
-      "Golf Buggy",
-      "Off-Road Buggy",
-      "Recreational Buggy",
-      "Side-by-Side (SxS)",
-      "Sport UTV",
-      "Utility Task Vehicle (UTV)",
-      "Youth ATV",
-    ],
   },
   {
     key: "caravan",
@@ -200,22 +73,12 @@ export const CATALOG_MENU_GROUPS = [
     facetLabel: "Caravan Type",
     brandColumns: 3,
     facetColumns: 2,
-    facets: [
-      "Camper Trailer",
-      "Expandable Caravan",
-      "Fifth Wheel",
-      "Off-Road Caravan",
-      "Pop-Top Caravan",
-      "Teardrop Trailer",
-      "Toy Hauler",
-      "Travel Trailer",
-    ],
   },
 ];
 
 const ARABIC_MENU_LABELS = {
   cars: { label: "السيارات", singularLabel: "سيارة", facetLabel: "نوع الهيكل" },
-  bikes: { label: "الدراجات", singularLabel: "دراجة", facetLabel: "فئة الدراجة" },
+  motorcycles: { label: "الدراجات النارية", singularLabel: "دراجة نارية", facetLabel: "فئة الدراجة النارية" },
   "commercial-vehicles": {
     label: "المركبات التجارية",
     singularLabel: "مركبة تجارية",
@@ -398,20 +261,6 @@ const mapMenuItems = (items, params) => {
     }),
   }));
 };
-
-const createFacetItems = ({ facets, categoryKey, categoryId, facet }) => {
-  return mapFacetOptionsToMenuItems({
-    options: facets.map((label, index) => ({
-      label,
-      value: createSearchValue(label),
-    })),
-    categoryKey,
-    categoryId,
-    facet,
-  });
-};
-
-
 
 /*
 |--------------------------------------------------------------------------
@@ -1734,24 +1583,6 @@ const resolveMenuCategoryForFacetOptions = async ({ category, categoryKey }) => 
   });
 };
 
-const getFallbackFacetOptions = ({ categoryKey, categoryId = "" }) => {
-  const group = getMenuGroupByKey(categoryKey);
-
-  if (!group) {
-    return [];
-  }
-
-  return group.facets.map((label) => ({
-    _id: `${categoryKey}-${createSearchValue(label)}`,
-    category: categoryId || null,
-    facetKey: "type",
-    label,
-    value: createSearchValue(label),
-    status: "ACTIVE",
-    isFallback: true,
-  }));
-};
-
 const ensureFacetOptionNotDuplicate = async ({
   category,
   facetKey,
@@ -1879,20 +1710,9 @@ export const getFacetOptionsService = async (query) => {
 
 export const getFacetOptionOptionsService = async (query, language = "en") => {
   const category = await resolveMenuCategoryForFacetOptions(query);
-  const categoryKey = query.categoryKey || getMenuGroupForCategory(category)?.key || "";
-  const categoryId = category?._id ? String(category._id) : "";
 
   if (!category) {
-    const fallbackOptions = getFallbackFacetOptions({ categoryKey });
-
-    await translateDocuments({
-      documents: fallbackOptions,
-      model: null,
-      language,
-      paths: ["label"],
-    });
-
-    return fallbackOptions;
+    return [];
   }
 
   const options = await FacetOption.find({
@@ -1916,16 +1736,7 @@ export const getFacetOptionOptionsService = async (query, language = "en") => {
     return options.map(getFacetOptionPayload);
   }
 
-  const fallbackOptions = getFallbackFacetOptions({ categoryKey, categoryId });
-
-  await translateDocuments({
-    documents: fallbackOptions,
-    model: null,
-    language,
-    paths: ["label"],
-  });
-
-  return fallbackOptions.map(getFacetOptionPayload);
+  return [];
 };
 
 export const updateFacetOptionService = async (facetOptionId, payload) => {
@@ -2221,14 +2032,7 @@ export const getCatalogMegaMenuService = async (language = "en") => {
 
     const categoryId = String(category._id);
     const categoryBrands = brandsByCategory.get(categoryId) || [];
-    const dynamicFacetOptions = facetOptionsByCategory.get(categoryId) || [];
-    const fallbackFacetOptions = getFallbackFacetOptions({
-      categoryKey: groupConfig.key,
-      categoryId,
-    }).map(getFacetOptionPayload);
-    const menuFacetOptions = dynamicFacetOptions.length
-      ? dynamicFacetOptions
-      : fallbackFacetOptions;
+    const menuFacetOptions = facetOptionsByCategory.get(categoryId) || [];
     const baseParams = {
       category: groupConfig.key,
       categoryId,

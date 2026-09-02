@@ -25,8 +25,8 @@ const csvSources = [
       path.join(userProfile, "Downloads", "GIC Master file.xlsx - Car's brands Models, Variants.csv"),
   },
   {
-    key: "bikes",
-    categoryName: "Bikes",
+    key: "motorcycles",
+    categoryName: "Motorcycles",
     parentCategory: "VEHICLE",
     vehicleFormType: "MOTORBIKE",
     filePath:

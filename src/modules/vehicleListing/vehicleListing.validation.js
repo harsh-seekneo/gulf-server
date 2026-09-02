@@ -11,6 +11,29 @@ const objectId = Joi.string()
   })
   .messages({ "objectId.invalid": "{{#label}} is invalid" });
 
+const objectIdValue = (label) =>
+  Joi.any()
+    .custom((value, helpers) => {
+      if (value === undefined || value === null || value === "") {
+        return value;
+      }
+
+      const candidate =
+        typeof value === "object" && value !== null ? value._id || value.id : value;
+      const candidateText =
+        typeof candidate === "string" ? candidate.trim() : candidate?.toString?.().trim();
+
+      if (
+        typeof candidateText !== "string" ||
+        !mongoose.Types.ObjectId.isValid(candidateText)
+      ) {
+        return helpers.message(`${label} must be selected from the list`);
+      }
+
+      return candidateText;
+    })
+    .allow(null, "");
+
 const CAR_FUEL_TYPES = ["Petrol", "Diesel", "Hybrid", "Plug-in Hybrid", "Electric"];
 const CAR_TRANSMISSIONS = ["Automatic", "Manual", "CVT", "DCT"];
 const CAR_VEHICLE_CLASSES = [
@@ -158,8 +181,8 @@ export const step4Schema = Joi.object({
   title: Joi.string().trim().min(3).max(150).messages({
     "string.min": "Title must be at least 3 characters",
   }),
-  brand: objectId,
-  catalogModel: objectId,
+  brand: objectIdValue("Brand"),
+  catalogModel: objectIdValue("Model"),
   variantTrim: Joi.string().trim().max(100).allow("", null),
   manufacturingYear: Joi.number()
     .integer()

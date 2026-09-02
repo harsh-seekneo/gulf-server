@@ -19,6 +19,7 @@ import {
   saveListingMediaStepService,
   saveAsDraftService,
   submitListingService,
+  resubmitListingService,
   deleteDraftListingService,
   toggleListingActiveService,
   createBulkDraftListingService,
@@ -190,6 +191,15 @@ export const submitListing = asyncHandler(async (req, res) => {
   const listing = await submitListingService(listingId, userId);
 
   return ApiResponse(res, 201, listing, "Listing submitted for review successfully");
+});
+
+export const resubmitListing = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await resubmitListingService(listingId, userId);
+
+  return ApiResponse(res, 200, listing, "Listing resubmitted for review successfully");
 });
 
 export const deleteDraftListing = asyncHandler(async (req, res) => {

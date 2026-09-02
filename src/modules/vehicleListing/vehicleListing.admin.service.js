@@ -2,16 +2,19 @@ import mongoose from "mongoose";
 
 import VehicleListing from "./vehicleListing.model.js";
 import ListingReport from "./listingReport.model.js";
+import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
 import Category from "../catalog/models/category.model.js";
+import { creditWalletService } from "../wallet/wallet.service.js";
 import {
   sendVehicleApprovalEmail,
   sendVehicleRejectionEmail,
 } from "../../utils/reviewNotification.email.js";
 import {
   notifySafely,
+  sendRefundProcessedNotification,
   sendListingReviewNotification,
 } from "../notifications/notification.service.js";
 
@@ -601,8 +604,8 @@ export const updateListingReportStatusService = async (reportId, status) => {
 
 /*
 |--------------------------------------------------------------------------
-| Reject listing — refunds the consumed quota slot back to the
-| user's plan, since the listing never actually got published.
+| Reject listing — returns consumed quota and refunds paid one-time
+| listing purchases to the user's wallet.
 |--------------------------------------------------------------------------
 */
 export const rejectListingService = async (
@@ -612,6 +615,7 @@ export const rejectListingService = async (
 ) => {
   const session = await mongoose.startSession();
   let transactionCommitted = false;
+  let walletRefund = null;
 
   try {
     session.startTransaction();
@@ -627,6 +631,56 @@ export const rejectListingService = async (
 
     if (listing.status !== "PENDING_REVIEW") {
       throw ApiError(400, "Only listings pending review can be rejected");
+    }
+
+    let refundAmount = 0;
+
+    if (listing.listingPlanPurchase) {
+      const purchase = await ListingPlanPurchase.findOne({
+        _id: listing.listingPlanPurchase,
+        listing: listing._id,
+        user: listing.owner,
+        status: { $in: ["PAID", "REFUNDED"] },
+      })
+        .populate("paymentIntent", "currency")
+        .session(session);
+
+      if (purchase?.status === "PAID" && Number(purchase.finalPrice || 0) > 0) {
+        walletRefund = await creditWalletService({
+          userId: listing.owner,
+          amount: purchase.finalPrice,
+          currency:
+            purchase.paymentIntent?.currency ||
+            listing.pricing?.currency ||
+            getCurrencyForListingCountry(listing.location?.country),
+          type: "LISTING_REFUND",
+          referenceModel: "ListingPlanPurchase",
+          referenceId: purchase._id,
+          description: `Refund for rejected listing ${listing.listingId || listing._id}`,
+          metadata: {
+            listingId: listing.listingId,
+            listing: listing._id,
+            purchase: purchase._id,
+            plan: purchase.plan,
+            planName: purchase.planNameSnapshot,
+            basePrice: purchase.basePrice,
+            vatAmount: purchase.vatAmount,
+            finalPrice: purchase.finalPrice,
+            originalPaymentMethod: purchase.paymentMethod,
+            walletAmountUsed: purchase.walletAmountUsed,
+            onlineAmountPaid: purchase.onlineAmountPaid,
+            paymentReference: purchase.paymentReference,
+          },
+          adminId,
+          session,
+        });
+
+        purchase.status = "REFUNDED";
+        await purchase.save({ session });
+        refundAmount = walletRefund.transaction.amount;
+      } else if (purchase?.status === "REFUNDED") {
+        refundAmount = purchase.finalPrice || 0;
+      }
     }
 
     if (listing.subscriptionUsed && !listing.isBulkListing) {
@@ -722,6 +776,16 @@ export const rejectListingService = async (
         }),
       "notification:listings:rejected"
     );
+
+    if (walletRefund) {
+      await notifySafely(
+        () =>
+          sendRefundProcessedNotification({
+            transactionId: walletRefund.transaction._id,
+          }),
+        "notification:wallet:listing-refund"
+      );
+    }
 
     return reviewedListing;
   } catch (error) {

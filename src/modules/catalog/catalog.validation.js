@@ -19,7 +19,22 @@ const statusSchema = Joi.string()
   .uppercase()
   .valid("ACTIVE", "INACTIVE");
 
+const categoryFormTypesByParent = {
+  VEHICLE: ["CAR", "COMMERCIAL", "MOTORBIKE", "BUGGY", "SPECIAL_NUMBER"],
+  EQUIPMENT: ["HEAVY_EQUIPMENT", "CARAVAN"],
+};
 
+const validateCategoryFormTypeForParent = (value, helpers) => {
+  const allowedFormTypes = categoryFormTypesByParent[value.parentCategory] || [];
+
+  if (allowedFormTypes.includes(value.vehicleFormType)) {
+    return value;
+  }
+
+  return helpers.message(
+    `${value.vehicleFormType || "Selected form type"} is not valid for ${value.parentCategory || "selected"} categories`,
+  );
+};
 
 /*
 |--------------------------------------------------------------------------
@@ -60,14 +75,12 @@ export const createCategorySchema = Joi.object({
   }),
 
   vehicleFormType: Joi.string()
+    .empty("")
     .valid("CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE", "BUGGY", "CARAVAN", "SPECIAL_NUMBER")
-    .when("parentCategory", {
-      is: "VEHICLE",
-      then: Joi.required(),
-      otherwise: Joi.optional().allow(null),
-    })
+    .required()
     .messages({
-      "any.required": "Vehicle form type is required for vehicle categories",
+      "any.required": "Vehicle form type is required",
+      "string.empty": "Vehicle form type is required",
     }),
 
   parentCategory: Joi.string()
@@ -87,18 +100,16 @@ export const createCategorySchema = Joi.object({
 
   status: statusSchema.default("ACTIVE"),
 
-});
+}).custom(validateCategoryFormTypeForParent);
 export const updateCategorySchema = Joi.object({
   name: Joi.string().trim().min(2).max(100),
   vehicleFormType: Joi.string()
+    .empty("")
     .valid("CAR", "COMMERCIAL", "HEAVY_EQUIPMENT", "MOTORBIKE", "BUGGY", "CARAVAN", "SPECIAL_NUMBER")
-    .when("parentCategory", {
-      is: "VEHICLE",
-      then: Joi.required(),
-      otherwise: Joi.optional().allow(null),
-    })
+    .required()
     .messages({
-      "any.required": "Vehicle form type is required for vehicle categories",
+      "any.required": "Vehicle form type is required",
+      "string.empty": "Vehicle form type is required",
     }),
 
   parentCategory: Joi.string()
@@ -127,6 +138,7 @@ export const updateCategorySchema = Joi.object({
     .default(false),
 
 })
+  .custom(validateCategoryFormTypeForParent)
   .min(1)
   .messages({
     "object.min": "At least one field is required to update category",

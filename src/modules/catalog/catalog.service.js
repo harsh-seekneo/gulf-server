@@ -673,6 +673,10 @@ export const updateCategoryService =
         payload.name.trim();
     }
 
+    if (payload.parentCategory !== undefined) {
+      category.parentCategory = payload.parentCategory;
+    }
+
     if (payload.vehicleFormType !== undefined) {
       category.vehicleFormType = payload.vehicleFormType;
     }

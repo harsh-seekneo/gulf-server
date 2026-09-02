@@ -3007,7 +3007,50 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
   const limit = Math.min(Math.max(Number(query.limit) || 4, 1), 48);
   const skip = (page - 1) * limit;
   const search = query.q?.trim();
+  const featuredOnly =
+    query.featuredOnly === true || String(query.featuredOnly || "").toLowerCase() === "true";
   const selectedCountryFilter = getSelectedCountryFilter(query);
+  const listingImageUrlsExpression = {
+    $filter: {
+      input: {
+        $concatArrays: [
+          {
+            $cond: [
+              {
+                $and: [
+                  { $ne: ["$media.featuredImage.url", null] },
+                  { $ne: ["$media.featuredImage.url", ""] },
+                ],
+              },
+              ["$media.featuredImage.url"],
+              [],
+            ],
+          },
+          {
+            $map: {
+              input: { $ifNull: ["$media.images", []] },
+              as: "image",
+              in: "$$image.url",
+            },
+          },
+          {
+            $map: {
+              input: { $ifNull: ["$media.secondaryImages", []] },
+              as: "image",
+              in: "$$image.url",
+            },
+          },
+        ],
+      },
+      as: "imageUrl",
+      cond: {
+        $and: [
+          { $ne: ["$$imageUrl", null] },
+          { $ne: ["$$imageUrl", ""] },
+        ],
+      },
+    },
+  };
   const dealerMatch = {
     status: "APPROVED",
     isPublished: true,
@@ -3033,13 +3076,12 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
       $lookup: {
         from: "dealersubscriptions",
         let: { dealerId: "$_id" },
-        as: "featuredDealerSubscriptions",
+        as: "activeDealerSubscriptions",
         pipeline: [
           {
             $match: {
               $expr: { $eq: ["$dealer", "$$dealerId"] },
-              isAddOn: true,
-              promotionTypeSnapshot: "FEATURED_DEALER",
+              isAddOn: false,
               status: "ACTIVE",
               $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
             },
@@ -3050,9 +3092,37 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
     },
     {
       $match: {
-        "featuredDealerSubscriptions.0": { $exists: true },
+        "activeDealerSubscriptions.0": { $exists: true },
       },
     },
+    ...(featuredOnly
+      ? [
+          {
+            $lookup: {
+              from: "dealersubscriptions",
+              let: { dealerId: "$_id" },
+              as: "featuredDealerSubscriptions",
+              pipeline: [
+                {
+                  $match: {
+                    $expr: { $eq: ["$dealer", "$$dealerId"] },
+                    isAddOn: true,
+                    promotionTypeSnapshot: "FEATURED_DEALER",
+                    status: "ACTIVE",
+                    $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
+                  },
+                },
+                { $limit: 1 },
+              ],
+            },
+          },
+          {
+            $match: {
+              "featuredDealerSubscriptions.0": { $exists: true },
+            },
+          },
+        ]
+      : []),
     {
       $lookup: {
         from: "vehiclelistings",
@@ -3071,6 +3141,7 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
               _id: null,
               totalListings: { $sum: 1 },
               totalViews: { $sum: "$viewCount" },
+              totalPhotos: { $sum: { $size: listingImageUrlsExpression } },
             },
           },
         ],
@@ -3090,18 +3161,14 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
             },
           },
           { $sort: { viewCount: -1, publishedAt: -1 } },
-          { $limit: 3 },
           {
             $project: {
               _id: 0,
-              image: {
-                $ifNull: [
-                  "$media.featuredImage.url",
-                  { $first: "$media.images.url" },
-                ],
-              },
+              images: listingImageUrlsExpression,
             },
           },
+          { $unwind: "$images" },
+          { $limit: 5 },
         ],
       },
     },
@@ -3135,9 +3202,10 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
         },
         listingsCount: { $ifNull: [{ $first: "$listingStats.totalListings" }, 0] },
         totalViews: { $ifNull: [{ $first: "$listingStats.totalViews" }, 0] },
+        photoCount: { $ifNull: [{ $first: "$listingStats.totalPhotos" }, 0] },
         previewImages: {
           $filter: {
-            input: "$previewListings.image",
+            input: "$previewListings.images",
             as: "image",
             cond: { $ne: ["$$image", null] },
           },
@@ -3146,7 +3214,6 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
       },
     },
     { $match: { name: { $ne: "" } } },
-    ...(selectedCountryFilter ? [{ $match: { listingsCount: { $gt: 0 } } }] : []),
     { $sort: { listingsCount: -1, totalViews: -1, memberSince: -1 } },
   ];
 

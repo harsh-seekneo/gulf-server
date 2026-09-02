@@ -378,6 +378,7 @@ export const featuredDealersQuerySchema = Joi.object({
   q: Joi.string().trim().max(120).allow("").default(""),
   city: Joi.string().trim().max(120).allow("").default(""),
   lang: Joi.string().valid("en", "ar").optional(),
+  featuredOnly: Joi.boolean().truthy("true").falsy("false").default(false),
   country: Joi.string().trim().max(120).allow("").default(""),
   selectedCountry: Joi.string().trim().max(120).allow("").default(""),
   countryName: Joi.string().trim().max(120).allow("").default(""),

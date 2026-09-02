@@ -6,6 +6,7 @@ import {
   loginAdmin,
   loginUser,
   logoutAdmin,
+  updateAdminPassword,
   logoutUser,
   refreshAdminToken,
   refreshUserToken,
@@ -56,6 +57,13 @@ router.post("/admin/refresh-token", requireAllowedOrigin, refreshAdminToken);
 router.post("/admin/logout", requireAllowedOrigin, logoutAdmin);
 
 router.get("/admin/me", authenticateAdmin, getCurrentAdmin);
+
+router.patch(
+  "/admin/update-password",
+  authenticateAdmin,
+  validateRequest(updatePasswordSchema),
+  updateAdminPassword
+);
 
 router.post(
   "/user/register",

@@ -308,6 +308,38 @@ export const getAdminProfileService = async (adminId) => {
   }
 };
 
+export const updateAdminPasswordService = async (
+  adminId,
+  { currentPassword, newPassword },
+) => {
+  const admin = await Admin.findById(adminId).select("+password");
+
+  if (!admin) {
+    throw ApiError(404, "Admin account not found");
+  }
+
+  if (!admin.isActive) {
+    throw ApiError(403, "Your admin account is inactive");
+  }
+
+  const isCurrentPasswordCorrect = await admin.comparePassword(currentPassword);
+
+  if (!isCurrentPasswordCorrect) {
+    throw ApiError(401, "Current password is incorrect");
+  }
+
+  const isSameAsOld = await admin.comparePassword(newPassword);
+
+  if (isSameAsOld) {
+    throw ApiError(400, "New password must be different from your current password");
+  }
+
+  admin.password = newPassword;
+  await admin.save();
+
+  return { updated: true };
+};
+
 export const registerUserService = async (payload) => {
   const normalizedEmail = payload.email.toLowerCase().trim();
 

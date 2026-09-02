@@ -17,6 +17,7 @@ import {
   verifyPasswordOtpService,
   verifyPhoneOtpService,
   updatePasswordService,
+  updateAdminPasswordService,
 } from "./auth.service.js";
 
 const getRefreshTokenCookieOptions = () => ({
@@ -92,6 +93,13 @@ export const getCurrentAdmin = asyncHandler(async (req, res) => {
     admin,
     "Admin profile fetched successfully"
   );
+});
+
+export const updateAdminPassword = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await updateAdminPasswordService(req.admin._id, payload);
+
+  return ApiResponse(res, 200, result, "Admin password updated successfully");
 });
 
 export const registerUser = asyncHandler(async (req, res) => {

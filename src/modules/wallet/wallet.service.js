@@ -169,6 +169,7 @@ const createWalletRefundSources = async ({
   advertisement = null,
   paymentIntent = null,
   sources = [],
+  metadata = {},
   session = null,
 }) => {
   const validSourcesMap = sources
@@ -214,8 +215,13 @@ const createWalletRefundSources = async ({
           amount: source.amount,
           availableAmount: source.amount,
           metadata: {
-            advertisementId: advertisement?.advertisementId || "",
-            paymentIntent: paymentIntent?.publicId || "",
+            ...(advertisement
+              ? { advertisementId: advertisement.advertisementId || "" }
+              : {}),
+            ...(paymentIntent
+              ? { paymentIntent: paymentIntent.publicId || String(paymentIntent._id) }
+              : {}),
+            ...(metadata || {}),
           },
         },
       ],
@@ -375,6 +381,68 @@ const buildAdvertisementRefundSources = async ({
   if (advertisement.walletTransaction) {
     const walletTransaction = await WalletTransaction.findById(
       advertisement.walletTransaction,
+    )
+      .select("metadata")
+      .session(session);
+    const walletSources =
+      walletTransaction?.metadata?.[WALLET_SOURCE_ALLOCATION_KEY] ||
+      paymentIntent?.metadata?.[WALLET_SOURCE_ALLOCATION_KEY] ||
+      [];
+
+    sources.push(...walletSources);
+  }
+
+  return sources;
+};
+
+const getPaymentIntentForListingPurchase = async ({ purchase, session = null }) => {
+  if (purchase.paymentIntent) {
+    if (
+      typeof purchase.paymentIntent === "object" &&
+      (purchase.paymentIntent.providerChargeId !== undefined ||
+        purchase.paymentIntent.publicId !== undefined)
+    ) {
+      return purchase.paymentIntent;
+    }
+
+    return PaymentIntent.findById(purchase.paymentIntent).session(session);
+  }
+
+  if (purchase.paymentReference) {
+    return PaymentIntent.findOne({
+      providerChargeId: String(purchase.paymentReference).split("+").pop(),
+    }).session(session);
+  }
+
+  return null;
+};
+
+const buildListingRefundSources = async ({
+  purchase,
+  paymentIntent,
+  session = null,
+}) => {
+  const sources = [];
+  const onlineAmount = roundMoney(
+    purchase.onlineAmountPaid || paymentIntent?.onlineAmount || 0,
+  );
+  const tapChargeId =
+    paymentIntent?.providerChargeId ||
+    (purchase.paymentReference && purchase.paymentMethod !== "WALLET"
+      ? String(purchase.paymentReference).split("+").pop()
+      : "");
+
+  if (onlineAmount > 0 && tapChargeId) {
+    sources.push({
+      tapChargeId,
+      amount: onlineAmount,
+      currency: paymentIntent?.currency || getWalletCurrency(),
+    });
+  }
+
+  if (purchase.walletTransaction) {
+    const walletTransaction = await WalletTransaction.findById(
+      purchase.walletTransaction,
     )
       .select("metadata")
       .session(session);
@@ -838,6 +906,74 @@ export const creditAdvertisementRefundService = async ({
       advertisement,
       paymentIntent,
       sources,
+      session,
+    });
+  }
+
+  return creditResult;
+};
+
+export const creditListingRefundService = async ({
+  listing,
+  purchase,
+  adminId,
+  session = null,
+}) => {
+  if (!purchase?.user || Number(purchase.finalPrice || 0) <= 0) {
+    return null;
+  }
+
+  const paymentIntent = await getPaymentIntentForListingPurchase({
+    purchase,
+    session,
+  });
+  const sources = await buildListingRefundSources({
+    purchase,
+    paymentIntent,
+    session,
+  });
+  const creditResult = await creditWalletService({
+    userId: purchase.user,
+    amount: purchase.finalPrice,
+    currency:
+      paymentIntent?.currency ||
+      listing?.pricing?.currency ||
+      getWalletCurrency(),
+    type: "LISTING_REFUND",
+    referenceModel: "ListingPlanPurchase",
+    referenceId: purchase._id,
+    description: `Refund for rejected listing ${listing?.listingId || listing?._id}`,
+    metadata: {
+      listingId: listing?.listingId,
+      listing: listing?._id,
+      purchase: purchase._id,
+      plan: purchase.plan,
+      planName: purchase.planNameSnapshot,
+      basePrice: purchase.basePrice,
+      vatAmount: purchase.vatAmount,
+      finalPrice: purchase.finalPrice,
+      originalPaymentMethod: purchase.paymentMethod,
+      walletAmountUsed: purchase.walletAmountUsed,
+      onlineAmountPaid: purchase.onlineAmountPaid,
+      paymentReference: purchase.paymentReference,
+      tapChargeSources: sources,
+    },
+    adminId,
+    session,
+  });
+
+  if (!creditResult.alreadyProcessed) {
+    await createWalletRefundSources({
+      wallet: creditResult.wallet,
+      transaction: creditResult.transaction,
+      paymentIntent,
+      sources,
+      metadata: {
+        listingId: listing?.listingId || "",
+        listing: listing?._id ? String(listing._id) : "",
+        purchase: String(purchase._id),
+        plan: purchase.plan ? String(purchase.plan) : "",
+      },
       session,
     });
   }

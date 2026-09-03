@@ -10,11 +10,13 @@ import {
   expireListingsJob,
   sendListingExpiryRemindersJob,
 } from "./listingExpiryNotification.job.js";
+import { expirePaymentIntentsJob } from "../../payment/paymentExpiry.job.js";
 import { runJobSafely } from "./notificationJob.utils.js";
 
 const notificationJobs = [
   ["listing-expiry-reminders", sendListingExpiryRemindersJob],
   ["expire-listings", expireListingsJob],
+  ["expire-payment-intents", expirePaymentIntentsJob],
   ["advertisement-expiry-reminders", sendAdvertisementExpiryRemindersJob],
   ["expire-advertisements", expireAdvertisementsJob],
   [

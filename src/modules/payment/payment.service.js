@@ -56,6 +56,52 @@ const FAILED_TAP_STATUSES = new Set([
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
+const FINALIZABLE_PAYMENT_STATUSES = [
+  PAYMENT_STATUSES.CREATED,
+  PAYMENT_STATUSES.REQUIRES_ACTION,
+];
+
+const TERMINAL_PAYMENT_STATUSES = [
+  PAYMENT_STATUSES.CAPTURED,
+  PAYMENT_STATUSES.FAILED,
+  PAYMENT_STATUSES.CANCELLED,
+  PAYMENT_STATUSES.EXPIRED,
+];
+
+const dispatchPaymentNotification = (task, context) => {
+  // Payment finalization should not wait on email/push/SMS delivery; the same
+  // notification task is still sent, just outside the critical response path.
+  void notifySafely(task, context);
+};
+
+const claimPaymentIntentForFinalization = async ({
+  paymentIntentId,
+  session,
+}) => {
+  const claimedIntent = await PaymentIntent.findOneAndUpdate(
+    {
+      _id: paymentIntentId,
+      status: { $in: FINALIZABLE_PAYMENT_STATUSES },
+    },
+    {
+      // This lightweight processing marker prevents webhook and return-page
+      // requests from running the business side effects at the same time.
+      $set: { status: PAYMENT_STATUSES.INITIATED },
+    },
+    { new: true, session },
+  );
+
+  if (claimedIntent) {
+    return { paymentIntent: claimedIntent, alreadyFinalized: false };
+  }
+
+  const existingIntent = await PaymentIntent.findById(paymentIntentId).session(
+    session,
+  );
+
+  return { paymentIntent: existingIntent, alreadyFinalized: true };
+};
+
 const generatePaymentPublicId = () =>
   `PAY-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`.toUpperCase();
 
@@ -303,6 +349,10 @@ const syncListingToPaidPurchase = async ({ listing, purchase, session = null }) 
 const assertChargeMatchesIntent = ({ charge, paymentIntent }) => {
   const chargeAmount = roundMoney(charge.amount);
 
+  if (!paymentIntent.providerChargeId && charge.id) {
+    paymentIntent.providerChargeId = charge.id;
+  }
+
   if (charge.id !== paymentIntent.providerChargeId) {
     throw ApiError(400, "Tap charge does not match this payment");
   }
@@ -314,6 +364,19 @@ const assertChargeMatchesIntent = ({ charge, paymentIntent }) => {
   if (chargeAmount !== roundMoney(paymentIntent.onlineAmount)) {
     throw ApiError(400, "Tap charge amount mismatch");
   }
+};
+
+const syncTapChargeSnapshotToIntent = ({ paymentIntent, charge }) => {
+  if (!charge) {
+    return;
+  }
+
+  if (charge.id && !paymentIntent.providerChargeId) {
+    paymentIntent.providerChargeId = charge.id;
+  }
+
+  paymentIntent.providerStatus = charge.status || paymentIntent.providerStatus;
+  paymentIntent.providerResponse = charge;
 };
 
 const findPaymentIntentForCharge = async (charge) => {
@@ -374,15 +437,17 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
   try {
     session.startTransaction();
 
-    const lockedIntent = await PaymentIntent.findOne({
-      _id: paymentIntent._id,
-    }).session(session);
+    const { paymentIntent: lockedIntent, alreadyFinalized } =
+      await claimPaymentIntentForFinalization({
+        paymentIntentId: paymentIntent._id,
+        session,
+      });
 
     if (!lockedIntent) {
       throw ApiError(404, "Payment intent not found");
     }
 
-    if (lockedIntent.status === PAYMENT_STATUSES.CAPTURED) {
+    if (alreadyFinalized) {
       await session.commitTransaction();
       return lockedIntent;
     }
@@ -397,8 +462,7 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
       throw ApiError(404, "Advertisement not found for payment");
     }
 
-    lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
-    lockedIntent.providerResponse = charge;
+    syncTapChargeSnapshotToIntent({ paymentIntent: lockedIntent, charge });
 
     if (SUCCESSFUL_TAP_STATUSES.has(charge.status)) {
       let walletPayment = null;
@@ -447,6 +511,8 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
       advertisement.walletTransaction =
         lockedIntent.walletTransaction || advertisement.walletTransaction;
       advertisement.paidAt = new Date();
+      advertisement.startsAt = null;
+      advertisement.endsAt = null;
 
       lockedIntent.status = PAYMENT_STATUSES.CAPTURED;
       lockedIntent.paidAt = advertisement.paidAt;
@@ -456,7 +522,7 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
       await lockedIntent.save({ session });
       await session.commitTransaction();
 
-      await notifySafely(
+      dispatchPaymentNotification(
         () =>
           sendPaymentStatusNotification({
             userId: lockedIntent.user,
@@ -469,7 +535,7 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
         "notification:payments:advertisement-success"
       );
 
-      await notifySafely(
+      dispatchPaymentNotification(
         () =>
           sendAdvertisementSubmittedNotification({
             advertisementId: advertisement._id,
@@ -490,7 +556,7 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
       });
       await session.commitTransaction();
 
-      await notifySafely(
+      dispatchPaymentNotification(
         () =>
           sendPaymentStatusNotification({
             userId: lockedIntent.user,
@@ -561,6 +627,8 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
     advertisement.paymentIntent = paymentIntent._id;
     advertisement.walletTransaction = walletPayment.transaction._id;
     advertisement.paidAt = new Date();
+    advertisement.startsAt = null;
+    advertisement.endsAt = null;
 
     paymentIntent.status = PAYMENT_STATUSES.CAPTURED;
     paymentIntent.provider = PAYMENT_PROVIDERS.INTERNAL_WALLET;
@@ -572,7 +640,7 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
     await paymentIntent.save({ session });
     await session.commitTransaction();
 
-    await notifySafely(
+    dispatchPaymentNotification(
       () =>
         sendPaymentStatusNotification({
           userId: paymentIntent.user,
@@ -585,7 +653,7 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
       "notification:payments:wallet-advertisement-success"
     );
 
-    await notifySafely(
+    dispatchPaymentNotification(
       () =>
         sendAdvertisementSubmittedNotification({
           advertisementId: advertisement._id,
@@ -769,13 +837,17 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
   try {
     session.startTransaction();
 
-    const lockedIntent = await PaymentIntent.findById(paymentIntent._id).session(session);
+    const { paymentIntent: lockedIntent, alreadyFinalized } =
+      await claimPaymentIntentForFinalization({
+        paymentIntentId: paymentIntent._id,
+        session,
+      });
 
     if (!lockedIntent) {
       throw ApiError(404, "Payment intent not found");
     }
 
-    if (lockedIntent.status === PAYMENT_STATUSES.CAPTURED) {
+    if (alreadyFinalized) {
       const existing = await ListingPlanPurchase.findOne({
         paymentIntent: lockedIntent._id,
       }).session(session);
@@ -793,8 +865,7 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
     });
 
     if (charge) {
-      lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
-      lockedIntent.providerResponse = charge;
+      syncTapChargeSnapshotToIntent({ paymentIntent: lockedIntent, charge });
     }
 
     const isSuccessful =
@@ -898,7 +969,7 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
 
     await session.commitTransaction();
 
-    await notifySafely(
+    dispatchPaymentNotification(
       () =>
         sendPaymentStatusNotification({
           userId: lockedIntent.user,
@@ -926,13 +997,17 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
   try {
     session.startTransaction();
 
-    const lockedIntent = await PaymentIntent.findById(paymentIntent._id).session(session);
+    const { paymentIntent: lockedIntent, alreadyFinalized } =
+      await claimPaymentIntentForFinalization({
+        paymentIntentId: paymentIntent._id,
+        session,
+      });
 
     if (!lockedIntent) {
       throw ApiError(404, "Payment intent not found");
     }
 
-    if (lockedIntent.status === PAYMENT_STATUSES.CAPTURED) {
+    if (alreadyFinalized) {
       const existing = await UserSubscription.findOne({
         paymentIntent: lockedIntent._id,
       }).session(session);
@@ -960,8 +1035,7 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
       : [];
 
     if (charge) {
-      lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
-      lockedIntent.providerResponse = charge;
+      syncTapChargeSnapshotToIntent({ paymentIntent: lockedIntent, charge });
     }
 
     const isSuccessful =
@@ -1060,7 +1134,7 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
 
     await session.commitTransaction();
 
-    await notifySafely(
+    dispatchPaymentNotification(
       () =>
         sendSubscriptionActivatedNotification({
           subscriptionId: subscription._id,
@@ -1068,7 +1142,7 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
       "notification:subscriptions:activated",
     );
 
-    await notifySafely(
+    dispatchPaymentNotification(
       () =>
         sendPaymentStatusNotification({
           userId: lockedIntent.user,
@@ -1096,13 +1170,17 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
   try {
     session.startTransaction();
 
-    const lockedIntent = await PaymentIntent.findById(paymentIntent._id).session(session);
+    const { paymentIntent: lockedIntent, alreadyFinalized } =
+      await claimPaymentIntentForFinalization({
+        paymentIntentId: paymentIntent._id,
+        session,
+      });
 
     if (!lockedIntent) {
       throw ApiError(404, "Payment intent not found");
     }
 
-    if (lockedIntent.status === PAYMENT_STATUSES.CAPTURED) {
+    if (alreadyFinalized) {
       const existing = await DealerSubscription.findOne({
         paymentIntent: lockedIntent._id,
       }).session(session);
@@ -1133,8 +1211,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
     const planDoc = await SubscriptionPlan.findById(dealer.selectedPlan.plan).session(session);
 
     if (charge) {
-      lockedIntent.providerStatus = charge.status || lockedIntent.providerStatus;
-      lockedIntent.providerResponse = charge;
+      syncTapChargeSnapshotToIntent({ paymentIntent: lockedIntent, charge });
     }
 
     const isSuccessful =
@@ -1359,13 +1436,13 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
     await session.commitTransaction();
 
     if (!wasApprovedDealer) {
-      await notifySafely(
+      dispatchPaymentNotification(
         () => sendBusinessProfileSubmittedNotification({ dealerId: dealer._id }),
         "notification:business:submitted",
       );
     }
 
-    await notifySafely(
+    dispatchPaymentNotification(
       () =>
         sendPaymentStatusNotification({
           userId: lockedIntent.user,
@@ -1590,7 +1667,7 @@ export const initiateAdvertisementPaymentService = async ({
       await releaseSession.commitTransaction();
 
       if (failedIntent) {
-        await notifySafely(
+        dispatchPaymentNotification(
           () =>
             sendPaymentStatusNotification({
               userId: failedIntent.user,
@@ -1887,7 +1964,7 @@ export const initiateUserSubscriptionPaymentService = async ({
       );
       await session.commitTransaction();
 
-      await notifySafely(
+      dispatchPaymentNotification(
         () => sendSubscriptionActivatedNotification({ subscriptionId: subscription._id }),
         "notification:subscriptions:free-activated",
       );
@@ -2029,7 +2106,68 @@ export const initiateDealerSubscriptionPaymentService = async ({
   };
 };
 
+const buildTerminalTapReturnResponse = async (paymentIntent) => {
+  const response = sanitizePaymentIntent(paymentIntent);
+
+  if (paymentIntent.purpose === PAYMENT_PURPOSES.USER_SUBSCRIPTION) {
+    const subscriptionId =
+      paymentIntent.targetModel === "UserSubscription"
+        ? paymentIntent.targetId
+        : (
+            await UserSubscription.findOne({
+              paymentIntent: paymentIntent._id,
+            }).select("_id")
+          )?._id || null;
+
+    return { ...response, subscriptionId };
+  }
+
+  if (paymentIntent.purpose === PAYMENT_PURPOSES.LISTING_PLAN_PURCHASE) {
+    const purchase =
+      paymentIntent.targetModel === "ListingPlanPurchase"
+        ? await ListingPlanPurchase.findById(paymentIntent.targetId).select(
+            "_id listing",
+          )
+        : await ListingPlanPurchase.findOne({
+            paymentIntent: paymentIntent._id,
+          }).select("_id listing");
+
+    return {
+      ...response,
+      listingPlanPurchaseId: purchase?._id || null,
+      listingId: purchase?.listing || null,
+    };
+  }
+
+  if (paymentIntent.purpose === PAYMENT_PURPOSES.DEALER_SUBSCRIPTION) {
+    const subscriptionId =
+      paymentIntent.targetModel === "DealerSubscription"
+        ? paymentIntent.targetId
+        : (
+            await DealerSubscription.findOne({
+              paymentIntent: paymentIntent._id,
+            }).select("_id")
+          )?._id || null;
+    const dealerId = paymentIntent.metadata?.dealerId || null;
+
+    return { ...response, subscriptionId, dealerId };
+  }
+
+  return response;
+};
+
 export const processTapReturnService = async (tapChargeId) => {
+  const localIntent = await PaymentIntent.findOne({
+    provider: PAYMENT_PROVIDERS.TAP,
+    providerChargeId: tapChargeId,
+  });
+
+  if (localIntent && TERMINAL_PAYMENT_STATUSES.includes(localIntent.status)) {
+    // The webhook often wins the race in live mode; returning the local terminal
+    // state avoids an extra Tap retrieve call on the user-facing return path.
+    return buildTerminalTapReturnResponse(localIntent);
+  }
+
   const charge = await retrieveTapCharge(tapChargeId);
   const paymentIntent = await findPaymentIntentForCharge(charge);
 
@@ -2179,4 +2317,65 @@ export const getPaymentStatusService = async ({ paymentId, userId }) => {
   }
 
   return sanitizePaymentIntent(paymentIntent);
+};
+
+export const expireStalePaymentIntentsService = async ({
+  now = new Date(),
+  limit = 100,
+} = {}) => {
+  const staleIntents = await PaymentIntent.find({
+    status: { $in: FINALIZABLE_PAYMENT_STATUSES },
+    expiresAt: { $ne: null, $lt: now },
+  })
+    .sort({ expiresAt: 1 })
+    .limit(limit);
+  let expired = 0;
+  let walletHoldsReleased = 0;
+
+  for (const staleIntent of staleIntents) {
+    const session = await mongoose.startSession();
+
+    try {
+      session.startTransaction();
+
+      const lockedIntent = await PaymentIntent.findOne({
+        _id: staleIntent._id,
+        status: { $in: FINALIZABLE_PAYMENT_STATUSES },
+        expiresAt: { $ne: null, $lt: now },
+      }).session(session);
+
+      if (!lockedIntent) {
+        await session.commitTransaction();
+        continue;
+      }
+
+      // Expiry must release reserved wallet money so abandoned Tap sessions do
+      // not leave customer wallet balance locked indefinitely.
+      const releasedHold = await releaseHeldWalletIfNeeded({
+        paymentIntent: lockedIntent,
+        session,
+      });
+
+      lockedIntent.status = PAYMENT_STATUSES.EXPIRED;
+      lockedIntent.failureReason = "Payment session expired";
+      await lockedIntent.save({ session });
+      await session.commitTransaction();
+
+      expired += 1;
+      if (releasedHold) {
+        walletHoldsReleased += 1;
+      }
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      session.endSession();
+    }
+  }
+
+  return {
+    scanned: staleIntents.length,
+    expired,
+    walletHoldsReleased,
+  };
 };

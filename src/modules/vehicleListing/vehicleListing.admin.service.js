@@ -7,7 +7,7 @@ import UserSubscription from "../userSubscription/userSubscription.model.js";
 import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
 import Category from "../catalog/models/category.model.js";
-import { creditWalletService } from "../wallet/wallet.service.js";
+import { creditListingRefundService } from "../wallet/wallet.service.js";
 import {
   sendVehicleApprovalEmail,
   sendVehicleRejectionEmail,
@@ -647,35 +647,13 @@ export const rejectListingService = async (
         user: listing.owner,
         status: { $in: ["PAID", "REFUNDED"] },
       })
-        .populate("paymentIntent", "currency")
+        .populate("paymentIntent", "currency providerChargeId onlineAmount walletAmount metadata publicId")
         .session(session);
 
       if (purchase?.status === "PAID" && Number(purchase.finalPrice || 0) > 0) {
-        walletRefund = await creditWalletService({
-          userId: listing.owner,
-          amount: purchase.finalPrice,
-          currency:
-            purchase.paymentIntent?.currency ||
-            listing.pricing?.currency ||
-            getCurrencyForListingCountry(listing.location?.country),
-          type: "LISTING_REFUND",
-          referenceModel: "ListingPlanPurchase",
-          referenceId: purchase._id,
-          description: `Refund for rejected listing ${listing.listingId || listing._id}`,
-          metadata: {
-            listingId: listing.listingId,
-            listing: listing._id,
-            purchase: purchase._id,
-            plan: purchase.plan,
-            planName: purchase.planNameSnapshot,
-            basePrice: purchase.basePrice,
-            vatAmount: purchase.vatAmount,
-            finalPrice: purchase.finalPrice,
-            originalPaymentMethod: purchase.paymentMethod,
-            walletAmountUsed: purchase.walletAmountUsed,
-            onlineAmountPaid: purchase.onlineAmountPaid,
-            paymentReference: purchase.paymentReference,
-          },
+        walletRefund = await creditListingRefundService({
+          listing,
+          purchase,
           adminId,
           session,
         });

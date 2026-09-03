@@ -51,7 +51,7 @@ const getRequestPath = (req) => {
   return requestPath.split("?")[0];
 };
 
-const isPublicReadRequest = (req) => {
+export const isPublicReadRequest = (req) => {
   if (req.method !== "GET") {
     return false;
   }
@@ -68,6 +68,24 @@ const isPublicReadRequest = (req) => {
       "/api/v1/vehicle-listings/featured-dealers",
       "/api/v1/vehicle-listings/category-type-counts",
     ].some((path) => requestPath === path);
+};
+
+export const publicCacheHeaders = (req, res, next) => {
+  if (!isPublicReadRequest(req)) {
+    return next();
+  }
+
+  if (req.headers.authorization || req.headers.cookie) {
+    res.setHeader("Cache-Control", "private, no-store");
+    return next();
+  }
+
+  res.setHeader(
+    "Cache-Control",
+    "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+  );
+
+  return next();
 };
 
 export const createRateLimiter = ({

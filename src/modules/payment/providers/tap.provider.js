@@ -20,6 +20,50 @@ const getTapSecretKey = () => {
 const getTapBaseUrl = () =>
   normalizeUrl(process.env.TAP_BASE_URL || DEFAULT_TAP_BASE_URL);
 
+const getExpectedTapMode = () =>
+  String(
+    process.env.TAP_MODE ||
+      process.env.PAYMENT_MODE ||
+      (process.env.NODE_ENV === "production" ? "live" : "test"),
+  )
+    .trim()
+    .toLowerCase();
+
+const getTapSecretKeyMode = (secretKey = "") => {
+  const normalized = String(secretKey).trim().toLowerCase();
+
+  if (normalized.startsWith("sk_live")) {
+    return "live";
+  }
+
+  if (normalized.startsWith("sk_test")) {
+    return "test";
+  }
+
+  return "unknown";
+};
+
+export const validateTapConfiguration = () => {
+  const secretKey = getTapSecretKey();
+  const expectedMode = getExpectedTapMode();
+  const keyMode = getTapSecretKeyMode(secretKey);
+
+  if (!["live", "test"].includes(expectedMode)) {
+    throw ApiError(500, "TAP_MODE/PAYMENT_MODE must be either live or test");
+  }
+
+  if (keyMode !== "unknown" && keyMode !== expectedMode) {
+    // Fail at boot so live mode cannot silently run with test credentials and
+    // later reject webhook signatures in hard-to-debug ways.
+    throw ApiError(
+      500,
+      `Tap secret key mode mismatch: expected ${expectedMode}, received ${keyMode}`,
+    );
+  }
+
+  return { expectedMode, keyMode };
+};
+
 const getCurrencyDecimals = (currency) =>
   THREE_DECIMAL_CURRENCIES.has(String(currency || "").toUpperCase()) ? 3 : 2;
 
@@ -232,9 +276,22 @@ export const calculateTapWebhookHash = (payload = {}) => {
 
 export const verifyTapWebhookHash = ({ payload, receivedHash }) => {
   const computedHash = calculateTapWebhookHash(payload);
+  const isValid = Boolean(receivedHash) && safeEqual(computedHash, receivedHash);
+
+  if (!isValid) {
+    const { expectedMode, keyMode } = validateTapConfiguration();
+
+    console.error("[tap:webhook-signature-invalid]", {
+      expectedMode,
+      keyMode,
+      chargeId: payload?.id || payload?.charge_id || "",
+      status: payload?.status || "",
+      hasReceivedHash: Boolean(receivedHash),
+    });
+  }
 
   return {
     computedHash,
-    isValid: Boolean(receivedHash) && safeEqual(computedHash, receivedHash),
+    isValid,
   };
 };

@@ -18,6 +18,14 @@ export const savedVehicleParamSchema = Joi.object({
   }),
 });
 
+export const savedVehicleStatusBodySchema = Joi.object({
+  listingIds: Joi.array().items(objectId).min(1).max(100).required().messages({
+    "array.min": "At least one listing id is required",
+    "array.max": "You can check up to 100 listing ids at once",
+    "any.required": "Listing ids are required",
+  }),
+});
+
 export const savedVehicleListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(50).default(12),

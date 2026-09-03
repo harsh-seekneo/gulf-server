@@ -280,6 +280,8 @@ const applyDealerPlanBenefitPayment = (advertisement, benefit) => {
   advertisement.dealerSubscription = benefit.subscription._id;
   advertisement.planBenefitType = benefit.benefitType;
   advertisement.paidAt = new Date();
+  advertisement.startsAt = null;
+  advertisement.endsAt = null;
 };
 
 const generateAdvertisementId = async () => {
@@ -635,6 +637,8 @@ export const submitAdvertisementDraftService = async ({
       advertisement.dealerSubscription = null;
       advertisement.planBenefitType = "NONE";
       advertisement.paidAt = null;
+      advertisement.startsAt = null;
+      advertisement.endsAt = null;
     }
 
     advertisement.currentStep = 7;
@@ -1160,7 +1164,7 @@ export const approveAdvertisementService = async ({
   advertisement.reviewedByAdmin = adminId;
   advertisement.rejectionReason = null;
   advertisement.rejectionRemark = null;
-  advertisement.startsAt = advertisement.startsAt || new Date();
+  advertisement.startsAt = new Date();
 
   advertisement.endsAt = await getAdvertisementEndDateForApproval(advertisement);
 

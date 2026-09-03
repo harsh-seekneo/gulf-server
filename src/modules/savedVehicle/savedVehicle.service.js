@@ -190,6 +190,38 @@ export const removeSavedVehicleService = async (userId, listingId) => {
   return { listingId, isSaved: false };
 };
 
+export const getSavedVehicleStatusService = async (userId, listingId) => {
+  const listingObjectId = asObjectId(listingId);
+  const saved = await SavedVehicle.exists({
+    user: userId,
+    listing: listingObjectId,
+  });
+
+  return {
+    listingId,
+    isSaved: Boolean(saved),
+  };
+};
+
+export const getSavedVehicleStatusesService = async (userId, listingIds = []) => {
+  const uniqueListingIds = Array.from(new Set(listingIds.map((id) => String(id))));
+  const listingObjectIds = uniqueListingIds.map(asObjectId);
+  const savedRows = await SavedVehicle.find({
+    user: userId,
+    listing: { $in: listingObjectIds },
+  })
+    .select("listing")
+    .lean();
+  const savedIds = new Set(savedRows.map((row) => String(row.listing)));
+
+  return {
+    items: uniqueListingIds.map((listingId) => ({
+      listingId,
+      isSaved: savedIds.has(listingId),
+    })),
+  };
+};
+
 export const getSavedVehiclesService = async (userId, query, language = "en") => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 12;

@@ -7,6 +7,7 @@ import { corsOptions } from "./config/cors.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import {
   apiLimiter,
+  publicCacheHeaders,
   publicReadLimiter,
   secureHeaders,
 } from "./middlewares/security.middleware.js";
@@ -73,6 +74,7 @@ app.use(secureHeaders);
 app.use(express.static(path.resolve(process.cwd(), "public")));
 
 app.use(cors(corsOptions));
+app.use("/api/v1", publicCacheHeaders);
 app.use("/api/v1", apiLimiter);
 
 app.use(

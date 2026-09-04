@@ -65,5 +65,10 @@ export const leadListQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(100).default(50),
   search: Joi.string().trim().max(120).allow(""),
   listingId: objectId,
+  country: Joi.string().trim().allow("", "ALL"),
   lang: Joi.string().valid("en", "ar").optional(),
+});
+
+export const adminLeadAnalyticsQuerySchema = Joi.object({
+  country: Joi.string().trim().allow("", "ALL"),
 });

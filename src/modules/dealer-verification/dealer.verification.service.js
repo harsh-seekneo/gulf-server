@@ -16,6 +16,7 @@ import {
   addOfferDays,
   getOfferDays,
 } from "../dealerSubscription/dealerSubscription.utils.js";
+import { applyLocationCountryMatch } from "../../utils/adminCountryFilter.js";
 
 const diffDays = (startDate, endDate) =>
   Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
@@ -130,7 +131,8 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
 |--------------------------------------------------------------------------
 */
 
-export const getStats = async () => {
+export const getStats = async (query = {}) => {
+  const baseFilter = applyLocationCountryMatch({}, query.country);
 
   const [
     total,
@@ -139,17 +141,20 @@ export const getStats = async () => {
     rejected
   ] = await Promise.all([
 
-    Dealer.countDocuments(),
+    Dealer.countDocuments(baseFilter),
 
     Dealer.countDocuments({
+      ...baseFilter,
       status:"PENDING_VERIFICATION"
     }),
 
     Dealer.countDocuments({
+      ...baseFilter,
       status:"APPROVED"
     }),
 
     Dealer.countDocuments({
+      ...baseFilter,
       status:"REJECTED"
     })
 
@@ -328,9 +333,7 @@ export const getAllForAdmin = async ({
   }
 
 
-  if(country){
-    filter["location.country"]=country;
-  }
+  applyLocationCountryMatch(filter, country);
 
 
   return Dealer.find(filter)
@@ -353,11 +356,11 @@ export const getAllForAdmin = async ({
 |--------------------------------------------------------------------------
 */
 
-export const getByIdForAdmin = async(id)=>{
+export const getByIdForAdmin = async(id, country = "")=>{
 
 
   const dealer =
-    await Dealer.findById(id)
+    await Dealer.findOne(applyLocationCountryMatch({ _id: id }, country))
 
     .populate(
       "user",

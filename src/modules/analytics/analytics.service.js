@@ -8,6 +8,7 @@ import User from "../user/user.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import { WalletTransaction } from "../wallet/wallet.model.js";
+import { getNormalizedAdminCountry } from "../../utils/adminCountryFilter.js";
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const COUNTRY_LABELS = {
@@ -19,6 +20,15 @@ const COUNTRY_LABELS = {
   OM: "Oman",
 };
 const SUCCESSFUL_PAYMENT_STATUSES = ["CAPTURED"];
+const DEFAULT_ANALYTICS_TIMEZONE = { name: "Asia/Bahrain", offsetMinutes: 180 };
+const ANALYTICS_TIMEZONES = {
+  AE: { name: "Asia/Dubai", offsetMinutes: 240 },
+  SA: { name: "Asia/Riyadh", offsetMinutes: 180 },
+  KW: { name: "Asia/Kuwait", offsetMinutes: 180 },
+  BH: DEFAULT_ANALYTICS_TIMEZONE,
+  QA: { name: "Asia/Qatar", offsetMinutes: 180 },
+  OM: { name: "Asia/Muscat", offsetMinutes: 240 },
+};
 
 const toMoney = (value) => Number(Number(value || 0).toFixed(3));
 const compactNumber = (value) => Number(value || 0);
@@ -44,39 +54,126 @@ const prettifyStatus = (status = "") =>
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ") || "Active";
 
-const getDefaultRange = () => {
-  const now = new Date();
+const getCountry = (country) => getNormalizedAdminCountry(country);
+
+const getAnalyticsTimezone = (country) => {
+  const normalizedCountry = getCountry(country);
+
+  return ANALYTICS_TIMEZONES[normalizedCountry?.iso] || DEFAULT_ANALYTICS_TIMEZONE;
+};
+
+const getDatePartsForTimezone = (date, timezone) => {
+  const shiftedDate = new Date(date.getTime() + timezone.offsetMinutes * 60 * 1000);
+
   return {
-    from: new Date(Date.UTC(now.getUTCFullYear(), 0, 1, 0, 0, 0, 0)),
-    to: new Date(Date.UTC(now.getUTCFullYear(), 11, 31, 23, 59, 59, 999)),
+    year: shiftedDate.getUTCFullYear(),
+    month: shiftedDate.getUTCMonth(),
+    day: shiftedDate.getUTCDate(),
   };
 };
 
-const parseRange = (query = {}) => {
-  const fallback = getDefaultRange();
-  let from = query.from ? new Date(query.from) : fallback.from;
-  let to = query.to ? new Date(query.to) : fallback.to;
+const parseDateParts = (value, fallbackDate, timezone) => {
+  if (typeof value === "string") {
+    const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
 
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    if (match) {
+      return {
+        year: Number(match[1]),
+        month: Number(match[2]) - 1,
+        day: Number(match[3]),
+      };
+    }
+  }
+
+  const date = value ? new Date(value) : fallbackDate;
+
+  if (Number.isNaN(date.getTime())) return null;
+
+  return getDatePartsForTimezone(date, timezone);
+};
+
+const makeTimezoneDate = (
+  { year, month, day },
+  timezone,
+  hours = 0,
+  minutes = 0,
+  seconds = 0,
+  milliseconds = 0,
+) =>
+  new Date(
+    Date.UTC(year, month, day, hours, minutes, seconds, milliseconds) -
+      timezone.offsetMinutes * 60 * 1000,
+  );
+
+const withUserCountryStages = (country, localField = "user") => {
+  const normalizedCountry = getCountry(country);
+
+  if (!normalizedCountry) return [];
+
+  return [
+    {
+      $lookup: {
+        from: User.collection.name,
+        localField,
+        foreignField: "_id",
+        as: "__countryUser",
+        pipeline: [{ $project: { countryIso: 1 } }],
+      },
+    },
+    { $unwind: "$__countryUser" },
+    { $match: { "__countryUser.countryIso": normalizedCountry.iso } },
+  ];
+};
+
+const addLocationCountryMatch = (match, country, field = "location.country") => {
+  const normalizedCountry = getCountry(country);
+
+  return normalizedCountry
+    ? { ...match, [field]: { $in: normalizedCountry.aliases } }
+    : match;
+};
+
+const addUserCountryMatch = (match, country, field = "countryIso") => {
+  const normalizedCountry = getCountry(country);
+
+  return normalizedCountry ? { ...match, [field]: normalizedCountry.iso } : match;
+};
+
+const getDefaultRange = (timezone = DEFAULT_ANALYTICS_TIMEZONE) => {
+  const now = getDatePartsForTimezone(new Date(), timezone);
+
+  return {
+    from: makeTimezoneDate({ year: now.year, month: 0, day: 1 }, timezone),
+    to: makeTimezoneDate({ year: now.year, month: 11, day: 31 }, timezone, 23, 59, 59, 999),
+  };
+};
+
+const parseRange = (query = {}, timezone = DEFAULT_ANALYTICS_TIMEZONE) => {
+  const fallback = getDefaultRange(timezone);
+  const fromParts = parseDateParts(query.from, fallback.from, timezone);
+  const toParts = parseDateParts(query.to, fallback.to, timezone);
+
+  if (!fromParts || !toParts) {
     return fallback;
   }
 
-  from.setHours(0, 0, 0, 0);
-  to.setHours(23, 59, 59, 999);
+  let from = makeTimezoneDate(fromParts, timezone);
+  let to = makeTimezoneDate(toParts, timezone, 23, 59, 59, 999);
 
   if (from > to) {
-    [from, to] = [to, from];
-    from.setHours(0, 0, 0, 0);
-    to.setHours(23, 59, 59, 999);
+    from = makeTimezoneDate(toParts, timezone);
+    to = makeTimezoneDate(fromParts, timezone, 23, 59, 59, 999);
   }
 
   return { from, to };
 };
 
-const buildMonthBuckets = (from, to) => {
+const buildMonthBuckets = (from, to, timezone = DEFAULT_ANALYTICS_TIMEZONE) => {
   const buckets = [];
-  const cursor = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1));
-  const end = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), 1));
+  const fromParts = getDatePartsForTimezone(from, timezone);
+  const toParts = getDatePartsForTimezone(to, timezone);
+  const cursor = new Date(Date.UTC(fromParts.year, fromParts.month, 1));
+  const end = new Date(Date.UTC(toParts.year, toParts.month, 1));
 
   while (cursor <= end) {
     buckets.push({
@@ -90,18 +187,19 @@ const buildMonthBuckets = (from, to) => {
   return buckets;
 };
 
-const revenueByPurposePipeline = ({ from, to }) => [
+const revenueByPurposePipeline = ({ from, to, country, timezone }) => [
   {
     $match: {
       status: { $in: SUCCESSFUL_PAYMENT_STATUSES },
       paidAt: { $gte: from, $lte: to },
     },
   },
+  ...withUserCountryStages(country),
   {
     $group: {
       _id: {
-        year: { $year: "$paidAt" },
-        month: { $month: "$paidAt" },
+        year: { $year: { date: "$paidAt", timezone: timezone.name } },
+        month: { $month: { date: "$paidAt", timezone: timezone.name } },
         purpose: "$purpose",
       },
       amount: { $sum: "$amount" },
@@ -146,7 +244,10 @@ const mergeMonthlyRevenue = (buckets, groupedRows = []) => {
   return [...map.values()];
 };
 
-const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
+const buildRecentActivities = async ({
+  limit = ACTIVITY_LIMIT_DEFAULT,
+  country = "",
+} = {}) => {
   const finalLimit = clampActivityLimit(limit);
   const perCollectionLimit = Math.max(finalLimit, 20);
   const userCollection = User.collection.name;
@@ -161,7 +262,7 @@ const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
     paymentActivities,
   ] = await Promise.all([
     Dealer.aggregate([
-      { $match: { status: { $ne: "DRAFT" } } },
+      { $match: addLocationCountryMatch({ status: { $ne: "DRAFT" } }, country) },
       { $sort: { updatedAt: -1 } },
       { $limit: perCollectionLimit },
       {
@@ -185,7 +286,12 @@ const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
       },
     ]),
     VehicleListing.aggregate([
-      { $match: { isDeleted: { $ne: true }, status: { $ne: "DRAFT" } } },
+      {
+        $match: addLocationCountryMatch(
+          { isDeleted: { $ne: true }, status: { $ne: "DRAFT" } },
+          country,
+        ),
+      },
       { $sort: { updatedAt: -1 } },
       { $limit: perCollectionLimit },
       {
@@ -224,6 +330,7 @@ const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
     ]),
     Advertisement.aggregate([
       { $match: { isDeleted: { $ne: true }, status: { $ne: "DRAFT" } } },
+      ...withUserCountryStages(country, "createdByUser"),
       { $sort: { updatedAt: -1 } },
       { $limit: perCollectionLimit },
       {
@@ -262,7 +369,12 @@ const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
       },
     ]),
     User.aggregate([
-      { $match: { "accountDeletion.isDeleted": { $ne: true } } },
+      {
+        $match: addUserCountryMatch(
+          { "accountDeletion.isDeleted": { $ne: true } },
+          country,
+        ),
+      },
       { $sort: { createdAt: -1 } },
       { $limit: perCollectionLimit },
       {
@@ -288,6 +400,7 @@ const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
       },
     ]),
     UserSubscription.aggregate([
+      ...withUserCountryStages(country),
       { $sort: { updatedAt: -1 } },
       { $limit: perCollectionLimit },
       {
@@ -310,6 +423,7 @@ const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
       },
     ]),
     WalletTransaction.aggregate([
+      ...withUserCountryStages(country),
       { $sort: { updatedAt: -1 } },
       { $limit: perCollectionLimit },
       {
@@ -343,6 +457,7 @@ const buildRecentActivities = async (limit = ACTIVITY_LIMIT_DEFAULT) => {
       },
     ]),
     PaymentIntent.aggregate([
+      ...withUserCountryStages(country),
       { $sort: { updatedAt: -1 } },
       { $limit: perCollectionLimit },
       {
@@ -396,23 +511,39 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
     revenue,
   ] = await Promise.all([
     User.aggregate([
-      { $match: { "accountDeletion.isDeleted": { $ne: true } } },
+      {
+        $match: addUserCountryMatch(
+          { "accountDeletion.isDeleted": { $ne: true } },
+          query.country,
+        ),
+      },
       { $group: { _id: "$accountType", count: { $sum: 1 } } },
     ]),
-    Dealer.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
+    Dealer.aggregate([
+      { $match: addLocationCountryMatch({}, query.country) },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
     VehicleListing.aggregate([
-      { $match: { isDeleted: { $ne: true } } },
+      {
+        $match: addLocationCountryMatch(
+          { isDeleted: { $ne: true } },
+          query.country,
+        ),
+      },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
     Advertisement.aggregate([
       { $match: { isDeleted: { $ne: true } } },
+      ...withUserCountryStages(query.country, "createdByUser"),
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
     UserSubscription.aggregate([
+      ...withUserCountryStages(query.country),
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
     PaymentIntent.aggregate([
       { $match: { status: { $in: SUCCESSFUL_PAYMENT_STATUSES } } },
+      ...withUserCountryStages(query.country),
       {
         $group: {
           _id: null,
@@ -422,7 +553,10 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
       },
     ]),
   ]);
-  const recentActivities = await buildRecentActivities(activityLimit);
+  const recentActivities = await buildRecentActivities({
+    limit: activityLimit,
+    country: query.country,
+  });
 
   const userMap = Object.fromEntries(users.map((row) => [row._id || "BUYER", row.count]));
   const dealerMap = Object.fromEntries(dealers.map((row) => [row._id, row.count]));
@@ -447,13 +581,17 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
 };
 
 export const getAdminAnalyticsRevenueService = async (query = {}) => {
-  const { from, to } = parseRange(query);
-  const buckets = buildMonthBuckets(from, to);
+  const timezone = getAnalyticsTimezone(query.country);
+  const { from, to } = parseRange(query, timezone);
+  const buckets = buildMonthBuckets(from, to, timezone);
+  const todayParts = getDatePartsForTimezone(new Date(), timezone);
+  const todayStart = makeTimezoneDate(todayParts, timezone);
 
   const [monthlyGrouped, totals, refunded] = await Promise.all([
-    PaymentIntent.aggregate(revenueByPurposePipeline({ from, to })),
+    PaymentIntent.aggregate(revenueByPurposePipeline({ from, to, country: query.country, timezone })),
     PaymentIntent.aggregate([
       { $match: { status: { $in: SUCCESSFUL_PAYMENT_STATUSES }, paidAt: { $gte: from, $lte: to } } },
+      ...withUserCountryStages(query.country),
       {
         $group: {
           _id: null,
@@ -462,10 +600,7 @@ export const getAdminAnalyticsRevenueService = async (query = {}) => {
             $sum: {
               $cond: [
                 {
-                  $gte: [
-                    "$paidAt",
-                    new Date(new Date().setHours(0, 0, 0, 0)),
-                  ],
+                  $gte: ["$paidAt", todayStart],
                 },
                 "$amount",
                 0,
@@ -478,14 +613,14 @@ export const getAdminAnalyticsRevenueService = async (query = {}) => {
     ]),
     PaymentIntent.aggregate([
       { $match: { status: { $in: ["REFUNDED", "CANCELLED"] }, updatedAt: { $gte: from, $lte: to } } },
+      ...withUserCountryStages(query.country),
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]),
   ]);
 
   const monthly = mergeMonthlyRevenue(buckets, monthlyGrouped);
-  const now = new Date();
   const currentMonth = monthly.find(
-    (item) => item.year === now.getUTCFullYear() && item.month === now.getUTCMonth() + 1,
+    (item) => item.year === todayParts.year && item.month === todayParts.month + 1,
   );
 
   return {
@@ -505,8 +640,10 @@ const planReportPipeline = ({
   match = {},
   revenueField = "$pricePaid",
   activeStatuses = ["ACTIVE"],
+  preGroupStages = [],
 } = {}) => [
   { $match: { status: { $ne: "CANCELLED" }, ...match } },
+  ...preGroupStages,
   {
     $group: {
       _id: "$planNameSnapshot",
@@ -534,8 +671,9 @@ const planReportPipeline = ({
 ];
 
 export const getAdminAnalyticsReportsService = async (query = {}) => {
-  const { from, to } = parseRange(query);
-  const buckets = buildMonthBuckets(from, to);
+  const timezone = getAnalyticsTimezone(query.country);
+  const { from, to } = parseRange(query, timezone);
+  const buckets = buildMonthBuckets(from, to, timezone);
 
   const [
     revenueGrouped,
@@ -548,9 +686,14 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
     businessPlans,
     listingFeedbacks,
   ] = await Promise.all([
-    PaymentIntent.aggregate(revenueByPurposePipeline({ from, to })),
+    PaymentIntent.aggregate(revenueByPurposePipeline({ from, to, country: query.country, timezone })),
     Dealer.aggregate([
-      { $match: { createdAt: { $gte: from, $lte: to } } },
+      {
+        $match: addLocationCountryMatch(
+          { createdAt: { $gte: from, $lte: to } },
+          query.country,
+        ),
+      },
       {
         $group: {
           _id: "$location.country",
@@ -564,7 +707,12 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
       { $sort: { totalDealers: -1 } },
     ]),
     Lead.aggregate([
-      { $match: { createdAt: { $gte: from, $lte: to } } },
+      {
+        $match: addUserCountryMatch(
+          { createdAt: { $gte: from, $lte: to } },
+          query.country,
+        ),
+      },
       {
         $group: {
           _id: { year: { $year: "$createdAt" }, month: { $month: "$createdAt" } },
@@ -574,7 +722,12 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
       },
     ]),
     VehicleListing.aggregate([
-      { $match: { isDeleted: { $ne: true }, createdAt: { $gte: from, $lte: to } } },
+      {
+        $match: addLocationCountryMatch(
+          { isDeleted: { $ne: true }, createdAt: { $gte: from, $lte: to } },
+          query.country,
+        ),
+      },
       {
         $group: {
           _id: "$category",
@@ -596,6 +749,7 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
     ]),
     Advertisement.aggregate([
       { $match: { isDeleted: { $ne: true }, createdAt: { $gte: from, $lte: to } } },
+      ...withUserCountryStages(query.country, "createdByUser"),
       {
         $group: {
           _id: "$category",
@@ -611,15 +765,23 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
       match: { purchasedAt: { $gte: from, $lte: to }, category: { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] } },
       revenueField: "$finalPrice",
       activeStatuses: ["PAID"],
+      preGroupStages: withUserCountryStages(query.country),
     })),
     UserSubscription.aggregate(planReportPipeline({
       match: { purchasedAt: { $gte: from, $lte: to }, category: "BULK_LISTING" },
+      preGroupStages: withUserCountryStages(query.country),
     })),
     UserSubscription.aggregate(planReportPipeline({
       match: { purchasedAt: { $gte: from, $lte: to }, category: "BUSINESS_PAGE" },
+      preGroupStages: withUserCountryStages(query.country),
     })),
     VehicleListing.aggregate([
-      { $match: { rejectionReasonCategory: { $ne: null }, reviewedAt: { $gte: from, $lte: to } } },
+      {
+        $match: addLocationCountryMatch(
+          { rejectionReasonCategory: { $ne: null }, reviewedAt: { $gte: from, $lte: to } },
+          query.country,
+        ),
+      },
       { $group: { _id: "$rejectionReasonCategory", count: { $sum: 1 } } },
       { $sort: { count: -1 } },
     ]),

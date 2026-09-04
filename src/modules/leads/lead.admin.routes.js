@@ -6,7 +6,10 @@ import {
   getAdminLeadAnalytics,
   getAdminListingLeads,
 } from "./lead.controller.js";
-import { leadListQuerySchema } from "./lead.validation.js";
+import {
+  adminLeadAnalyticsQuerySchema,
+  leadListQuerySchema,
+} from "./lead.validation.js";
 
 const router = Router();
 
@@ -18,6 +21,10 @@ router.get(
   getAdminListingLeads,
 );
 
-router.get("/analytics", getAdminLeadAnalytics);
+router.get(
+  "/analytics",
+  validateRequest(adminLeadAnalyticsQuerySchema, "query"),
+  getAdminLeadAnalytics,
+);
 
 export default router;

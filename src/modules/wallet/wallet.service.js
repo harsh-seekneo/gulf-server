@@ -21,6 +21,7 @@ import {
   sendWithdrawalStatusNotification,
 } from "../notifications/notification.service.js";
 import { translateDocuments } from "../translation/translation.service.js";
+import { getNormalizedAdminCountry } from "../../utils/adminCountryFilter.js";
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 const WALLET_TRANSACTION_COUNTER_KEY = "WALLET_TRANSACTION";
@@ -53,10 +54,12 @@ const getFacetPage = async ({
   sort,
   skip,
   limit,
+  preFacetStages = [],
   itemStages = [],
 }) => {
   const [result = {}] = await model.aggregate([
     { $match: match },
+    ...preFacetStages,
     {
       $facet: {
         items: [
@@ -557,6 +560,41 @@ export const getMyWalletService = async (userId) => {
   };
 };
 
+const getAdminWalletUserLookupStages = (country) => {
+  const normalizedCountry = getNormalizedAdminCountry(country);
+  const stages = [
+    {
+      $lookup: {
+        from: User.collection.name,
+        localField: "user",
+        foreignField: "_id",
+        as: "user",
+        pipeline: [
+          {
+            $project: {
+              fullName: 1,
+              name: 1,
+              email: 1,
+              phone: 1,
+              countryCode: 1,
+              countryIso: 1,
+              accountType: 1,
+              isActive: 1,
+            },
+          },
+        ],
+      },
+    },
+    { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
+  ];
+
+  if (normalizedCountry) {
+    stages.push({ $match: { "user.countryIso": normalizedCountry.iso } });
+  }
+
+  return stages;
+};
+
 export const getWalletTransactionsService = async ({ userId, query = {}, language = "en" }) => {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 20);
@@ -663,12 +701,14 @@ export const getAdminWalletTransactionsService = async (query = {}) => {
 
   if (search) {
     const escapedSearch = escapeRegex(search);
+    const normalizedCountry = getNormalizedAdminCountry(query.country);
     const users = await User.find({
       $or: [
         { fullName: { $regex: escapedSearch, $options: "i" } },
         { name: { $regex: escapedSearch, $options: "i" } },
         { email: { $regex: escapedSearch, $options: "i" } },
       ],
+      ...(normalizedCountry ? { countryIso: normalizedCountry.iso } : {}),
     }).select("_id");
 
     filter.$or = [
@@ -684,26 +724,8 @@ export const getAdminWalletTransactionsService = async (query = {}) => {
     sort: { createdAt: -1 },
     skip,
     limit,
+    preFacetStages: getAdminWalletUserLookupStages(query.country),
     itemStages: [
-      {
-        $lookup: {
-          from: User.collection.name,
-          localField: "user",
-          foreignField: "_id",
-          as: "user",
-          pipeline: [
-            {
-              $project: {
-                fullName: 1,
-                name: 1,
-                email: 1,
-                phone: 1,
-              },
-            },
-          ],
-        },
-      },
-      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
       {
         $project: {
           transactionId: 1,
@@ -1378,28 +1400,8 @@ export const getAdminWalletsService = async (query = {}) => {
     sort: { updatedAt: -1 },
     skip,
     limit,
+    preFacetStages: getAdminWalletUserLookupStages(query.country),
     itemStages: [
-      {
-        $lookup: {
-          from: User.collection.name,
-          localField: "user",
-          foreignField: "_id",
-          as: "user",
-          pipeline: [
-            {
-              $project: {
-                fullName: 1,
-                email: 1,
-                phone: 1,
-                countryCode: 1,
-                accountType: 1,
-                isActive: 1,
-              },
-            },
-          ],
-        },
-      },
-      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
       {
         $project: {
           user: 1,
@@ -1425,8 +1427,13 @@ export const getAdminWalletsService = async (query = {}) => {
   });
 };
 
-export const getAdminUserWalletService = async (userId) => {
-  const user = await User.findById(userId).select(
+export const getAdminUserWalletService = async (userId, country = "") => {
+  const normalizedCountry = getNormalizedAdminCountry(country);
+  const userFilter = normalizedCountry
+    ? { _id: userId, countryIso: normalizedCountry.iso }
+    : { _id: userId };
+
+  const user = await User.findOne(userFilter).select(
     "fullName email phone countryCode accountType isActive",
   );
 
@@ -1455,6 +1462,7 @@ export const getAdminWithdrawalRequestsService = async (query = {}) => {
 
   if (search) {
     const escapedSearch = escapeRegex(search);
+    const normalizedCountry = getNormalizedAdminCountry(query.country);
     const users = await User.find({
       $or: [
         { fullName: { $regex: escapedSearch, $options: "i" } },
@@ -1462,6 +1470,7 @@ export const getAdminWithdrawalRequestsService = async (query = {}) => {
         { email: { $regex: escapedSearch, $options: "i" } },
         { phone: { $regex: escapedSearch, $options: "i" } },
       ],
+      ...(normalizedCountry ? { countryIso: normalizedCountry.iso } : {}),
     }).select("_id");
 
     filter.$or = [
@@ -1479,27 +1488,8 @@ export const getAdminWithdrawalRequestsService = async (query = {}) => {
     sort: { createdAt: -1 },
     skip,
     limit,
+    preFacetStages: getAdminWalletUserLookupStages(query.country),
     itemStages: [
-      {
-        $lookup: {
-          from: User.collection.name,
-          localField: "user",
-          foreignField: "_id",
-          as: "user",
-          pipeline: [
-            {
-              $project: {
-                fullName: 1,
-                email: 1,
-                phone: 1,
-                countryCode: 1,
-                accountType: 1,
-                isActive: 1,
-              },
-            },
-          ],
-        },
-      },
       {
         $lookup: {
           from: Admin.collection.name,
@@ -1518,7 +1508,6 @@ export const getAdminWithdrawalRequestsService = async (query = {}) => {
           pipeline: [{ $project: { name: 1, email: 1 } }],
         },
       },
-      { $unwind: { path: "$user", preserveNullAndEmptyArrays: true } },
       { $unwind: { path: "$reviewedBy", preserveNullAndEmptyArrays: true } },
       { $unwind: { path: "$paidBy", preserveNullAndEmptyArrays: true } },
       {

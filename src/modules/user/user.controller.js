@@ -14,7 +14,7 @@ import {
 } from "./user.service.js";
 
 export const getUserStatistics = asyncHandler(async (req, res) => {
-  const statistics = await getUserStatisticsService();
+  const statistics = await getUserStatisticsService(req.query);
 
   return ApiResponse(res, 200, { statistics }, "User statistics fetched successfully");
 });

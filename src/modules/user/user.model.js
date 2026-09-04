@@ -296,6 +296,7 @@ dealerProfile: {
 );
 
 userSchema.index({ countryCode: 1, phone: 1 }, { unique: true });
+userSchema.index({ countryIso: 1, accountType: 1, isActive: 1 });
 userSchema.index({ "accountDeletion.isDeleted": 1, "accountDeletion.deletedAt": -1 });
 
 userSchema.pre("save", async function () {

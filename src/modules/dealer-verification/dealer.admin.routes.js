@@ -5,14 +5,31 @@ import {
 } from "../../middlewares/authAdmin.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import * as adminController from "./dealer.admin.controller.js";
-import { reviewActionSchema } from "./dealer.admin.validation.js";
+import {
+  dealerDetailQuerySchema,
+  dealerListQuerySchema,
+  dealerStatsQuerySchema,
+  reviewActionSchema,
+} from "./dealer.admin.validation.js";
 
 const router = Router();
 
 router.use(authenticateAdmin);
-router.get("/stats", adminController.getStats);
-router.get("/", adminController.getAll);
-router.get("/:id", adminController.getById);
+router.get(
+  "/stats",
+  validateRequest(dealerStatsQuerySchema, "query"),
+  adminController.getStats
+);
+router.get(
+  "/",
+  validateRequest(dealerListQuerySchema, "query"),
+  adminController.getAll
+);
+router.get(
+  "/:id",
+  validateRequest(dealerDetailQuerySchema, "query"),
+  adminController.getById
+);
 
 router.patch("/:id/approve", adminController.approve);
 router.patch(

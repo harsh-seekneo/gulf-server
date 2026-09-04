@@ -91,7 +91,7 @@ export const getAdminListingLeads = asyncHandler(async (req, res) => {
 });
 
 export const getAdminLeadAnalytics = asyncHandler(async (req, res) => {
-  const result = await getAdminLeadAnalyticsService();
+  const result = await getAdminLeadAnalyticsService(req.validated.query);
 
   return ApiResponse(res, 200, result, "Lead analytics fetched successfully");
 });

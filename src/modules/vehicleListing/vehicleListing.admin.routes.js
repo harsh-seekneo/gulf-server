@@ -20,6 +20,7 @@ import {
   blockListingSchema,
   pendingApprovalQuerySchema,
   reportListQuerySchema,
+  adminCountryQuerySchema,
   updateReportStatusSchema,
   createListingByAdminSchema
 } from "./vehicleListing.admin.validation.js";
@@ -60,7 +61,11 @@ router.use(authenticateAdmin);
 
 const allowListingWrite = authorizeAdminRoles("SUPER_ADMIN", "ADMIN");
 
-router.get("/reports/overview", getReportOverview);
+router.get(
+  "/reports/overview",
+  validateRequest(adminCountryQuerySchema, "query"),
+  getReportOverview
+);
 
 router.get(
   "/reports",
@@ -76,7 +81,11 @@ router.patch(
   updateListingReportStatus
 );
 
-router.get("/overview", getListingOverview);
+router.get(
+  "/overview",
+  validateRequest(adminCountryQuerySchema, "query"),
+  getListingOverview
+);
 
 router.get(
   "/pending-approval",
@@ -111,6 +120,7 @@ router.post(
 router.get(
   "/:listingId",
   validateRequest(listingIdParamSchema, "params"),
+  validateRequest(adminCountryQuerySchema, "query"),
   getListingDetail
 );
 

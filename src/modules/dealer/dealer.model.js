@@ -492,6 +492,7 @@ dealerSchema.index({
   user: 1,
   status: 1,
 });
+dealerSchema.index({ "location.country": 1, status: 1, createdAt: -1 });
 
 const Dealer = mongoose.model("Dealer", dealerSchema);
 

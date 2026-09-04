@@ -19,6 +19,7 @@ import {
   userIdParamSchema,
   walletListQuerySchema,
   walletTransactionQuerySchema,
+  walletUserQuerySchema,
   withdrawalIdParamSchema,
   withdrawalListQuerySchema,
   withdrawalReviewSchema,
@@ -71,6 +72,7 @@ router.patch(
 router.get(
   "/users/:userId",
   validateRequest(userIdParamSchema, "params"),
+  validateRequest(walletUserQuerySchema, "query"),
   getAdminUserWallet,
 );
 

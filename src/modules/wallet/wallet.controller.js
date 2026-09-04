@@ -72,7 +72,10 @@ export const getAdminWallets = asyncHandler(async (req, res) => {
 });
 
 export const getAdminUserWallet = asyncHandler(async (req, res) => {
-  const result = await getAdminUserWalletService(req.validated.params.userId);
+  const result = await getAdminUserWalletService(
+    req.validated.params.userId,
+    req.validated.query?.country,
+  );
 
   return ApiResponse(res, 200, result, "User wallet fetched successfully");
 });

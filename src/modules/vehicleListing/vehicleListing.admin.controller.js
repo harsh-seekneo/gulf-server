@@ -16,7 +16,7 @@ import {
 } from "./vehicleListing.admin.service.js";
 
 export const getReportOverview = asyncHandler(async (req, res) => {
-  const overview = await getReportOverviewService();
+  const overview = await getReportOverviewService(req.validated.query);
 
   return ApiResponse(res, 200, overview, "Report overview fetched successfully");
 });
@@ -37,7 +37,7 @@ export const updateListingReportStatus = asyncHandler(async (req, res) => {
 });
 
 export const getListingOverview = asyncHandler(async (req, res) => {
-  const overview = await getListingOverviewService();
+  const overview = await getListingOverviewService(req.validated.query);
 
   return ApiResponse(res, 200, overview, "Listing overview fetched successfully");
 });
@@ -49,9 +49,9 @@ export const getAllListings = asyncHandler(async (req, res) => {
 });
 
 export const getPendingApprovalListings = asyncHandler(async (req, res) => {
-  const { limit } = req.validated.query;
+  const { limit, country } = req.validated.query;
 
-  const listings = await getPendingApprovalListingsService(limit);
+  const listings = await getPendingApprovalListingsService({ limit, country });
 
   return ApiResponse(res, 200, listings, "Pending approval listings fetched successfully");
 });
@@ -59,7 +59,7 @@ export const getPendingApprovalListings = asyncHandler(async (req, res) => {
 export const getListingDetail = asyncHandler(async (req, res) => {
   const { listingId } = req.validated.params;
 
-  const listing = await getListingDetailService(listingId);
+  const listing = await getListingDetailService(listingId, req.validated.query?.country);
 
   return ApiResponse(res, 200, listing, "Listing detail fetched successfully");
 });

@@ -9,7 +9,7 @@ import * as dealerService from "./dealer.verification.service.js";
 
 export const getStats = asyncHandler(async (req, res) => {
 
-  const stats = await dealerService.getStats();
+  const stats = await dealerService.getStats(req.validated.query);
 
   return ApiResponse(
     res,
@@ -54,7 +54,8 @@ export const getById = asyncHandler(async(req,res)=>{
 
   const dealer =
     await dealerService.getByIdForAdmin(
-      req.params.id
+      req.params.id,
+      req.validated.query?.country
     );
 
   return ApiResponse(

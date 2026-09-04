@@ -17,6 +17,10 @@ import {
   sendRefundProcessedNotification,
   sendListingReviewNotification,
 } from "../notifications/notification.service.js";
+import {
+  applyLocationCountryMatch,
+  getNormalizedAdminCountry,
+} from "../../utils/adminCountryFilter.js";
 
 const COUNTRY_CURRENCY_MAP = {
   Bahrain: "BHD",
@@ -126,22 +130,26 @@ const activateBulkPackageForApprovedListing = async (listing, approvedAt) => {
 | Overview / KPI counts
 |--------------------------------------------------------------------------
 */
-export const getListingOverviewService = async () => {
+export const getListingOverviewService = async (query = {}) => {
+  const baseMatch = applyLocationCountryMatch(
+    { isDeleted: false },
+    query.country,
+  );
   const [
     totalListings,
     activeListings,
     pendingApproval,
     rejectedListings,
   ] = await Promise.all([
-    VehicleListing.countDocuments({ isDeleted: false, status: { $ne: "DRAFT" } }),
+    VehicleListing.countDocuments({ ...baseMatch, status: { $ne: "DRAFT" } }),
     VehicleListing.countDocuments({
-      isDeleted: false,
+      ...baseMatch,
       status: "PUBLISHED",
       isActive: true,
       isBlocked: false,
     }),
-    VehicleListing.countDocuments({ isDeleted: false, status: "PENDING_REVIEW" }),
-    VehicleListing.countDocuments({ isDeleted: false, status: "REJECTED" }),
+    VehicleListing.countDocuments({ ...baseMatch, status: "PENDING_REVIEW" }),
+    VehicleListing.countDocuments({ ...baseMatch, status: "REJECTED" }),
   ]);
 
   return {
@@ -183,9 +191,7 @@ export const getAllListingsService = async (query) => {
     filter.category = new mongoose.Types.ObjectId(query.category);
   }
 
-  if (query.country) {
-    filter["location.country"] = query.country;
-  }
+  applyLocationCountryMatch(filter, query.country);
 
   if (query.search) {
     const searchRegex = { $regex: escapeRegex(query.search), $options: "i" };
@@ -283,9 +289,17 @@ export const getAllListingsService = async (query) => {
 | Pending approval queue (Dashboard widget)
 |--------------------------------------------------------------------------
 */
-export const getPendingApprovalListingsService = async (limit = 5) => {
+export const getPendingApprovalListingsService = async ({
+  limit = 5,
+  country = "",
+} = {}) => {
+  const filter = applyLocationCountryMatch(
+    { isDeleted: false, status: "PENDING_REVIEW" },
+    country,
+  );
+
   return populateListingRefs(
-    VehicleListing.find({ isDeleted: false, status: "PENDING_REVIEW" })
+    VehicleListing.find(filter)
       .sort({ submittedAt: 1 })
       .limit(limit)
   );
@@ -296,9 +310,13 @@ export const getPendingApprovalListingsService = async (limit = 5) => {
 | Single listing detail
 |--------------------------------------------------------------------------
 */
-export const getListingDetailService = async (listingId) => {
+export const getListingDetailService = async (listingId, country = "") => {
+  const filter = applyLocationCountryMatch(
+    { _id: listingId, isDeleted: false },
+    country
+  );
   const listing = await populateListingRefs(
-    VehicleListing.findOne({ _id: listingId, isDeleted: false })
+    VehicleListing.findOne(filter)
   );
 
   if (!listing) {
@@ -432,13 +450,31 @@ const serializeReport = (report) => {
   };
 };
 
-export const getReportOverviewService = async () => {
+const getCountryReportListingFilter = async (country) => {
+  const normalizedCountry = getNormalizedAdminCountry(country);
+
+  if (!normalizedCountry) {
+    return {};
+  }
+
+  const listingIds = await VehicleListing.find({
+    "location.country": { $in: normalizedCountry.aliases },
+  }).distinct("_id");
+
+  return { listing: { $in: listingIds } };
+};
+
+export const getReportOverviewService = async (query = {}) => {
+  const countryReportFilter = await getCountryReportListingFilter(query.country);
   const [totalComplaints, pending, resolved, dismissed, critical] = await Promise.all([
-    ListingReport.countDocuments(),
-    ListingReport.countDocuments({ status: "OPEN" }),
-    ListingReport.countDocuments({ status: "REVIEWED" }),
-    ListingReport.countDocuments({ status: "DISMISSED" }),
-    ListingReport.countDocuments({ $or: criticalReportConditions }),
+    ListingReport.countDocuments(countryReportFilter),
+    ListingReport.countDocuments({ ...countryReportFilter, status: "OPEN" }),
+    ListingReport.countDocuments({ ...countryReportFilter, status: "REVIEWED" }),
+    ListingReport.countDocuments({ ...countryReportFilter, status: "DISMISSED" }),
+    ListingReport.countDocuments({
+      ...countryReportFilter,
+      $or: criticalReportConditions,
+    }),
   ]);
 
   return {
@@ -454,7 +490,7 @@ export const getListingReportsService = async (query) => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 10;
   const skip = (page - 1) * limit;
-  const filter = {};
+  const filter = await getCountryReportListingFilter(query.country);
 
   if (query.filter === "PENDING") {
     filter.status = "OPEN";

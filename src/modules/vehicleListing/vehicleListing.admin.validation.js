@@ -123,6 +123,7 @@ export const blockListingSchema = Joi.object({
 
 export const pendingApprovalQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(20).default(5),
+  country: Joi.string().trim().allow("", "ALL"),
 });
 
 export const reportListQuerySchema = Joi.object({
@@ -131,7 +132,12 @@ export const reportListQuerySchema = Joi.object({
   filter: Joi.string()
     .valid("ALL", "PENDING", "RESOLVED", "CRITICAL")
     .default("ALL"),
+  country: Joi.string().trim().allow("", "ALL"),
   search: Joi.string().trim().allow(""),
+});
+
+export const adminCountryQuerySchema = Joi.object({
+  country: Joi.string().trim().allow("", "ALL"),
 });
 
 export const updateReportStatusSchema = Joi.object({

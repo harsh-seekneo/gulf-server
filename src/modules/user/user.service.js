@@ -9,6 +9,10 @@ import {
   serializeUser,
 } from "../../utils/user.utils.js";
 import {
+  applyCountryIsoMatch,
+  getNormalizedAdminCountry,
+} from "../../utils/adminCountryFilter.js";
+import {
   MIDDLE_EAST_COUNTRIES,
   MOBILE_NATIONAL_LENGTHS,
   USER_ACCOUNT_TYPES,
@@ -137,7 +141,8 @@ const getSupportedCountryByName = (countryName = "") =>
   null;
 
 export const getUserProfileService = async (userId) => {
-  const user = await User.findById(userId);
+  const filter = applyCountryIsoMatch({ _id: userId }, query.country || query.countryIso);
+  const user = await User.findOne(filter);
 
   if (!user) {
     throw ApiError(404, "User account not found");
@@ -329,12 +334,17 @@ export const updateUserCurrentLocationService = async ({
   return serializeUser(user);
 };
 
-export const getUserStatisticsService = async () => {
+export const getUserStatisticsService = async (query = {}) => {
+  const match = applyCountryIsoMatch(
+    {
+      "accountDeletion.isDeleted": { $ne: true },
+    },
+    query.country || query.countryIso,
+  );
+
   const [result] = await User.aggregate([
     {
-      $match: {
-        "accountDeletion.isDeleted": { $ne: true },
-      },
+      $match: match,
     },
     {
       $facet: {
@@ -527,6 +537,7 @@ export const getUsersService = async (query = {}) => {
     accountType,
     status,
     countryIso,
+    country,
     isEmailVerified,
     isPhoneVerified,
     dateFrom,
@@ -572,9 +583,7 @@ export const getUsersService = async (query = {}) => {
     match.isEmailVerified = false;
   }
 
-  if (countryIso) {
-    match.countryIso = countryIso.trim().toUpperCase();
-  }
+  applyCountryIsoMatch(match, countryIso || country);
 
   if (isEmailVerified === "true" || isEmailVerified === "false") {
     match.isEmailVerified = isEmailVerified === "true";
@@ -791,15 +800,23 @@ export const getDeletedAccountsService = async (query = {}) => {
   const page = Math.max(Number(query.page) || 1, 1);
   const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
   const skip = (page - 1) * limit;
+  const country = getNormalizedAdminCountry(query.country || query.countryIso);
 
   const match = {
     "accountDeletion.isDeleted": true,
   };
 
+  if (country) {
+    match.$or = [
+      { "accountDeletion.originalCountryIso": country.iso },
+      { "accountDeletion.snapshot.user.countryIso": country.iso },
+      { countryIso: country.iso },
+    ];
+  }
+
   if (search.trim()) {
     const regex = new RegExp(escapeRegex(search.trim()), "i");
-
-    match.$or = [
+    const searchOr = [
       { userId: regex },
       { "accountDeletion.reason": regex },
       { "accountDeletion.originalEmail": regex },
@@ -809,6 +826,13 @@ export const getDeletedAccountsService = async (query = {}) => {
       { "accountDeletion.snapshot.user.email": regex },
       { "accountDeletion.snapshot.user.phone": regex },
     ];
+
+    if (match.$or) {
+      match.$and = [{ $or: match.$or }, { $or: searchOr }];
+      delete match.$or;
+    } else {
+      match.$or = searchOr;
+    }
   }
 
   const [users, totalItems] = await Promise.all([

@@ -434,6 +434,7 @@ const vehicleListingSchema = new Schema(
 );
 
 vehicleListingSchema.index({ owner: 1, status: 1 });
+vehicleListingSchema.index({ "location.country": 1, status: 1, isDeleted: 1, createdAt: -1 });
 vehicleListingSchema.index({
   status: 1,
   isActive: 1,

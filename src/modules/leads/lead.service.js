@@ -11,6 +11,7 @@ import {
   sendLeadNotification,
 } from "../notifications/notification.service.js";
 import { translateDocuments } from "../translation/translation.service.js";
+import { applyCountryIsoMatch } from "../../utils/adminCountryFilter.js";
 
 const USER_LEAD_TRANSLATION_PATHS = ["message", "city", "vehicleTitle"];
 
@@ -627,6 +628,7 @@ export const getAdminListingLeadsService = async (query = {}) => {
   const skip = (page - 1) * limit;
   const search = query.search?.trim();
   const leadMatch = {};
+  applyCountryIsoMatch(leadMatch, query.country);
 
   if (query.listingId && mongoose.Types.ObjectId.isValid(query.listingId)) {
     leadMatch.listingId = new mongoose.Types.ObjectId(query.listingId);
@@ -740,8 +742,11 @@ export const getAdminListingLeadsService = async (query = {}) => {
   };
 };
 
-export const getAdminLeadAnalyticsService = async () => {
+export const getAdminLeadAnalyticsService = async (query = {}) => {
+  const leadMatch = applyCountryIsoMatch({}, query.country);
+
   const [summary = {}] = await Lead.aggregate([
+    { $match: leadMatch },
     {
       $lookup: {
         from: "vehiclelistings",

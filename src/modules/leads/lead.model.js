@@ -36,6 +36,7 @@ const leadSchema = new Schema(
 leadSchema.index({ sellerId: 1, createdAt: -1 });
 leadSchema.index({ dealerId: 1, createdAt: -1 });
 leadSchema.index({ buyerId: 1, createdAt: -1 });
+leadSchema.index({ countryIso: 1, createdAt: -1 });
 leadSchema.index(
   { buyerId: 1, listingId: 1 },
   {

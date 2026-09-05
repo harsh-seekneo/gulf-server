@@ -11,6 +11,14 @@ import {
 } from "./catalog.validation.js";
 
 import {
+  listingAttributeMasterOptionsQuerySchema,
+} from "./listingAttributeMaster.validation.js";
+
+import {
+  dealerProfileMasterOptionsQuerySchema,
+} from "./dealerProfileMaster.validation.js";
+
+import {
   getCatalogMegaMenu,
   getCategoryOptions,
   getBrandOptions,
@@ -18,6 +26,14 @@ import {
   getFacetOptionOptions,
   getVariantOptions,
 } from "./catalog.controller.js";
+
+import {
+  getListingAttributesForCategory,
+} from "./listingAttributeMaster.controller.js";
+
+import {
+  getDealerProfileMasterOptions,
+} from "./dealerProfileMaster.controller.js";
 
 const router = express.Router();
 
@@ -52,6 +68,18 @@ router.get(
   "/facet-options/options",
   validateRequest(facetOptionOptionsQuerySchema, "query"),
   getFacetOptionOptions
+);
+
+router.get(
+  "/listing-attributes/options",
+  validateRequest(listingAttributeMasterOptionsQuerySchema, "query"),
+  getListingAttributesForCategory,
+);
+
+router.get(
+  "/dealer-profile-masters/options",
+  validateRequest(dealerProfileMasterOptionsQuerySchema, "query"),
+  getDealerProfileMasterOptions,
 );
 
 export default router;

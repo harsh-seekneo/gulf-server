@@ -3,6 +3,8 @@ import Brand from "./models/brand.model.js";
 import CatalogModel from "./models/catalogModel.model.js";
 import Variant from "./models/variant.model.js";
 import FacetOption from "./models/facetOption.model.js";
+import ListingAttributeMaster from "./models/listingAttributeMaster.model.js";
+import DealerProfileMaster from "./models/dealerProfileMaster.model.js";
 import mongoose from "mongoose";
 
 import ApiError from "../../utils/ApiError.js";
@@ -1814,6 +1816,10 @@ export const getCatalogOverviewService = async () => {
     activeVariants,
     totalFacetOptions,
     activeFacetOptions,
+    totalListingAttributes,
+    activeListingAttributes,
+    totalDealerProfileMasters,
+    activeDealerProfileMasters,
   ] = await Promise.all([
     Category.countDocuments({
       isDeleted: false,
@@ -1869,6 +1875,18 @@ export const getCatalogOverviewService = async () => {
       isDeleted: false,
       status: "ACTIVE",
     }),
+
+    ListingAttributeMaster.countDocuments({}),
+
+    ListingAttributeMaster.countDocuments({
+      isActive: true,
+    }),
+
+    DealerProfileMaster.countDocuments({}),
+
+    DealerProfileMaster.countDocuments({
+      isActive: true,
+    }),
   ]);
 
   return {
@@ -1902,6 +1920,18 @@ export const getCatalogOverviewService = async () => {
       total: totalFacetOptions,
       active: activeFacetOptions,
       inactive: totalFacetOptions - activeFacetOptions,
+    },
+
+    listingAttributes: {
+      total: totalListingAttributes,
+      active: activeListingAttributes,
+      inactive: totalListingAttributes - activeListingAttributes,
+    },
+
+    dealerProfileMasters: {
+      total: totalDealerProfileMasters,
+      active: activeDealerProfileMasters,
+      inactive: totalDealerProfileMasters - activeDealerProfileMasters,
     },
   };
 };

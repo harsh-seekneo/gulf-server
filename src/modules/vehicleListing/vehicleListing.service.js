@@ -6,6 +6,7 @@ import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.mode
 import Category from "../catalog/models/category.model.js";
 import Brand from "../catalog/models/brand.model.js";
 import CatalogModel from "../catalog/models/catalogModel.model.js";
+import { validateListingAttributeValues } from "../catalog/listingAttributeMaster.service.js";
 import User from "../user/user.model.js";
 import Lead from "../leads/lead.model.js";
 import ApiError from "../../utils/ApiError.js";
@@ -657,6 +658,21 @@ const addRangeFilter = (filter, field, min, max) => {
   if (Object.keys(range).length) {
     filter[field] = range;
   }
+};
+
+const addMultiPathRegexFilter = (filter, fields, values = []) => {
+  const regexes = values.map(createLooseRegex);
+
+  if (!regexes.length) return;
+
+  filter.$and = [
+    ...(filter.$and || []),
+    {
+      $or: fields.map((field) => ({
+        [field]: { $in: regexes },
+      })),
+    },
+  ];
 };
 
 const getSeatCapacityMatchers = (values = []) => {
@@ -1817,23 +1833,25 @@ export const searchPublicListingsService = async (query, userId = null, language
 
   const fuelValues = parseCsv(query.fuelType);
   if (fuelValues.length) {
-    filter["vehicleInfo.fuelType"] = {
-      $in: fuelValues.map(createLooseRegex),
-    };
+    addMultiPathRegexFilter(filter, ["vehicleInfo.fuelType", "specs.fuelType"], fuelValues);
   }
 
   const transmissionValues = parseCsv(query.transmission);
   if (transmissionValues.length) {
-    filter["vehicleInfo.transmission"] = {
-      $in: transmissionValues.map(createLooseRegex),
-    };
+    addMultiPathRegexFilter(
+      filter,
+      ["vehicleInfo.transmission", "specs.transmission"],
+      transmissionValues,
+    );
   }
 
   const colorValues = parseCsv(query.color);
   if (colorValues.length) {
-    filter["vehicleInfo.exteriorColor"] = {
-      $in: colorValues.map(createLooseRegex),
-    };
+    addMultiPathRegexFilter(
+      filter,
+      ["vehicleInfo.exteriorColor", "specs.exteriorColor"],
+      colorValues,
+    );
   }
 
   const locationValues = parseCsv(query.location);
@@ -1853,9 +1871,7 @@ export const searchPublicListingsService = async (query, userId = null, language
 
   const driveValues = parseCsv(query.driveType);
   if (driveValues.length) {
-    filter["specs.driveType"] = {
-      $in: driveValues.map(createLooseRegex),
-    };
+    addMultiPathRegexFilter(filter, ["specs.driveType", "vehicleInfo.driveType"], driveValues);
   }
 
   const axleValues = [...parseCsv(query.axle), ...parseCsv(query.axleType)];
@@ -1867,6 +1883,7 @@ export const searchPublicListingsService = async (query, userId = null, language
         $or: [
           { "specs.vehicleClass": { $in: axleRegexes } },
           { "specs.axleType": { $in: axleRegexes } },
+          { "specs.numberOfAxles": { $in: axleRegexes } },
         ],
       },
     ];
@@ -1934,6 +1951,7 @@ export const searchPublicListingsService = async (query, userId = null, language
             { "features.interior": regex },
             { "features.kitchen": regex },
             { "features.bathroom": regex },
+            { "features.features": regex },
             { "features.plateBenefits": regex },
             { "features.registrationFeatures": regex },
           ],
@@ -3556,6 +3574,20 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
     if (duplicateVin) {
       throw ApiError(409, "This VIN number is already listed on another vehicle");
     }
+  }
+
+  if ([4, 5, 6].includes(step)) {
+    const sectionByStep = {
+      4: "vehicleInfo",
+      5: "specs",
+      6: "features",
+    };
+
+    await validateListingAttributeValues({
+      categoryId: listing.category,
+      data,
+      section: sectionByStep[step],
+    });
   }
 
   const applyStep = stepFieldMap[step];

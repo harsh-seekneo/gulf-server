@@ -45,6 +45,32 @@ import {
 } from "./catalog.validation.js";
 
 import {
+  listingAttributeMasterIdParamSchema,
+  listingAttributeMasterListQuerySchema,
+  listingAttributeMasterOptionsQuerySchema,
+  updateListingAttributeMasterSchema,
+} from "./listingAttributeMaster.validation.js";
+
+import {
+  dealerProfileMasterKeyParamSchema,
+  dealerProfileMasterListQuerySchema,
+  dealerProfileMasterOptionsQuerySchema,
+  updateDealerProfileMasterSchema,
+} from "./dealerProfileMaster.validation.js";
+
+import {
+  getListingAttributeMasters,
+  getListingAttributesForCategory,
+  updateListingAttributeMaster,
+} from "./listingAttributeMaster.controller.js";
+
+import {
+  getDealerProfileMasterOptions,
+  getDealerProfileMasters,
+  updateDealerProfileMaster,
+} from "./dealerProfileMaster.controller.js";
+
+import {
   getCatalogMegaMenu,
   getCatalogOverview,
   createCategory,
@@ -104,6 +130,62 @@ const allowCatalogWrite = authorizeAdminRoles("SUPER_ADMIN", "ADMIN");
 */
 
 router.get("/overview", getCatalogOverview);
+
+/*
+|--------------------------------------------------------------------------
+| Listing attribute master routes
+|--------------------------------------------------------------------------
+*/
+
+router.get(
+  "/listing-attributes/options",
+  validateRequest(listingAttributeMasterOptionsQuerySchema, "query"),
+  getListingAttributesForCategory,
+);
+
+router
+  .route("/listing-attributes")
+  .get(
+    validateRequest(listingAttributeMasterListQuerySchema, "query"),
+    getListingAttributeMasters,
+  );
+
+router
+  .route("/listing-attributes/:listingAttributeMasterId")
+  .patch(
+    allowCatalogWrite,
+    validateRequest(listingAttributeMasterIdParamSchema, "params"),
+    validateRequest(updateListingAttributeMasterSchema, "body"),
+    updateListingAttributeMaster,
+  );
+
+/*
+|--------------------------------------------------------------------------
+| Dealer profile master routes
+|--------------------------------------------------------------------------
+*/
+
+router.get(
+  "/dealer-profile-masters/options",
+  validateRequest(dealerProfileMasterOptionsQuerySchema, "query"),
+  getDealerProfileMasterOptions,
+);
+
+router
+  .route("/dealer-profile-masters")
+  .get(
+    validateRequest(dealerProfileMasterListQuerySchema, "query"),
+    getDealerProfileMasters,
+  );
+
+router
+  .route("/dealer-profile-masters/:key")
+  .patch(
+    allowCatalogWrite,
+    validateRequest(dealerProfileMasterKeyParamSchema, "params"),
+    validateRequest(updateDealerProfileMasterSchema, "body"),
+    updateDealerProfileMaster,
+  );
 
 /*
 |--------------------------------------------------------------------------

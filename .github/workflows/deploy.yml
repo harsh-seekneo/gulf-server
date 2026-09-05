@@ -98,6 +98,7 @@ jobs:
           AWS_SMS_ORIGINATOR_AE: ${{ secrets.AWS_SMS_ORIGINATOR_AE }}
           AWS_SMS_ORIGINATOR_KW: ${{ secrets.AWS_SMS_ORIGINATOR_KW }}
           AWS_SMS_ORIGINATOR_QA: ${{ secrets.AWS_SMS_ORIGINATOR_QA }}
+          TAP_MODE: ${{ secrets.TAP_MODE }}
         run: |
           required_variables=(
             NODE_ENV
@@ -138,6 +139,7 @@ jobs:
             AWS_SMS_ORIGINATOR_AE
             AWS_SMS_ORIGINATOR_KW
             AWS_SMS_ORIGINATOR_QA
+            TAP_MODE
           )
 
           for variable_name in "${required_variables[@]}"; do
@@ -194,6 +196,7 @@ jobs:
             printf 'AWS_SMS_ORIGINATOR_AE=%s\n' "$AWS_SMS_ORIGINATOR_AE"
             printf 'AWS_SMS_ORIGINATOR_KW=%s\n' "$AWS_SMS_ORIGINATOR_KW"
             printf 'AWS_SMS_ORIGINATOR_QA=%s\n' "$AWS_SMS_ORIGINATOR_QA"
+            printf 'TAP_MODE=%s\n' "$TAP_MODE"
             } > production.env
 
           chmod 600 production.env

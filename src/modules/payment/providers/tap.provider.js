@@ -22,9 +22,7 @@ const getTapBaseUrl = () =>
 
 const getExpectedTapMode = () =>
   String(
-    process.env.TAP_MODE ||
-      process.env.PAYMENT_MODE ||
-      (process.env.NODE_ENV === "production" ? "live" : "test"),
+      (process.env.TAP_MODE === "live" ? "live" : "test"),
   )
     .trim()
     .toLowerCase();

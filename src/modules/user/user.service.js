@@ -140,7 +140,7 @@ const getSupportedCountryByName = (countryName = "") =>
   PROFILE_SERVICE_COUNTRIES.find((country) => country.name === countryName.trim()) ||
   null;
 
-export const getUserProfileService = async (userId) => {
+export const getUserProfileService = async (userId,query) => {
   const filter = applyCountryIsoMatch({ _id: userId }, query.country || query.countryIso);
   const user = await User.findOne(filter);
 

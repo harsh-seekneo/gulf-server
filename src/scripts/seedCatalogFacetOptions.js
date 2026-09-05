@@ -9,6 +9,43 @@ import {
 
 const isDryRun = process.argv.includes("--dry-run");
 
+const commercialBodyTypeOptions = [
+  "Ambulance Body",
+  "Box Body",
+  "Bus Body",
+  "Cargo Body",
+  "Car Carrier",
+  "Car Transporter",
+  "Chassis Cab",
+  "Coach Body",
+  "Container Body",
+  "Crew Cab",
+  "Curtain Side",
+  "Dropside",
+  "Dump Body",
+  "Flatbed",
+  "Food Truck Body",
+  "High Roof Van",
+  "Insulated Body",
+  "Low Roof Van",
+  "Luton Body",
+  "Mixer Body",
+  "Panel Van",
+  "Passenger Van",
+  "Platform Body",
+  "Refrigerated Body",
+  "Service Body",
+  "Sleeper Cab",
+  "Stake Body",
+  "Standard Cab",
+  "Wheel Lift Body",
+];
+
+const facetSeedGroups = CATALOG_MENU_GROUPS.map((group) => ({
+  ...group,
+  facets: group.key === "commercial-vehicles" ? commercialBodyTypeOptions : [],
+})).filter((group) => group.facets.length);
+
 const normalizeLookupValue = (value = "") =>
   value.trim().toLowerCase().replace(/&/g, "and").replace(/\s+/g, " ");
 
@@ -86,16 +123,37 @@ const seedGroup = async (group) => {
     processed += 1;
   }
 
+  const activeValues = group.facets.map(createSearchValue);
+
+  await FacetOption.updateMany(
+    {
+      category: category._id,
+      facetKey: "type",
+      isDeleted: false,
+      value: { $nin: activeValues },
+    },
+    {
+      $set: {
+        status: "INACTIVE",
+        isDeleted: true,
+      },
+    },
+  );
+
   return processed;
 };
 
 const seedCatalogFacetOptions = async () => {
   if (isDryRun) {
     const total = CATALOG_MENU_GROUPS.reduce(
+      (sum, group) => sum + (group.facets || []).length,
+      0,
+    );
+    const commercialTotal = facetSeedGroups.reduce(
       (sum, group) => sum + group.facets.length,
       0,
     );
-    console.log(`[seedCatalogFacetOptions] Dry run OK: ${total} options prepared`);
+    console.log(`[seedCatalogFacetOptions] Dry run OK: ${commercialTotal || total} options prepared`);
     return;
   }
 
@@ -103,7 +161,7 @@ const seedCatalogFacetOptions = async () => {
 
   let total = 0;
 
-  for (const group of CATALOG_MENU_GROUPS) {
+  for (const group of facetSeedGroups) {
     total += await seedGroup(group);
   }
 

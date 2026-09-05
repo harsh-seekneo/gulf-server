@@ -20,7 +20,7 @@ export const getUserStatistics = asyncHandler(async (req, res) => {
 });
 
 export const getCurrentUser = asyncHandler(async (req, res) => {
-  const user = await getUserProfileService(req.user._id);
+  const user = await getUserProfileService(req.user._id,req.query);
 
   return ApiResponse(res, 200, { user }, "User profile fetched successfully");
 });

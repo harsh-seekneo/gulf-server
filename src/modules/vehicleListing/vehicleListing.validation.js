@@ -50,6 +50,19 @@ const CAR_SERVICE_HISTORY = ["Full", "Partial", "None"];
 const CAR_WARRANTY = ["Manufacturer", "Dealer", "Extended", "None"];
 const CAR_PAINT_CONDITION = ["Yes", "Partial", "No"];
 const CAR_AVAILABILITY = ["Available", "Reserved"];
+const MILEAGE_METRICS = ["KM", "ENGINE_HOURS", "Engine Hours"];
+const STEERING_SIDES = ["LEFT", "RIGHT", "Left", "Right"];
+const SERVICE_HISTORY_VALUES = [
+  ...CAR_SERVICE_HISTORY,
+  "Full Service History",
+  "Partial Service History",
+  "No Service History",
+];
+const ACCIDENT_HISTORY_VALUES = [
+  ...CAR_ACCIDENT_HISTORY,
+  "Minor Damage",
+  "Major Damage",
+];
 const PHONE_LENGTH_RULES = {
   "+973": { exact: 8 },
   "+966": { exact: 9 },
@@ -225,7 +238,7 @@ export const step4Schema = Joi.object({
   contactEmail: Joi.string().trim().email().allow("", null).messages({
     "string.email": "Please enter a valid email address",
   }),
-  mileageMetric: Joi.string().valid("KM", "ENGINE_HOURS").allow("", null),
+  mileageMetric: Joi.string().valid(...MILEAGE_METRICS).allow("", null),
   plateNumber: Joi.string().trim().max(20).allow("", null),
   plateType: Joi.string().trim().allow("", null),
   plateCategory: Joi.string().trim().allow("", null),
@@ -246,7 +259,7 @@ export const step5Schema = Joi.object({
   numberOfCylinders: Joi.string().valid(...CAR_CYLINDERS).allow("", null),
   doors: Joi.string().valid(...CAR_DOORS).allow("", null),
   seats: Joi.string().valid(...CAR_SEATS).allow("", null),
-  steeringSide: Joi.string().valid("LEFT", "RIGHT").allow(null),
+  steeringSide: Joi.string().valid(...STEERING_SIDES).allow("", null),
   vehicleClass: Joi.string().trim().valid(...CAR_VEHICLE_CLASSES).allow("", null).messages({
     "any.only": "Invalid vehicle class",
   }),
@@ -261,8 +274,8 @@ export const step5Schema = Joi.object({
   hasWarrantyAvailable: Joi.boolean().allow(null),
   registrationNumber: Joi.string().trim().max(30).allow("", null),
   previousOwners: Joi.string().trim().allow("", null),
-  serviceHistory: Joi.string().valid(...CAR_SERVICE_HISTORY).allow("", null),
-  accidentHistory: Joi.string().valid(...CAR_ACCIDENT_HISTORY).allow("", null),
+  serviceHistory: Joi.string().valid(...SERVICE_HISTORY_VALUES).allow("", null),
+  accidentHistory: Joi.string().valid(...ACCIDENT_HISTORY_VALUES).allow("", null),
   warranty: Joi.string().valid(...CAR_WARRANTY).allow("", null),
   numberOfKeys: Joi.string().valid(...CAR_KEYS).allow("", null),
   isGccSpecs: Joi.boolean().default(false),

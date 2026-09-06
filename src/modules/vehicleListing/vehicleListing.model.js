@@ -23,7 +23,11 @@ const vehicleInfoSchema = new Schema(
     interiorColor: { type: String, trim: true, default: null },
     vinNumber: { type: String, trim: true, uppercase: true, default: null },
     status: { type: String, enum: ["draft", "pending", "active", "rejected"], default: "draft" },
-    availability: { type: String, enum: ["Available", "Reserved"], default: "Available" },
+    availability: {
+      type: String,
+      enum: ["Available", "Reserved", "", null],
+      default: "Available",
+    },
     seatUpholstery: { type: String, trim: true, default: null },
     registrationExpiry: { type: Date, default: null },
     registrationCountry: { type: String, trim: true, default: null },
@@ -37,7 +41,11 @@ const vehicleInfoSchema = new Schema(
     whatsappNumber: { type: String, trim: true, default: null },
     whatsappAvailable: { type: Boolean, default: false },
     contactEmail: { type: String, trim: true, lowercase: true, default: null },
-    mileageMetric: { type: String, enum: ["KM", "ENGINE_HOURS"], default: "KM" },
+    mileageMetric: {
+      type: String,
+      enum: ["KM", "ENGINE_HOURS", "Engine Hours", "", null],
+      default: "KM",
+    },
     // Special Number — plate-specific fields
     plateNumber: { type: String, trim: true, default: null },
     plateType: { type: String, trim: true, default: null },
@@ -65,7 +73,11 @@ const specsSchema = new Schema(
     numberOfCylinders: { type: String, trim: true, default: null },
     doors: { type: String, trim: true, default: null },
     seats: { type: String, trim: true, default: null },
-    steeringSide: { type: String, enum: ["LEFT", "RIGHT"], default: null },
+    steeringSide: {
+      type: String,
+      enum: ["LEFT", "RIGHT", "Left", "Right", "", null],
+      default: null,
+    },
     vehicleClass: { type: String, trim: true, default: null },
     registrationNumber: { type: String, trim: true, default: null },
     previousOwners: { type: String, trim: true, default: null },

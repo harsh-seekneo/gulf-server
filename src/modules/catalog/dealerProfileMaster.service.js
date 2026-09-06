@@ -31,13 +31,7 @@ const defaultDealerProfileMasters = [
   },
 ];
 
-export const createMasterOptionValue = (value = "") =>
-  String(value)
-    .trim()
-    .toLowerCase()
-    .replace(/&/g, "and")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+export const createMasterOptionValue = (value = "") => String(value).trim();
 
 const normalizeOptions = (options = []) => {
   const byValue = new Set();

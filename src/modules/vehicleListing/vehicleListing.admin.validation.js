@@ -166,6 +166,7 @@ export const createListingByAdminSchema = Joi.object({
     exteriorColor: Joi.string().trim().allow("", null),
     interiorColor: Joi.string().trim().allow("", null),
     vinNumber: Joi.string().trim().uppercase().length(17).allow("", null),
+    availability: Joi.string().valid("Available", "Reserved").allow("", null),
     sellerName: Joi.string().trim().max(150).required(),
     mobileNumber: phoneContact("Mobile number").required(),
     whatsappNumber: phoneContact("WhatsApp number").required(),

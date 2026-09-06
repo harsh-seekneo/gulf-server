@@ -3514,6 +3514,12 @@ const stepFieldMap = {
   4: (listing, data) => {
     const existing = listing.vehicleInfo ? listing.vehicleInfo.toObject() : {};
     const nextVehicleInfo = { ...existing, ...data };
+    if (nextVehicleInfo.availability === "") {
+      nextVehicleInfo.availability = "Available";
+    }
+    if (nextVehicleInfo.mileageMetric === "") {
+      nextVehicleInfo.mileageMetric = "KM";
+    }
     if (nextVehicleInfo.whatsappAvailable) {
       nextVehicleInfo.whatsappNumber = nextVehicleInfo.mobileNumber;
     }

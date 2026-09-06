@@ -3,9 +3,6 @@ import mongoose from "mongoose";
 
 import connectDB from "../config/database.js";
 import DealerProfileMaster from "../modules/catalog/models/dealerProfileMaster.model.js";
-import {
-  createMasterOptionValue,
-} from "../modules/catalog/dealerProfileMaster.service.js";
 
 dotenv.config();
 
@@ -44,7 +41,7 @@ const masters = [
 const toOptions = (options) =>
   options.map((label) => ({
     label,
-    value: createMasterOptionValue(label),
+    value: label,
     isActive: true,
   }));
 

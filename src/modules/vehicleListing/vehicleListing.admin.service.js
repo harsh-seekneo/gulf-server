@@ -907,6 +907,19 @@ export const createListingByAdminService = async (adminId, payload) => {
       payload.pricing?.currency ||
       getCurrencyForListingCountry(location.country),
   };
+  const vehicleInfo = {
+    ...(payload.vehicleInfo || {}),
+  };
+
+  if (vehicleInfo.availability === "") {
+    vehicleInfo.availability = "Available";
+  }
+  if (vehicleInfo.mileageMetric === "") {
+    vehicleInfo.mileageMetric = "KM";
+  }
+  if (vehicleInfo.whatsappAvailable) {
+    vehicleInfo.whatsappNumber = vehicleInfo.mobileNumber;
+  }
 
   const listing = await VehicleListing.create({
     listingId,
@@ -918,9 +931,7 @@ export const createListingByAdminService = async (adminId, payload) => {
     listingType: payload.listingType,
     condition: payload.condition,
 
-    vehicleInfo: payload.vehicleInfo?.whatsappAvailable
-      ? { ...payload.vehicleInfo, whatsappNumber: payload.vehicleInfo.mobileNumber }
-      : payload.vehicleInfo || {},
+    vehicleInfo,
     specs: payload.specs || {},
     features: payload.features || {},
     media: payload.media || {},

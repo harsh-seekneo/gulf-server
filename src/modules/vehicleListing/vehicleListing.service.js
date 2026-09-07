@@ -21,6 +21,11 @@ import {
   sendListingSubmittedNotification,
   sendNotificationToUser,
 } from "../notifications/notification.service.js";
+import {
+  BAHRAIN_COUNTRY_ISO,
+  assertPlanCountryActiveForUser,
+  getCountryName,
+} from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 const COUNTRY_CURRENCY_MAP = {
   Bahrain: "BHD",
@@ -150,6 +155,19 @@ const createLooseRegex = (value) => {
     ? tokens.map(escapeRegex).join("[^a-z0-9]+")
     : escapeRegex(normalized || value).replace(/\s+/g, "[-_\\s]+");
   return new RegExp(pattern, "i");
+};
+
+const createNormalizedValueRegexes = (value) => {
+  const normalized = normalizeToken(value);
+  const humanized = humanizeSlug(value);
+  const values = new Set([value, humanized]);
+
+  if (normalized) {
+    values.add(normalized);
+    values.add(normalized.replace(/-/g, " "));
+  }
+
+  return Array.from(values).filter(Boolean).map(createLooseRegex);
 };
 
 const createSearchTokenRegexes = (value) => {
@@ -661,7 +679,7 @@ const addRangeFilter = (filter, field, min, max) => {
 };
 
 const addMultiPathRegexFilter = (filter, fields, values = []) => {
-  const regexes = values.map(createLooseRegex);
+  const regexes = values.flatMap(createNormalizedValueRegexes);
 
   if (!regexes.length) return;
 
@@ -773,7 +791,7 @@ const getSubscriptionPlanPriceSnapshot = (plan) => {
 
 const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
   const user = await User.findById(userId)
-    .select("countryCode phone isPhoneVerified")
+    .select("countryIso countryCode phone isPhoneVerified")
     .session(session);
 
   if (!user) {
@@ -781,7 +799,11 @@ const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
   }
 
   if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
-    throw ApiError(403, "Please verify your phone number before using the Free listing plan");
+    throw ApiError(403, "Please verify your phone number to use the Free Plan.");
+  }
+
+  if (user.countryIso !== BAHRAIN_COUNTRY_ISO) {
+    return user;
   }
 
   const previousFreeListingPurchase = await ListingPlanPurchase.findOne({
@@ -847,7 +869,9 @@ const buildFreeListingPlanPurchasePayload = ({ userId, listing, plan, user }) =>
     vatPercentage: price.vatPercentage,
     vatAmount: price.vatAmount,
     finalPrice: price.finalPrice,
+    currency: plan.currency || "BHD",
     isFreePlan: true,
+    userCountryIsoSnapshot: user.countryIso || "",
     userCountryCodeSnapshot: user.countryCode || "",
     userPhoneSnapshot: user.phone || "",
     paymentMethod: "CARD",
@@ -1162,22 +1186,46 @@ const addNumericExpressionRange = (filter, fields, min, max) => {
   if (max !== undefined) comparisons.push(["$lte", Number(max)]);
   if (!comparisons.length) return;
 
+  const toNumericExpression = (field) => ({
+    $convert: {
+      input: {
+        $let: {
+          vars: {
+            rawValue: `$${field}`,
+            regexValue: {
+              $regexFind: {
+                input: { $toString: { $ifNull: [`$${field}`, ""] } },
+                regex: /-?\d+(?:,\d{3})*(?:\.\d+)?|-?\d+(?:\.\d+)?/,
+              },
+            },
+          },
+          in: {
+            $cond: [
+              { $in: [{ $type: "$$rawValue" }, ["int", "long", "double", "decimal"]] },
+              "$$rawValue",
+              {
+                $replaceAll: {
+                  input: { $ifNull: ["$$regexValue.match", ""] },
+                  find: ",",
+                  replacement: "",
+                },
+              },
+            ],
+          },
+        },
+      },
+      to: "double",
+      onError: null,
+      onNull: null,
+    },
+  });
+
   filter.$and = [
     ...(filter.$and || []),
     ...comparisons.map(([operator, value]) => ({
       $or: normalizedFields.map((field) => ({
         $expr: {
-          [operator]: [
-            {
-              $convert: {
-                input: `$${field}`,
-                to: "double",
-                onError: null,
-                onNull: null,
-              },
-            },
-            value,
-          ],
+          [operator]: [toNumericExpression(field), value],
         },
       })),
     })),
@@ -1489,7 +1537,7 @@ const COMPARE_SECTION_CONFIG = {
       key: "enginePerformance",
       title: "Engine & Performance",
       fields: [
-        field("engineCapacity", "Engine Capacity", ["specs.engineCapacity", "vehicleInfo.engineCapacity"]),
+        field("engineCapacity", "Engine Capacity (cc)", ["specs.engineCapacity", "vehicleInfo.engineCapacity"]),
         field("enginePower", "Engine Power", ["specs.enginePowerHp", "specs.enginePower", "specs.horsepower"]),
         field("fuelType", "Fuel Type", ["specs.fuelType", "vehicleInfo.fuelType"]),
         field("driveType", "Drive Type", ["specs.driveType", "specs.driveConfiguration"]),
@@ -1530,7 +1578,7 @@ const COMPARE_SECTION_CONFIG = {
       key: "enginePerformance",
       title: "Engine & Performance",
       fields: [
-        field("engineCapacity", "Engine Capacity", ["vehicleInfo.engineCapacity", "specs.engineCapacity"]),
+        field("engineCapacity", "Engine Capacity (cc)", ["vehicleInfo.engineCapacity", "specs.engineCapacity"]),
         field("engineType", "Engine Type", "specs.engineType"),
         field("horsepower", "Horsepower", ["specs.horsepower", "specs.enginePowerHp"]),
         field("torque", "Torque", "specs.torque"),
@@ -1963,21 +2011,24 @@ export const searchPublicListingsService = async (query, userId = null, language
   addRangeFilter(filter, "pricing.price", query.minPrice, query.maxPrice);
   addRangeFilter(filter, "vehicleInfo.manufacturingYear", query.minYear, query.maxYear);
   addRangeFilter(filter, "vehicleInfo.mileage", query.minMileage, query.maxMileage);
-  addRangeFilter(filter, "specs.horsepower", query.minHp, query.maxHp);
+  addNumericExpressionRange(
+    filter,
+    ["specs.horsepower", "specs.enginePowerHp", "specs.enginePower"],
+    query.minHp,
+    query.maxHp,
+  );
   addNumericExpressionRange(
     filter,
     ["specs.grossVehicleWeight", "specs.weight"],
     query.minGvw,
     query.maxGvw,
   );
-
-  if (
-    query.minHp === undefined &&
-    query.maxHp === undefined &&
-    (query.minEngine !== undefined || query.maxEngine !== undefined)
-  ) {
-    addRangeFilter(filter, "specs.horsepower", query.minEngine, query.maxEngine);
-  }
+  addNumericExpressionRange(
+    filter,
+    ["vehicleInfo.engineCapacity", "specs.engineCapacity"],
+    query.minEngine,
+    query.maxEngine,
+  );
 
   const sort = getSortForSearch(query.sort);
   const shouldUseFeaturedAggregation = query.featured || query.sort === "featured";
@@ -3514,9 +3565,7 @@ const stepFieldMap = {
   4: (listing, data) => {
     const existing = listing.vehicleInfo ? listing.vehicleInfo.toObject() : {};
     const nextVehicleInfo = { ...existing, ...data };
-    if (nextVehicleInfo.availability === "") {
-      nextVehicleInfo.availability = "Available";
-    }
+    delete nextVehicleInfo.availability;
     if (nextVehicleInfo.mileageMetric === "") {
       nextVehicleInfo.mileageMetric = "KM";
     }
@@ -3582,6 +3631,27 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
     }
   }
 
+  if (step === 4) {
+    delete data.availability;
+
+    const seller = await User.findById(userId).select(
+      "fullName dealerProfile.businessName dealerProfile.dealer",
+    );
+    const profileSellerName =
+      seller?.dealerProfile?.businessName || seller?.fullName || "";
+    const isDealerSeller = Boolean(
+      seller?.dealerProfile?.dealer || seller?.dealerProfile?.businessName,
+    );
+
+    if (profileSellerName) {
+      data.sellerName = profileSellerName;
+    }
+
+    if (!isDealerSeller) {
+      data.companyName = "";
+    }
+  }
+
   if ([4, 5, 6].includes(step)) {
     const sectionByStep = {
       4: "vehicleInfo",
@@ -3591,9 +3661,27 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
 
     await validateListingAttributeValues({
       categoryId: listing.category,
-      data,
+      data: {
+        ...data,
+        ...(step === 5 && listing.vehicleInfo?.fuelType && !data.fuelType
+          ? { fuelType: listing.vehicleInfo.fuelType }
+          : {}),
+      },
       section: sectionByStep[step],
     });
+  }
+
+  if (step === 8) {
+    const user = await User.findById(userId).select("countryIso");
+    const expectedCountry = getCountryName(user?.countryIso);
+
+    if (!expectedCountry) {
+      throw ApiError(400, "Your account country is required before saving location");
+    }
+
+    if (data.country !== expectedCountry) {
+      throw ApiError(403, "Listing country must match your registered phone country");
+    }
   }
 
   const applyStep = stepFieldMap[step];
@@ -3636,10 +3724,21 @@ export const saveListingPlanStepService = async (
     throw ApiError(400, "Please select a category before choosing a plan");
   }
 
+  if ((addOnSubscriptionIds.length || 0) + (addOnPlanIds.length || 0) > 1) {
+    throw ApiError(400, "Only one add-on can be selected per listing");
+  }
+
   const category = await Category.findById(listing.category);
+  const user = await User.findById(userId).select(
+    "countryIso countryCode phone isPhoneVerified",
+  );
 
   if (!category) {
     throw ApiError(400, "Selected category is not available");
+  }
+
+  if (!user) {
+    throw ApiError(404, "User not found");
   }
 
   const expectedSubscriptionCategory = mapListingCategoryToSubscriptionCategory(category);
@@ -3795,11 +3894,19 @@ export const saveListingPlanStepService = async (
         throw ApiError(404, `Add-on plan not found or inactive: ${addOnPlanId}`);
       }
 
+      const resolvedAddOnPlan = assertPlanCountryActiveForUser({
+        plan: addOnPlan,
+        user,
+      });
+
       addOnDocs.push({
-        planId: addOnPlan._id,
-        planNameSnapshot: addOnPlan.planName,
-        priceSnapshot: getPlanPriceSnapshot(addOnPlan).finalPrice,
-        promotionTypeSnapshot: inferPromotionType(addOnPlan.planName, addOnPlan.promotionType),
+        planId: resolvedAddOnPlan._id,
+        planNameSnapshot: resolvedAddOnPlan.planName,
+        priceSnapshot: getPlanPriceSnapshot(resolvedAddOnPlan).finalPrice,
+        promotionTypeSnapshot: inferPromotionType(
+          resolvedAddOnPlan.planName,
+          resolvedAddOnPlan.promotionType
+        ),
       });
     }
 
@@ -3885,11 +3992,19 @@ export const saveListingPlanStepService = async (
         throw ApiError(404, `Add-on plan not found or inactive: ${addOnPlanId}`);
       }
 
+      const resolvedAddOnPlan = assertPlanCountryActiveForUser({
+        plan: addOnPlan,
+        user,
+      });
+
       addOnDocs.push({
-        planId: addOnPlan._id,
-        planNameSnapshot: addOnPlan.planName,
-        priceSnapshot: getPlanPriceSnapshot(addOnPlan).finalPrice,
-        promotionTypeSnapshot: inferPromotionType(addOnPlan.planName, addOnPlan.promotionType),
+        planId: resolvedAddOnPlan._id,
+        planNameSnapshot: resolvedAddOnPlan.planName,
+        priceSnapshot: getPlanPriceSnapshot(resolvedAddOnPlan).finalPrice,
+        promotionTypeSnapshot: inferPromotionType(
+          resolvedAddOnPlan.planName,
+          resolvedAddOnPlan.promotionType
+        ),
       });
     }
 
@@ -3909,6 +4024,12 @@ export const saveListingPlanStepService = async (
       throw ApiError(404, "Selected plan is not active or not found");
     }
 
+    const resolvedSelectedPlan = assertPlanCountryActiveForUser({
+      plan: selectedPlan,
+      user,
+      allowNonBahrainFreeIndividual: true,
+    });
+
     const addOnDocs = [];
 
     for (const addOnPlanId of addOnPlanIds) {
@@ -3923,17 +4044,25 @@ export const saveListingPlanStepService = async (
         throw ApiError(404, `Add-on plan not found or inactive: ${addOnPlanId}`);
       }
 
+      const resolvedAddOnPlan = assertPlanCountryActiveForUser({
+        plan: addOnPlan,
+        user,
+      });
+
       addOnDocs.push({
-        planId: addOnPlan._id,
-        planNameSnapshot: addOnPlan.planName,
-        priceSnapshot: getPlanPriceSnapshot(addOnPlan).finalPrice,
-        promotionTypeSnapshot: inferPromotionType(addOnPlan.planName, addOnPlan.promotionType),
+        planId: resolvedAddOnPlan._id,
+        planNameSnapshot: resolvedAddOnPlan.planName,
+        priceSnapshot: getPlanPriceSnapshot(resolvedAddOnPlan).finalPrice,
+        promotionTypeSnapshot: inferPromotionType(
+          resolvedAddOnPlan.planName,
+          resolvedAddOnPlan.promotionType
+        ),
       });
     }
 
     listing.subscriptionUsed = null;
     listing.listingPlanPurchase = null;
-    listing.planLimitsSnapshot = buildPlanSnapshot(selectedPlan);
+    listing.planLimitsSnapshot = buildPlanSnapshot(resolvedSelectedPlan);
     listing.addOns = addOnDocs;
   }
 
@@ -4175,19 +4304,24 @@ export const submitListingService = async (listingId, userId) => {
         throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
       }
 
-      const price = getSubscriptionPlanPriceSnapshot(selectedPlan);
+      const user = await assertFreeListingAvailableForSubmit({ userId, session });
+      const resolvedSelectedPlan = assertPlanCountryActiveForUser({
+        plan: selectedPlan,
+        user,
+        allowNonBahrainFreeIndividual: true,
+      });
+      const price = getSubscriptionPlanPriceSnapshot(resolvedSelectedPlan);
 
       if (price.finalPrice > 0) {
         throw ApiError(400, "Selected listing plan payment was not completed");
       }
 
-      const user = await assertFreeListingAvailableForSubmit({ userId, session });
       const [freePurchase] = await ListingPlanPurchase.create(
         [
           buildFreeListingPlanPurchasePayload({
             userId,
             listing,
-            plan: selectedPlan,
+            plan: resolvedSelectedPlan,
             user,
           }),
         ],

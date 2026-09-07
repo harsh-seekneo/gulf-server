@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import Advertisement from "./advertisement.model.js";
 import AdvertisementSubscription from "../advertisementSubscription/advertisementSubscription.model.js";
+import { resolveAdvertisementSubscriptionForCountry } from "../advertisementSubscription/advertisementSubscription.service.js";
 import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import User from "../user/user.model.js";
@@ -64,7 +65,10 @@ const attachCategoryLabel = (advertisement, language = "en") => {
   };
 };
 
-const getAdvertisementPrice = async ({ category, durationDays }) => {
+const getAdvertisementPrice = async ({ category, durationDays, userId = null }) => {
+  const user = userId
+    ? await User.findById(userId).select("countryIso")
+    : null;
   const subscription = await AdvertisementSubscription.findOne({
     category,
     status: "ACTIVE",
@@ -78,7 +82,21 @@ const getAdvertisementPrice = async ({ category, durationDays }) => {
     );
   }
 
-  const tier = subscription.pricingTiers.find(
+  const resolvedSubscription = resolveAdvertisementSubscriptionForCountry(
+    subscription,
+    user?.countryIso,
+  );
+
+  if (!resolvedSubscription.isSelectable) {
+    throw ApiError(
+      403,
+      `${resolvedSubscription.categoryLabel || "Advertisement"} is coming soon in ${
+        resolvedSubscription.countryName || "your country"
+      }`,
+    );
+  }
+
+  const tier = resolvedSubscription.pricingTiers.find(
     (item) => item.durationDays === durationDays,
   );
 
@@ -89,7 +107,10 @@ const getAdvertisementPrice = async ({ category, durationDays }) => {
     );
   }
 
-  return tier.price;
+  return {
+    price: tier.price,
+    currency: resolvedSubscription.currency,
+  };
 };
 
 const calculateAdvertisementTotals = (price) => {
@@ -447,12 +468,14 @@ export const createAdvertisementService = async (payload) => {
     throw ApiError(400, "No included dealer plan advertisement slot is available for this category");
   }
 
-  const price = isAdminCreated || dealerPlanBenefit
-    ? 0
+  const priceSnapshot = isAdminCreated || dealerPlanBenefit
+    ? { price: 0, currency: "BHD" }
     : await getAdvertisementPrice({
         category: payload.category,
         durationDays: payload.durationDays,
+        userId: payload.createdByUser,
       });
+  const price = priceSnapshot.price;
   const totals = isAdminCreated || dealerPlanBenefit
     ? {
         vatRate: 0,
@@ -476,6 +499,7 @@ export const createAdvertisementService = async (payload) => {
           redirectTo: payload.redirectTo.trim(),
           durationDays: payload.durationDays,
           price,
+          currency: priceSnapshot.currency,
           ...totals,
           creatives: payload.creatives,
           details: {
@@ -621,10 +645,13 @@ export const submitAdvertisementDraftService = async ({
     if (dealerPlanBenefit) {
       applyDealerPlanBenefitPayment(advertisement, dealerPlanBenefit);
     } else {
-      advertisement.price = await getAdvertisementPrice({
+      const priceSnapshot = await getAdvertisementPrice({
         category: advertisement.category,
         durationDays: advertisement.durationDays,
+        userId,
       });
+      advertisement.price = priceSnapshot.price;
+      advertisement.currency = priceSnapshot.currency;
       Object.assign(advertisement, calculateAdvertisementTotals(advertisement.price));
       advertisement.status = "DRAFT";
       advertisement.paymentStatus = "PENDING";
@@ -663,6 +690,7 @@ export const getAdvertisementsService = async (query) => {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 10);
   const skip = (page - 1) * limit;
+  const countryIso = String(query.countryIso || query.country || "").trim().toUpperCase();
 
   const filter = {
     isDeleted: false,
@@ -693,8 +721,47 @@ export const getAdvertisementsService = async (query) => {
     filter.status = query.status;
   }
 
-  const [result = {}] = await Advertisement.aggregate([
+  const preFacetStages = [
     { $match: filter },
+    {
+      $lookup: {
+        from: User.collection.name,
+        localField: "createdByUser",
+        foreignField: "_id",
+        as: "createdByUser",
+        pipeline: [
+          {
+            $project: {
+              fullName: 1,
+              name: 1,
+              email: 1,
+              accountType: 1,
+              countryIso: 1,
+              countryCode: 1,
+            },
+          },
+        ],
+      },
+    },
+    {
+      $lookup: {
+        from: Admin.collection.name,
+        localField: "createdByAdmin",
+        foreignField: "_id",
+        as: "createdByAdmin",
+        pipeline: [{ $project: { name: 1, email: 1, role: 1 } }],
+      },
+    },
+    { $unwind: { path: "$createdByUser", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$createdByAdmin", preserveNullAndEmptyArrays: true } },
+  ];
+
+  if (countryIso) {
+    preFacetStages.push({ $match: { "createdByUser.countryIso": countryIso } });
+  }
+
+  const [result = {}] = await Advertisement.aggregate([
+    ...preFacetStages,
     {
       $facet: {
         items: [
@@ -702,41 +769,13 @@ export const getAdvertisementsService = async (query) => {
           { $skip: skip },
           { $limit: limit },
           {
-            $lookup: {
-              from: User.collection.name,
-              localField: "createdByUser",
-              foreignField: "_id",
-              as: "createdByUser",
-              pipeline: [
-                {
-                  $project: {
-                    fullName: 1,
-                    name: 1,
-                    email: 1,
-                    accountType: 1,
-                  },
-                },
-              ],
-            },
-          },
-          {
-            $lookup: {
-              from: Admin.collection.name,
-              localField: "createdByAdmin",
-              foreignField: "_id",
-              as: "createdByAdmin",
-              pipeline: [{ $project: { name: 1, email: 1, role: 1 } }],
-            },
-          },
-          { $unwind: { path: "$createdByUser", preserveNullAndEmptyArrays: true } },
-          { $unwind: { path: "$createdByAdmin", preserveNullAndEmptyArrays: true } },
-          {
             $project: {
               advertisementId: 1,
               name: 1,
               category: 1,
               durationDays: 1,
               price: 1,
+              currency: 1,
               totalAmount: 1,
               status: 1,
               paymentStatus: 1,
@@ -875,6 +914,7 @@ export const getUserAdvertisementsService = async ({
               creatives: 1,
               durationDays: 1,
               price: 1,
+              currency: 1,
               subtotalAmount: 1,
               taxAmount: 1,
               totalAmount: 1,
@@ -1070,10 +1110,13 @@ export const updateAdvertisementService = async (
   const finalDurationDays = payload.durationDays || advertisement.durationDays;
 
   if (payload.category || payload.durationDays) {
-    advertisement.price = await getAdvertisementPrice({
+    const priceSnapshot = await getAdvertisementPrice({
       category: finalCategory,
       durationDays: finalDurationDays,
+      userId: advertisement.createdByUser,
     });
+    advertisement.price = priceSnapshot.price;
+    advertisement.currency = priceSnapshot.currency;
     Object.assign(
       advertisement,
       calculateAdvertisementTotals(advertisement.price),

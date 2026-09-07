@@ -1,5 +1,13 @@
 // [SERVER] /Users/personal/Desktop/Gulf-server/gulf-server/src/modules/subscriptionPlan/subscriptionPlan.model.js
 import mongoose from "mongoose";
+import {
+  PLAN_COUNTRY_STATUSES,
+  SUPPORTED_PLAN_COUNTRY_ISOS,
+  getCurrencyForCountry,
+  getCountryName,
+  normalizeCountryIso,
+  roundMoney,
+} from "./subscriptionPlan.countryPricing.js";
 
 const PLAN_TYPES = [
   "INDIVIDUAL_LISTING",
@@ -26,8 +34,6 @@ const APPLICABLE_CATEGORIES = [
   "HEAVY_EQUIPMENT",
   "CARAVAN",
 ];
-
-const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
 const derivePlanType = (category) => {
   if (category === "BULK_LISTING") return "BULK_LISTING";
@@ -96,6 +102,62 @@ const pricingTierSchema = new mongoose.Schema(
       type: Number,
       min: 0,
       default: null,
+    },
+  },
+  { _id: false }
+);
+
+const countryPricingSchema = new mongoose.Schema(
+  {
+    countryIso: {
+      type: String,
+      enum: SUPPORTED_PLAN_COUNTRY_ISOS,
+      required: true,
+      uppercase: true,
+      trim: true,
+    },
+    countryName: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    currency: {
+      type: String,
+      required: true,
+      uppercase: true,
+      trim: true,
+      minlength: 3,
+      maxlength: 3,
+    },
+    basePrice: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+    vatEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    vatPercentage: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    vatAmount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    finalPrice: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+    status: {
+      type: String,
+      enum: PLAN_COUNTRY_STATUSES,
+      default: "COMING_SOON",
+      index: true,
     },
   },
   { _id: false }
@@ -324,6 +386,19 @@ const subscriptionPlanSchema = new mongoose.Schema(
       },
     },
 
+    countryPricing: {
+      type: [countryPricingSchema],
+      default: [],
+      validate: {
+        validator: (entries) => {
+          if (!Array.isArray(entries)) return true;
+          const countries = entries.map((entry) => normalizeCountryIso(entry.countryIso));
+          return new Set(countries).size === countries.length;
+        },
+        message: "Country pricing must contain only one entry per country",
+      },
+    },
+
     status: {
       type: String,
       enum: ["ACTIVE", "INACTIVE"],
@@ -345,6 +420,7 @@ subscriptionPlanSchema.index(
   { unique: true }
 );
 subscriptionPlanSchema.index({ planType: 1, pricingGroup: 1, status: 1, displayOrder: 1 });
+subscriptionPlanSchema.index({ "countryPricing.countryIso": 1, "countryPricing.status": 1 });
 
 subscriptionPlanSchema.pre("validate", function () {
   if (this.planName) {
@@ -419,6 +495,40 @@ subscriptionPlanSchema.pre("validate", function () {
       vatPercentage: tierVatPercentage,
       vatAmount: tierVatAmount,
       finalPrice: tierFinalPrice,
+    };
+  });
+
+  this.countryPricing = (this.countryPricing || []).map((entry) => {
+    const entryObject = entry.toObject?.() || entry;
+    const countryIso = normalizeCountryIso(entryObject.countryIso);
+    const currency = String(entryObject.currency || getCurrencyForCountry(countryIso))
+      .trim()
+      .toUpperCase();
+    const countryBasePrice =
+      entryObject.basePrice === null || entryObject.basePrice === undefined
+        ? null
+        : roundMoney(entryObject.basePrice);
+    const countryVatEnabled = Number(countryBasePrice || 0) > 0 && Boolean(entryObject.vatEnabled);
+    const countryVatPercentage = countryVatEnabled ? Number(entryObject.vatPercentage || 0) : 0;
+    const countryVatAmount = countryVatEnabled
+      ? roundMoney(Number(countryBasePrice || 0) * (countryVatPercentage / 100))
+      : 0;
+    const countryFinalPrice =
+      countryBasePrice === null
+        ? null
+        : roundMoney(Number(countryBasePrice || 0) + countryVatAmount);
+
+    return {
+      ...entryObject,
+      countryIso,
+      countryName: entryObject.countryName || getCountryName(countryIso),
+      currency,
+      basePrice: countryBasePrice,
+      vatEnabled: countryVatEnabled,
+      vatPercentage: countryVatPercentage,
+      vatAmount: countryVatAmount,
+      finalPrice: countryFinalPrice,
+      status: entryObject.status || "COMING_SOON",
     };
   });
 });

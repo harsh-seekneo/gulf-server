@@ -17,6 +17,14 @@ export const createAttributeValue = (value = "") =>
     .replace(/^-+|-+$/g, "");
 
 const COLOR_ATTRIBUTE_KEYS = new Set(["exteriorColor", "interiorColor"]);
+const DISABLED_CREATE_ATTRIBUTE_KEYS = new Set(["availability"]);
+const normalizeAttributeKey = (key = "") => String(key).trim().toLowerCase();
+
+const assertCreateAttributeIsAllowed = (key = "") => {
+  if (DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(key))) {
+    throw ApiError(400, "Availability is no longer supported as a listing attribute");
+  }
+};
 
 const normalizeHexColor = (value = "") => {
   const raw = String(value).trim();
@@ -112,7 +120,7 @@ const getPublicAttributePayload = (attribute) => ({
 
 export const getListingAttributeMastersService = async (query) => {
   const { page, limit, skip } = getPagination(query);
-  const filter = {};
+  const filter = { key: { $nin: Array.from(DISABLED_CREATE_ATTRIBUTE_KEYS) } };
 
   if (query.search) {
     const regex = new RegExp(escapeRegex(query.search), "i");
@@ -124,7 +132,9 @@ export const getListingAttributeMastersService = async (query) => {
   }
 
   if (query.key) {
-    filter.key = query.key;
+    filter.key = DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(query.key))
+      ? "__disabled__"
+      : query.key;
   }
 
   if (query.isActive !== undefined) {
@@ -199,11 +209,14 @@ export const getListingAttributesForCategoryService = async ({
     .sort({ label: 1 })
     .lean();
 
-  return attributes.map(getPublicAttributePayload);
+  return attributes
+    .filter((attribute) => !DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(attribute.key)))
+    .map(getPublicAttributePayload);
 };
 
 export const createListingAttributeMasterService = async (payload) => {
   await findCategoryOrFail(payload.categoryId);
+  assertCreateAttributeIsAllowed(payload.key);
 
   const attribute = await ListingAttributeMaster.create({
     categoryId: payload.categoryId,
@@ -231,12 +244,15 @@ export const updateListingAttributeMasterService = async (
     throw ApiError(404, "Listing attribute not found");
   }
 
+  assertCreateAttributeIsAllowed(attribute.key);
+
   if (payload.categoryId) {
     await findCategoryOrFail(payload.categoryId);
     attribute.categoryId = payload.categoryId;
   }
 
   if (payload.key !== undefined) {
+    assertCreateAttributeIsAllowed(payload.key);
     attribute.key = payload.key.trim();
   }
 
@@ -293,6 +309,10 @@ const isEmptyValue = (value) =>
 const normalizeComparable = (value) => createAttributeValue(String(value || ""));
 
 const getSectionValue = (data, key) => data?.[key];
+const ELECTRIC_OPTIONAL_ATTRIBUTE_KEYS = new Set(["engineCapacity", "numberOfCylinders"]);
+
+const isElectricFuelType = (data) =>
+  String(data?.fuelType || "").trim().toLowerCase() === "electric";
 
 export const validateListingAttributeValues = async ({
   categoryId,
@@ -313,6 +333,10 @@ export const validateListingAttributeValues = async ({
   }
 
   for (const attribute of attributes) {
+    if (DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(attribute.key))) {
+      continue;
+    }
+
     const hasSubmittedKey = Object.prototype.hasOwnProperty.call(
       data || {},
       attribute.key,
@@ -324,7 +348,10 @@ export const validateListingAttributeValues = async ({
 
     const value = getSectionValue(data, attribute.key);
 
-    if (attribute.isRequired && isEmptyValue(value)) {
+    const skipsRequiredForElectric =
+      isElectricFuelType(data) && ELECTRIC_OPTIONAL_ATTRIBUTE_KEYS.has(attribute.key);
+
+    if (attribute.isRequired && !skipsRequiredForElectric && isEmptyValue(value)) {
       throw ApiError(400, `${attribute.label} is required`);
     }
 

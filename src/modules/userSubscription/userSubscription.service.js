@@ -11,6 +11,7 @@ import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.mode
 import User from "../user/user.model.js";
 import { translateDocument, translateDocuments } from "../translation/translation.service.js";
 import UserSubscription from "./userSubscription.model.js";
+import { BAHRAIN_COUNTRY_ISO } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 const USER_SUBSCRIPTION_TRANSLATION_PATHS = ["planNameSnapshot", "featuresSnapshot"];
 
@@ -329,7 +330,7 @@ export const getUsableSubscriptionsListService = async (userId, category, langua
 };
 
 export const getFreeListingEligibilityService = async (userId) => {
-  const user = await User.findById(userId).select("countryCode phone isPhoneVerified");
+  const user = await User.findById(userId).select("countryIso countryCode phone isPhoneVerified");
 
   if (!user) {
     throw ApiError(404, "User not found");
@@ -338,7 +339,15 @@ export const getFreeListingEligibilityService = async (userId) => {
   if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
     return {
       eligible: false,
-      reason: "Please verify your phone number before using the Free listing plan",
+      reason: "Please verify your phone number to use the Free Plan.",
+    };
+  }
+
+  if (user.countryIso !== BAHRAIN_COUNTRY_ISO) {
+    return {
+      eligible: true,
+      reason: "",
+      unlimited: true,
     };
   }
 

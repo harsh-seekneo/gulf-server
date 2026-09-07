@@ -130,7 +130,7 @@ export const patchDraft = asyncHandler(async (req, res) => {
 export const getPlans = asyncHandler(async (req, res) => {
 
   const plans =
-    await dealerService.getBusinessPagePlans();
+    await dealerService.getBusinessPagePlans(req.user.countryIso);
 
 
   return ApiResponse(
@@ -154,7 +154,7 @@ export const getAddOnPlans = asyncHandler(async (req, res) => {
 
 
   const plans =
-    await dealerService.getFeaturedAddOnPlans();
+    await dealerService.getFeaturedAddOnPlans(req.user.countryIso);
 
 
   return ApiResponse(

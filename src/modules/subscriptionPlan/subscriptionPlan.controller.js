@@ -25,9 +25,9 @@ export const createSubscriptionPlan = asyncHandler(async (req, res) => {
 });
 
 export const getPlansByCategory = asyncHandler(async (req, res) => {
-  const { category } = req.query;
+  const { category, country } = req.query;
 
-  const plans = await getPlansByCategoryService(category);
+  const plans = await getPlansByCategoryService(category, country);
 
   return ApiResponse(
     res,
@@ -105,7 +105,11 @@ export const bulkDeleteSubscriptionPlans = asyncHandler(async (req, res) => {
 export const getPublicPlansByCategory = asyncHandler(async (req, res) => {
   const { category } = req.query;
 
-  const plans = await getPublicPlansByCategoryService(category, resolveLanguage(req));
+  const plans = await getPublicPlansByCategoryService(
+    category,
+    req.user?.countryIso,
+    resolveLanguage(req),
+  );
 
   return ApiResponse(
     res,

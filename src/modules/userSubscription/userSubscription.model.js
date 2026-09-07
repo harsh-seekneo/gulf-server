@@ -96,6 +96,15 @@ const userSubscriptionSchema = new mongoose.Schema(
       required: true,
     },
 
+    currency: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      minlength: 3,
+      maxlength: 3,
+      default: "BHD",
+    },
+
     paymentMethod: {
       type: String,
       enum: ["CARD", "WALLET", "MIXED"],

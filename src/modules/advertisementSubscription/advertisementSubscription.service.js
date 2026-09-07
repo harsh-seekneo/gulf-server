@@ -5,6 +5,12 @@ import {
   ADVERTISEMENT_DURATIONS,
 } from "./advertisementSubscription.constants.js";
 import ApiError from "../../utils/ApiError.js";
+import {
+  BAHRAIN_COUNTRY_ISO,
+  getCurrencyForCountry,
+  getCountryName,
+  normalizeCountryIso,
+} from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 const normalizePricingTiers = (pricingTiers) => {
   const tierByDuration = new Map(
@@ -32,6 +38,53 @@ const attachLabel = (subscription, language = "en") => {
   return {
     ...subscription,
     categoryLabel: labels[subscription.category],
+  };
+};
+
+const getLegacyBahrainPricing = (subscription) => ({
+  countryIso: BAHRAIN_COUNTRY_ISO,
+  countryName: getCountryName(BAHRAIN_COUNTRY_ISO),
+  currency: getCurrencyForCountry(BAHRAIN_COUNTRY_ISO),
+  pricingTiers: normalizePricingTiers(subscription.pricingTiers || []),
+  status: subscription.status === "ACTIVE" ? "ACTIVE" : "INACTIVE",
+});
+
+export const resolveAdvertisementSubscriptionForCountry = (
+  subscription,
+  countryIso = BAHRAIN_COUNTRY_ISO,
+) => {
+  const subscriptionObject = subscription?.toObject
+    ? subscription.toObject()
+    : { ...subscription };
+  const normalizedCountryIso = normalizeCountryIso(countryIso);
+  const countryEntry = (subscriptionObject.countryPricing || []).find(
+    (entry) => normalizeCountryIso(entry.countryIso) === normalizedCountryIso,
+  );
+  const pricing =
+    countryEntry ||
+    (normalizedCountryIso === BAHRAIN_COUNTRY_ISO
+      ? getLegacyBahrainPricing(subscriptionObject)
+      : {
+          countryIso: normalizedCountryIso,
+          countryName: getCountryName(normalizedCountryIso),
+          currency: getCurrencyForCountry(normalizedCountryIso),
+          pricingTiers: [],
+          status: "COMING_SOON",
+        });
+  const isSelectable =
+    subscriptionObject.status === "ACTIVE" &&
+    pricing.status === "ACTIVE" &&
+    pricing.pricingTiers?.length > 0;
+
+  return {
+    ...subscriptionObject,
+    countryIso: pricing.countryIso,
+    countryName: pricing.countryName || getCountryName(pricing.countryIso),
+    currency: pricing.currency || getCurrencyForCountry(pricing.countryIso),
+    pricingTiers: normalizePricingTiers(pricing.pricingTiers || []),
+    countryStatus: pricing.status || "COMING_SOON",
+    isComingSoon: pricing.status === "COMING_SOON",
+    isSelectable,
   };
 };
 
@@ -65,12 +118,16 @@ export const createAdvertisementSubscriptionService = async (payload) => {
     pricingTiers: normalizePricingTiers(payload.pricingTiers),
     status: payload.status,
     isMostPopular: Boolean(payload.isMostPopular),
+    countryPricing: payload.countryPricing || [],
   });
 
   return attachLabel(subscription.toObject());
 };
 
-export const getAdvertisementSubscriptionsService = async (language = "en") => {
+export const getAdvertisementSubscriptionsService = async (
+  language = "en",
+  countryIso = BAHRAIN_COUNTRY_ISO,
+) => {
   const subscriptions = await AdvertisementSubscription.aggregate([
     { $match: { isDeleted: false } },
     { $sort: { category: 1 } },
@@ -80,17 +137,21 @@ export const getAdvertisementSubscriptionsService = async (language = "en") => {
         pricingTiers: 1,
         status: 1,
         isMostPopular: 1,
+        countryPricing: 1,
         createdAt: 1,
         updatedAt: 1,
       },
     },
   ]);
 
-  return subscriptions.map((subscription) => attachLabel(subscription, language));
+  return subscriptions.map((subscription) =>
+    attachLabel(resolveAdvertisementSubscriptionForCountry(subscription, countryIso), language)
+  );
 };
 
 export const getAdvertisementSubscriptionByCategoryService = async (
   category,
+  countryIso = BAHRAIN_COUNTRY_ISO,
 ) => {
   const subscription = await AdvertisementSubscription.findOne({
     category,
@@ -101,7 +162,7 @@ export const getAdvertisementSubscriptionByCategoryService = async (
     throw ApiError(404, "Advertisement subscription pricing not found");
   }
 
-  return attachLabel(subscription);
+  return attachLabel(resolveAdvertisementSubscriptionForCountry(subscription, countryIso));
 };
 
 export const updateAdvertisementSubscriptionService = async (
@@ -140,6 +201,10 @@ export const updateAdvertisementSubscriptionService = async (
     }
 
     subscription.isMostPopular = payload.isMostPopular;
+  }
+
+  if (payload.countryPricing !== undefined) {
+    subscription.countryPricing = payload.countryPricing;
   }
 
   await subscription.save();

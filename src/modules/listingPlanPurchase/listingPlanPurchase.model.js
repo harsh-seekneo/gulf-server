@@ -93,6 +93,15 @@ const listingPlanPurchaseSchema = new mongoose.Schema(
     vatAmount: moneyField,
     finalPrice: moneyField,
 
+    currency: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      minlength: 3,
+      maxlength: 3,
+      default: "BHD",
+    },
+
     isFreePlan: {
       type: Boolean,
       default: false,
@@ -102,6 +111,14 @@ const listingPlanPurchaseSchema = new mongoose.Schema(
     userCountryCodeSnapshot: {
       type: String,
       trim: true,
+      default: "",
+      index: true,
+    },
+
+    userCountryIsoSnapshot: {
+      type: String,
+      trim: true,
+      uppercase: true,
       default: "",
       index: true,
     },
@@ -162,27 +179,10 @@ const listingPlanPurchaseSchema = new mongoose.Schema(
 listingPlanPurchaseSchema.index({ user: 1, plan: 1, purchasedAt: -1 });
 listingPlanPurchaseSchema.index({
   isFreePlan: 1,
+  userCountryIsoSnapshot: 1,
   userCountryCodeSnapshot: 1,
   userPhoneSnapshot: 1,
 });
-listingPlanPurchaseSchema.index(
-  { user: 1, isFreePlan: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { isFreePlan: true },
-  },
-);
-listingPlanPurchaseSchema.index(
-  { userCountryCodeSnapshot: 1, userPhoneSnapshot: 1, isFreePlan: 1 },
-  {
-    unique: true,
-    partialFilterExpression: {
-      isFreePlan: true,
-      userCountryCodeSnapshot: { $gt: "" },
-      userPhoneSnapshot: { $gt: "" },
-    },
-  },
-);
 
 const ListingPlanPurchase = mongoose.model(
   "ListingPlanPurchase",

@@ -51,6 +51,8 @@ export const advertisementListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
   search: Joi.string().trim().allow("", null).default(""),
+  country: Joi.string().trim().uppercase().length(2).allow("", null),
+  countryIso: Joi.string().trim().uppercase().length(2).allow("", null),
   createdByUser: mongoId.allow("", null),
   category: Joi.string()
     .valid(...ADVERTISEMENT_CATEGORIES)

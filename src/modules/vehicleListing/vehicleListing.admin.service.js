@@ -911,9 +911,7 @@ export const createListingByAdminService = async (adminId, payload) => {
     ...(payload.vehicleInfo || {}),
   };
 
-  if (vehicleInfo.availability === "") {
-    vehicleInfo.availability = "Available";
-  }
+  delete vehicleInfo.availability;
   if (vehicleInfo.mileageMetric === "") {
     vehicleInfo.mileageMetric = "KM";
   }

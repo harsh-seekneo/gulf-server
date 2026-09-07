@@ -27,6 +27,7 @@ export const getAdvertisementSubscriptions = asyncHandler(
   async (req, res) => {
     const subscriptions = await getAdvertisementSubscriptionsService(
       resolveLanguage(req),
+      req.query?.country || req.user?.countryIso,
     );
 
     return ApiResponse(

@@ -1,0 +1,247 @@
+import { MIDDLE_EAST_COUNTRIES } from "../../../constant/user.constants.js";
+import ApiError from "../../utils/ApiError.js";
+
+export const BAHRAIN_COUNTRY_ISO = "BH";
+
+export const PLAN_COUNTRY_STATUSES = ["ACTIVE", "COMING_SOON", "INACTIVE"];
+
+export const COUNTRY_CURRENCY_MAP = {
+  BH: "BHD",
+  SA: "SAR",
+  AE: "AED",
+  QA: "QAR",
+  KW: "KWD",
+  OM: "OMR",
+  JO: "JOD",
+  LB: "LBP",
+  IQ: "IQD",
+  PS: "ILS",
+  YE: "YER",
+  EG: "EGP",
+  TR: "TRY",
+};
+
+export const COUNTRY_NAME_BY_ISO = MIDDLE_EAST_COUNTRIES.reduce(
+  (result, country) => ({
+    ...result,
+    [country.iso2]: country.name,
+  }),
+  {},
+);
+
+export const SUPPORTED_PLAN_COUNTRY_ISOS = MIDDLE_EAST_COUNTRIES.map(
+  (country) => country.iso2,
+);
+
+const INDIVIDUAL_LISTING_CATEGORIES = [
+  "CARS_BIKES",
+  "COMMERCIAL_VEHICLES",
+  "HEAVY_EQUIPMENT",
+];
+
+export const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
+
+export const normalizeCountryIso = (countryIso) =>
+  String(countryIso || "").trim().toUpperCase();
+
+export const getCurrencyForCountry = (countryIso) =>
+  COUNTRY_CURRENCY_MAP[normalizeCountryIso(countryIso)] || "";
+
+export const getCountryName = (countryIso) =>
+  COUNTRY_NAME_BY_ISO[normalizeCountryIso(countryIso)] || "";
+
+export const isIndividualListingPlanCategory = (category) =>
+  INDIVIDUAL_LISTING_CATEGORIES.includes(category);
+
+export const isIndividualListingPlan = (plan) =>
+  !plan?.isAddOn &&
+  (plan.planType === "INDIVIDUAL_LISTING" ||
+    isIndividualListingPlanCategory(plan.category));
+
+const calculatePrice = ({
+  basePrice,
+  vatEnabled,
+  vatPercentage,
+  finalPrice,
+}) => {
+  const normalizedBasePrice = roundMoney(basePrice);
+  const normalizedVatEnabled = normalizedBasePrice > 0 && Boolean(vatEnabled);
+  const normalizedVatPercentage = normalizedVatEnabled
+    ? Number(vatPercentage || 0)
+    : 0;
+  const vatAmount = normalizedVatEnabled
+    ? roundMoney(normalizedBasePrice * (normalizedVatPercentage / 100))
+    : 0;
+  const resolvedFinalPrice =
+    finalPrice === null || finalPrice === undefined || finalPrice === ""
+      ? roundMoney(normalizedBasePrice + vatAmount)
+      : roundMoney(finalPrice);
+
+  return {
+    basePrice: normalizedBasePrice,
+    vatEnabled: normalizedVatEnabled,
+    vatPercentage: normalizedVatPercentage,
+    vatAmount,
+    finalPrice: resolvedFinalPrice,
+  };
+};
+
+export const normalizeCountryPricingEntry = (entry) => {
+  const countryIso = normalizeCountryIso(entry?.countryIso);
+  const currency = String(entry?.currency || getCurrencyForCountry(countryIso))
+    .trim()
+    .toUpperCase();
+  const status = PLAN_COUNTRY_STATUSES.includes(entry?.status)
+    ? entry.status
+    : "COMING_SOON";
+  const price = calculatePrice({
+    basePrice: entry?.basePrice,
+    vatEnabled: entry?.vatEnabled,
+    vatPercentage: entry?.vatPercentage,
+    finalPrice: entry?.finalPrice,
+  });
+
+  return {
+    countryIso,
+    countryName: getCountryName(countryIso),
+    currency,
+    ...price,
+    status,
+  };
+};
+
+export const getPlanLegacyBahrainPricing = (plan) => {
+  const tier = plan?.pricingTiers?.[0] || {};
+  const price = calculatePrice({
+    basePrice: plan?.basePrice ?? tier.basePrice ?? tier.price ?? 0,
+    vatEnabled: plan?.vatEnabled ?? tier.vatEnabled,
+    vatPercentage: plan?.vatPercentage ?? tier.vatPercentage ?? 0,
+    finalPrice: plan?.finalPrice ?? tier.finalPrice ?? tier.price,
+  });
+
+  return {
+    countryIso: BAHRAIN_COUNTRY_ISO,
+    countryName: getCountryName(BAHRAIN_COUNTRY_ISO),
+    currency: getCurrencyForCountry(BAHRAIN_COUNTRY_ISO),
+    ...price,
+    status: plan?.status === "ACTIVE" ? "ACTIVE" : "INACTIVE",
+  };
+};
+
+export const getPlanCountryPricing = (plan, countryIso) => {
+  const normalizedCountryIso = normalizeCountryIso(countryIso);
+
+  if (!normalizedCountryIso) {
+    throw ApiError(400, "User country is required for subscription plans");
+  }
+
+  if (!SUPPORTED_PLAN_COUNTRY_ISOS.includes(normalizedCountryIso)) {
+    throw ApiError(400, "Subscription plans are not available in this country");
+  }
+
+  const entries = Array.isArray(plan?.countryPricing)
+    ? plan.countryPricing
+    : [];
+  const entry = entries.find(
+    (item) => normalizeCountryIso(item.countryIso) === normalizedCountryIso,
+  );
+
+  if (entry) {
+    return normalizeCountryPricingEntry(entry);
+  }
+
+  if (normalizedCountryIso === BAHRAIN_COUNTRY_ISO) {
+    return getPlanLegacyBahrainPricing(plan);
+  }
+
+  return {
+    countryIso: normalizedCountryIso,
+    countryName: getCountryName(normalizedCountryIso),
+    currency: getCurrencyForCountry(normalizedCountryIso),
+    basePrice: null,
+    vatEnabled: false,
+    vatPercentage: 0,
+    vatAmount: 0,
+    finalPrice: null,
+    status: "COMING_SOON",
+  };
+};
+
+export const isFreePlanForBahrain = (plan) =>
+  getPlanLegacyBahrainPricing(plan).finalPrice <= 0;
+
+export const resolvePlanForCountry = (plan, countryIso) => {
+  const planObject = plan?.toObject ? plan.toObject() : { ...plan };
+  const pricing = getPlanCountryPricing(planObject, countryIso);
+  const isBahrain = pricing.countryIso === BAHRAIN_COUNTRY_ISO;
+  const isIndividual = isIndividualListingPlan(planObject);
+  const isNonBahrainFreeIndividual =
+    !isBahrain && isIndividual && isFreePlanForBahrain(planObject);
+  const countryStatus = isNonBahrainFreeIndividual ? "ACTIVE" : pricing.status;
+  const finalPrice = isNonBahrainFreeIndividual ? 0 : pricing.finalPrice;
+  const basePrice = isNonBahrainFreeIndividual ? 0 : pricing.basePrice;
+  const isComingSoon = countryStatus === "COMING_SOON";
+  const isSelectable =
+    planObject.status === "ACTIVE" &&
+    countryStatus === "ACTIVE" &&
+    (finalPrice !== null || isNonBahrainFreeIndividual);
+
+  return {
+    ...planObject,
+    countryIso: pricing.countryIso,
+    countryName: pricing.countryName,
+    currency: pricing.currency,
+    basePrice,
+    vatEnabled: isNonBahrainFreeIndividual ? false : pricing.vatEnabled,
+    vatPercentage: isNonBahrainFreeIndividual ? 0 : pricing.vatPercentage,
+    vatAmount: isNonBahrainFreeIndividual ? 0 : pricing.vatAmount,
+    finalPrice,
+    countryStatus,
+    isComingSoon,
+    isSelectable,
+    pricingTiers: (planObject.pricingTiers || []).map((tier, index) =>
+      index === 0
+        ? {
+            ...tier,
+            price: finalPrice,
+            basePrice,
+            vatEnabled: isNonBahrainFreeIndividual ? false : pricing.vatEnabled,
+            vatPercentage: isNonBahrainFreeIndividual ? 0 : pricing.vatPercentage,
+            vatAmount: isNonBahrainFreeIndividual ? 0 : pricing.vatAmount,
+            finalPrice,
+          }
+        : tier,
+    ),
+  };
+};
+
+export const resolvePlanPriceForUser = ({ plan, user }) =>
+  resolvePlanForCountry(plan, user?.countryIso).finalPrice;
+
+export const assertPlanCountryActiveForUser = ({
+  plan,
+  user,
+  allowNonBahrainFreeIndividual = false,
+}) => {
+  const resolvedPlan = resolvePlanForCountry(plan, user?.countryIso);
+
+  if (
+    allowNonBahrainFreeIndividual &&
+    resolvedPlan.countryIso !== BAHRAIN_COUNTRY_ISO &&
+    isIndividualListingPlan(resolvedPlan) &&
+    resolvedPlan.finalPrice === 0
+  ) {
+    return resolvedPlan;
+  }
+
+  if (!resolvedPlan.isSelectable) {
+    throw ApiError(
+      403,
+      `${resolvedPlan.planName || "This plan"} is coming soon in ${
+        resolvedPlan.countryName || "your country"
+      }`,
+    );
+  }
+
+  return resolvedPlan;
+};

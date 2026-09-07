@@ -23,11 +23,6 @@ const vehicleInfoSchema = new Schema(
     interiorColor: { type: String, trim: true, default: null },
     vinNumber: { type: String, trim: true, uppercase: true, default: null },
     status: { type: String, enum: ["draft", "pending", "active", "rejected"], default: "draft" },
-    availability: {
-      type: String,
-      enum: ["Available", "Reserved", "", null],
-      default: "Available",
-    },
     seatUpholstery: { type: String, trim: true, default: null },
     registrationExpiry: { type: Date, default: null },
     registrationCountry: { type: String, trim: true, default: null },

@@ -3,6 +3,10 @@ import mongoose from "mongoose";
 import SubscriptionPlan from "./subscriptionPlan.model.js";
 import ApiError from "../../utils/ApiError.js";
 import { translateDocuments } from "../translation/translation.service.js";
+import {
+  BAHRAIN_COUNTRY_ISO,
+  resolvePlanForCountry,
+} from "./subscriptionPlan.countryPricing.js";
 
 const ACTIVE_LISTING_ALLOWED_CATEGORIES = ["BULK_LISTING", "BUSINESS_PAGE"];
 const AD_SPACE_ALLOWED_CATEGORIES = ["BUSINESS_PAGE", "ADVERTISEMENT"];
@@ -84,59 +88,61 @@ export const createSubscriptionPlanService = async (payload) => {
   }
 };
 
-export const getPlansByCategoryService = async (category) => {
+const PLAN_PROJECTION = {
+  planName: 1,
+  planNameNormalized: 1,
+  category: 1,
+  planType: 1,
+  pricingGroup: 1,
+  applicableCategories: 1,
+  description: 1,
+  pricingTiers: 1,
+  activeListingCount: 1,
+  listingLimit: 1,
+  listingDuration: 1,
+  maxPhotos: 1,
+  maxVideos: 1,
+  promotionType: 1,
+  minimumActiveVehicles: 1,
+  homepageBanner: 1,
+  listingBanner: 1,
+  largeAdsSpace: 1,
+  smallAdsSpace: 1,
+  isAddOn: 1,
+  status: 1,
+  displayOrder: 1,
+  hasVehicleVideo: 1,
+  visibility: 1,
+  hasFeaturedListing: 1,
+  hasAutomaticListingRefresh: 1,
+  hasWhatsappPhoneEnquiries: 1,
+  requiresAdminApproval: 1,
+  features: 1,
+  businessFeatures: 1,
+  basePrice: 1,
+  vatEnabled: 1,
+  vatPercentage: 1,
+  vatAmount: 1,
+  finalPrice: 1,
+  isMostPopular: 1,
+  launchOfferEnabled: 1,
+  launchOfferFreeMonths: 1,
+  launchOfferFirstPurchaseOnly: 1,
+  countryPricing: 1,
+  createdAt: 1,
+  updatedAt: 1,
+  translations: 1,
+};
+
+export const getPlansByCategoryService = async (category, country = BAHRAIN_COUNTRY_ISO) => {
   try {
     const plans = await SubscriptionPlan.aggregate([
       { $match: { category } },
       { $sort: { displayOrder: 1, createdAt: 1 } },
-      {
-        $project: {
-          planName: 1,
-          planNameNormalized: 1,
-          category: 1,
-          planType: 1,
-          pricingGroup: 1,
-          applicableCategories: 1,
-          description: 1,
-          pricingTiers: 1,
-          activeListingCount: 1,
-          listingLimit: 1,
-          listingDuration: 1,
-          maxPhotos: 1,
-          maxVideos: 1,
-          promotionType: 1,
-          minimumActiveVehicles: 1,
-          homepageBanner: 1,
-          listingBanner: 1,
-          largeAdsSpace: 1,
-          smallAdsSpace: 1,
-          isAddOn: 1,
-          status: 1,
-          displayOrder: 1,
-          hasVehicleVideo: 1,
-          visibility: 1,
-          hasFeaturedListing: 1,
-          hasAutomaticListingRefresh: 1,
-          hasWhatsappPhoneEnquiries: 1,
-          requiresAdminApproval: 1,
-          features: 1,
-          businessFeatures: 1,
-          basePrice: 1,
-          vatEnabled: 1,
-          vatPercentage: 1,
-          vatAmount: 1,
-          finalPrice: 1,
-          isMostPopular: 1,
-          launchOfferEnabled: 1,
-          launchOfferFreeMonths: 1,
-          launchOfferFirstPurchaseOnly: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      },
+      { $project: PLAN_PROJECTION },
     ]);
 
-    return plans;
+    return plans.map((plan) => resolvePlanForCountry(plan, country));
   } catch (error) {
     console.error(
       error.stack || "[subscriptionPlan.service.js: getPlansByCategoryService] Unknown error"
@@ -273,7 +279,11 @@ export const bulkDeleteSubscriptionPlansService = async (ids) => {
   }
 };
 
-export const getPublicPlansByCategoryService = async (category, language = "en") => {
+export const getPublicPlansByCategoryService = async (
+  category,
+  country,
+  language = "en",
+) => {
   try {
     const plans = await SubscriptionPlan.aggregate([
       {
@@ -283,56 +293,12 @@ export const getPublicPlansByCategoryService = async (category, language = "en")
         },
       },
       { $sort: { displayOrder: 1, createdAt: 1 } },
-      {
-        $project: {
-          planName: 1,
-          planNameNormalized: 1,
-          category: 1,
-          planType: 1,
-          pricingGroup: 1,
-          applicableCategories: 1,
-          description: 1,
-          pricingTiers: 1,
-          activeListingCount: 1,
-          listingLimit: 1,
-          listingDuration: 1,
-          maxPhotos: 1,
-          maxVideos: 1,
-          promotionType: 1,
-          minimumActiveVehicles: 1,
-          homepageBanner: 1,
-          listingBanner: 1,
-          largeAdsSpace: 1,
-          smallAdsSpace: 1,
-          isAddOn: 1,
-          status: 1,
-          displayOrder: 1,
-          hasVehicleVideo: 1,
-          visibility: 1,
-          hasFeaturedListing: 1,
-          hasAutomaticListingRefresh: 1,
-          hasWhatsappPhoneEnquiries: 1,
-          requiresAdminApproval: 1,
-          features: 1,
-          businessFeatures: 1,
-          basePrice: 1,
-          vatEnabled: 1,
-          vatPercentage: 1,
-          vatAmount: 1,
-          finalPrice: 1,
-          isMostPopular: 1,
-          launchOfferEnabled: 1,
-          launchOfferFreeMonths: 1,
-          launchOfferFirstPurchaseOnly: 1,
-          createdAt: 1,
-          updatedAt: 1,
-          translations: 1,
-        },
-      },
+      { $project: PLAN_PROJECTION },
     ]);
+    const resolvedPlans = plans.map((plan) => resolvePlanForCountry(plan, country));
 
     return translateDocuments({
-      documents: plans,
+      documents: resolvedPlans,
       model: SubscriptionPlan,
       language,
       paths: ["planName", "description", "features"],

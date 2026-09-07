@@ -118,6 +118,15 @@ const advertisementSchema = new mongoose.Schema(
       default: 0,
     },
 
+    currency: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      minlength: 3,
+      maxlength: 3,
+      default: "BHD",
+    },
+
     creatives: {
       desktop: {
         type: imageSchema,

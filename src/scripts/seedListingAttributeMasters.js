@@ -125,7 +125,6 @@ const seedGroups = [
   {
     categoryNames: ["Cars"],
     attributes: [
-      { key: "availability", label: "Availability", options: ["Available", "Reserved"] },
       { key: "fuelType", label: "Fuel Type", isRequired: true, options: ["Petrol", "Diesel", "Hybrid", "Plug-in Hybrid", "Electric"] },
       { key: "transmission", label: "Transmission", isRequired: true, options: ["Automatic", "Manual", "CVT", "DCT"] },
       { key: "exteriorColor", label: "Exterior Colour", isRequired: true, options: colorOptions },
@@ -170,7 +169,6 @@ const seedGroups = [
     categoryNames: ["Commercial Vehicles", "Commercial Vehicle"],
     attributes: [
       { key: "vehicleType", label: "Vehicle Type", isRequired: true, options: ["Ambulance", "Bus", "Cargo Van", "Car Carrier", "Car Transporter", "Chassis Cab", "Container Truck", "Crew Bus", "Delivery Van", "Flatbed Truck", "Food Truck", "Mini Bus", "Mini Truck", "Panel Van", "Pickup Truck", "Prime Mover", "Refrigerated Truck", "Recovery Truck", "School Bus", "Water Tanker Truck"] },
-      { key: "availability", label: "Availability", options: ["Available", "Reserved"] },
       { key: "fuelType", label: "Fuel Type", isRequired: true, options: ["Diesel", "Petrol", "Electric", "Hybrid", "CNG", "LNG"] },
       { key: "transmission", label: "Transmission", isRequired: true, options: ["Manual", "Automatic", "Automated Manual (AMT)", "Semi-Automatic"] },
       { key: "exteriorColor", label: "Exterior Colour", options: utilityColorOptions },

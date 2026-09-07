@@ -22,6 +22,16 @@ const individualFeatureLabels = {
   Premium: ["Highest visibility", "Featured listing", "Automatic refresh"],
 };
 
+const individualPlanDisplayNames = {
+  Featured: "Standard",
+};
+
+const normalizePlanName = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "");
+
 const buildTier = ({ durationDays, price, vatEnabled = DEFAULT_VAT_ENABLED }) => ({
   durationDays,
   basePrice: price,
@@ -146,11 +156,13 @@ const buildPlans = () => {
   const plans = [];
 
   for (const group of individualPlansByGroup) {
-    Object.entries(group.prices).forEach(([planName, price], index) => {
-      const limits = individualPlanLimits[planName];
+    Object.entries(group.prices).forEach(([planKey, price], index) => {
+      const limits = individualPlanLimits[planKey];
+      const planName = individualPlanDisplayNames[planKey] || planKey;
 
       plans.push({
         planName,
+        legacyPlanName: planKey !== planName ? planKey : "",
         category: group.category,
         planType: "INDIVIDUAL_LISTING",
         pricingGroup: group.pricingGroup,
@@ -169,8 +181,8 @@ const buildPlans = () => {
         hasAutomaticListingRefresh: limits.hasAutomaticListingRefresh,
         hasWhatsappPhoneEnquiries: true,
         requiresAdminApproval: true,
-        features: [...commonIndividualFeatures, ...individualFeatureLabels[planName]],
-        isMostPopular: planName === "Featured",
+        features: [...commonIndividualFeatures, ...individualFeatureLabels[planKey]],
+        isMostPopular: planKey === "Featured",
         displayOrder: index + 1,
         pricingTiers: [buildTier({ durationDays: limits.durationDays, price })],
       });
@@ -327,14 +339,22 @@ const seedSubscriptionPlans = async () => {
   let upserted = 0;
 
   for (const plan of plans) {
-    const planNameNormalized = plan.planName.trim().toLowerCase().replace(/\s+/g, "");
+    const planNameNormalized = normalizePlanName(plan.planName);
+    const legacyPlanNameNormalized = normalizePlanName(plan.legacyPlanName);
     const document =
       (await SubscriptionPlan.findOne({
         planNameNormalized,
         category: plan.category,
-      })) || new SubscriptionPlan();
+      })) || (legacyPlanNameNormalized
+        ? await SubscriptionPlan.findOne({
+            planNameNormalized: legacyPlanNameNormalized,
+            category: plan.category,
+          })
+        : null) || new SubscriptionPlan();
 
-    Object.assign(document, { ...plan, status: "ACTIVE" });
+    const { legacyPlanName, ...planPayload } = plan;
+
+    Object.assign(document, { ...planPayload, status: "ACTIVE" });
     await document.save();
     upserted += 1;
   }

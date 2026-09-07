@@ -19,6 +19,10 @@ import {
   buildDealerSubscriptionDisplayMeta,
   getOfferDays,
 } from "../dealerSubscription/dealerSubscription.utils.js";
+import {
+  assertPlanCountryActiveForUser,
+  resolvePlanForCountry,
+} from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 const TRADE_LICENSE_DOCUMENT_NAME = "Trade License Certificate";
 const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
@@ -430,8 +434,8 @@ export const saveDraft = async (
 |--------------------------------------------------------------------------
 */
 
-export const getBusinessPagePlans = async () => {
-  return SubscriptionPlan.aggregate([
+export const getBusinessPagePlans = async (countryIso) => {
+  const plans = await SubscriptionPlan.aggregate([
     {
       $match: {
         category: "BUSINESS_PAGE",
@@ -479,13 +483,16 @@ export const getBusinessPagePlans = async () => {
         launchOfferEnabled: 1,
         launchOfferFreeMonths: 1,
         launchOfferFirstPurchaseOnly: 1,
+        countryPricing: 1,
       },
     },
   ]);
+
+  return plans.map((plan) => resolvePlanForCountry(plan, countryIso));
 };
 
-export const getFeaturedAddOnPlans = async () => {
-  return SubscriptionPlan.aggregate([
+export const getFeaturedAddOnPlans = async (countryIso) => {
+  const plans = await SubscriptionPlan.aggregate([
     {
       $match: {
         category: "BUSINESS_PAGE",
@@ -535,9 +542,12 @@ export const getFeaturedAddOnPlans = async () => {
         launchOfferEnabled: 1,
         launchOfferFreeMonths: 1,
         launchOfferFirstPurchaseOnly: 1,
+        countryPricing: 1,
       },
     },
   ]);
+
+  return plans.map((plan) => resolvePlanForCountry(plan, countryIso));
 };
 
 /*
@@ -555,12 +565,19 @@ export const submitPlan = async (
 ) => {
 
   const plan = await SubscriptionPlan.findById(planId);
+  const user = await User.findById(userId).select("countryIso countryCode");
 
   if (!plan) {
     throw new ApiError(404, "Plan not found");
   }
 
-  const tier = plan.pricingTiers.find(
+  if (!user) {
+    throw new ApiError(404, "User not found");
+  }
+
+  const resolvedPlan = assertPlanCountryActiveForUser({ plan, user });
+
+  const tier = resolvedPlan.pricingTiers.find(
     (item) => item.durationDays === durationDays
   );
 
@@ -568,7 +585,7 @@ export const submitPlan = async (
     throw new ApiError(400, "Invalid duration selected");
   }
 
-  const selectedAmount = Number(tier.finalPrice ?? plan.finalPrice ?? tier.price ?? 0);
+  const selectedAmount = Number(tier.finalPrice ?? resolvedPlan.finalPrice ?? tier.price ?? 0);
   const addOnPlans = addOnPlanIds.length
     ? await SubscriptionPlan.find({
         _id: { $in: addOnPlanIds },
@@ -579,7 +596,11 @@ export const submitPlan = async (
       })
     : [];
 
-  if (addOnPlans.length !== addOnPlanIds.length) {
+  const resolvedAddOnPlans = addOnPlans.map((addOnPlan) =>
+    assertPlanCountryActiveForUser({ plan: addOnPlan, user })
+  );
+
+  if (resolvedAddOnPlans.length !== addOnPlanIds.length) {
     throw new ApiError(400, "Invalid business add-on selected");
   }
 
@@ -610,7 +631,7 @@ export const submitPlan = async (
     durationDays: tier.durationDays,
     amount: selectedAmount,
   };
-  dealer.selectedAddOns = addOnPlans.map((addOnPlan) => {
+  dealer.selectedAddOns = resolvedAddOnPlans.map((addOnPlan) => {
     const addOnTier = addOnPlan.pricingTiers?.[0] || {};
 
     return {

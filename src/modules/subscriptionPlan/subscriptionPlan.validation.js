@@ -36,6 +36,24 @@ const applicableCategoryValues = [
   "CARAVAN",
 ];
 
+const countryIsoValues = [
+  "BH",
+  "SA",
+  "AE",
+  "QA",
+  "KW",
+  "OM",
+  "JO",
+  "LB",
+  "IQ",
+  "PS",
+  "YE",
+  "EG",
+  "TR",
+];
+
+const countryStatusValues = ["ACTIVE", "COMING_SOON", "INACTIVE"];
+
 const pricingTierSchema = Joi.object({
   durationDays: Joi.number().integer().positive().required().messages({
     "number.base": "Duration days must be a number",
@@ -54,6 +72,24 @@ const pricingTierSchema = Joi.object({
   vatAmount: Joi.number().min(0),
   finalPrice: Joi.number().min(0),
 }).or("price", "basePrice", "finalPrice");
+
+const countryPricingSchema = Joi.object({
+  countryIso: Joi.string()
+    .trim()
+    .uppercase()
+    .valid(...countryIsoValues)
+    .required(),
+  countryName: Joi.string().trim().allow(""),
+  currency: Joi.string().trim().uppercase().length(3).required(),
+  basePrice: Joi.number().min(0).allow(null),
+  vatEnabled: Joi.boolean(),
+  vatPercentage: Joi.number().min(0),
+  vatAmount: Joi.number().min(0),
+  finalPrice: Joi.number().min(0).allow(null),
+  status: Joi.string()
+    .valid(...countryStatusValues)
+    .default("COMING_SOON"),
+});
 
 const promotionTypeSchema = Joi.string().valid(
   "NONE",
@@ -92,6 +128,9 @@ const phaseOnePlanFields = {
   launchOfferEnabled: Joi.boolean(),
   launchOfferFreeMonths: Joi.number().integer().min(0),
   launchOfferFirstPurchaseOnly: Joi.boolean(),
+  countryPricing: Joi.array()
+    .items(countryPricingSchema)
+    .unique((a, b) => a.countryIso === b.countryIso),
 };
 
 export const createSubscriptionPlanSchema = Joi.object({
@@ -200,6 +239,11 @@ export const categoryQuerySchema = Joi.object({
       "any.required": "Category query param is required",
     }),
   lang: Joi.string().valid("en", "ar").optional(),
+  country: Joi.string()
+    .trim()
+    .uppercase()
+    .valid(...countryIsoValues)
+    .optional(),
 });
 
 

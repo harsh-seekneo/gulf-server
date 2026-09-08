@@ -37,6 +37,7 @@ import advertisementPublicRoutes from "./modules/advertisement/advertisement.pub
 
 import seoRoutes from "./modules/seo/seo.routes.js";
 import seoPublicRoutes from "./modules/seo/seo.public.routes.js";
+import sitemapRoutes from "./modules/sitemap/sitemap.routes.js";
 
 import userSubscriptionRoutes from "./modules/userSubscription/userSubscription.routes.js";
 
@@ -223,6 +224,12 @@ app.use(
   "/api/v1/seo",
   publicReadLimiter,
   seoPublicRoutes
+);
+
+app.use(
+  "/api/v1/sitemap",
+  publicReadLimiter,
+  sitemapRoutes
 );
 
 /* =========================================================

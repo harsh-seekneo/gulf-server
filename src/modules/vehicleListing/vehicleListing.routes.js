@@ -16,6 +16,7 @@ import {
 
 import {
   vehicleListingIdParamSchema,
+  publicVehicleListingIdParamSchema,
   sellerIdParamSchema,
   listingIdWithStepParamSchema,
   stepSchemaMap,
@@ -104,7 +105,7 @@ router.get(
   "/public/:listingId",
   optionalAuthenticateUser,
   optionalAuthenticateAdmin,
-  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(publicVehicleListingIdParamSchema, "params"),
   getPublicListingById
 );
 
@@ -112,7 +113,7 @@ router.post(
   "/public/:listingId/report",
   listingReportLimiter,
   optionalAuthenticateUser,
-  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(publicVehicleListingIdParamSchema, "params"),
   validateRequest(publicListingReportSchema, "body"),
   createListingReport
 );

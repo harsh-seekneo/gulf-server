@@ -1,5 +1,6 @@
 import Joi from "joi";
 import mongoose from "mongoose";
+import { extractObjectIdFromSlug } from "../../utils/seoSlug.js";
 
 const objectId = Joi.string()
   .trim()
@@ -8,6 +9,19 @@ const objectId = Joi.string()
       return helpers.error("objectId.invalid");
     }
     return value;
+  })
+  .messages({ "objectId.invalid": "{{#label}} is invalid" });
+
+const publicSlugObjectId = Joi.string()
+  .trim()
+  .custom((value, helpers) => {
+    const objectIdValue = extractObjectIdFromSlug(value);
+
+    if (!mongoose.Types.ObjectId.isValid(objectIdValue)) {
+      return helpers.error("objectId.invalid");
+    }
+
+    return objectIdValue;
   })
   .messages({ "objectId.invalid": "{{#label}} is invalid" });
 
@@ -109,9 +123,15 @@ export const vehicleListingIdParamSchema = Joi.object({
   }),
 });
 
+export const publicVehicleListingIdParamSchema = Joi.object({
+  listingId: publicSlugObjectId.required().messages({
+    "any.required": "Listing id is required",
+  }),
+});
+
 export const sellerIdParamSchema = Joi.object({
   sellerId: Joi.alternatives()
-    .try(objectId, Joi.string().trim().lowercase().valid("gulfincart"))
+    .try(publicSlugObjectId, Joi.string().trim().lowercase().valid("gulfincart"))
     .required()
     .messages({
       "any.required": "Seller id is required",

@@ -10,6 +10,10 @@ import { validateListingAttributeValues } from "../catalog/listingAttributeMaste
 import User from "../user/user.model.js";
 import Lead from "../leads/lead.model.js";
 import ApiError from "../../utils/ApiError.js";
+import {
+  buildListingSlug,
+  buildSellerSlug,
+} from "../../utils/seoSlug.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
 import VehicleListing, { ViewLog } from "./vehicleListing.model.js";
@@ -554,6 +558,26 @@ export const PUBLIC_LISTING_DETAIL_TRANSLATION_PATHS = [
   "location.city",
   "location.area",
 ];
+
+const decoratePublicListingSeo = (listing) => {
+  if (!listing) return listing;
+
+  const slug = buildListingSlug(listing);
+  listing.slug = slug;
+  listing.canonicalPath = slug ? `/listing/${slug}` : "";
+
+  return listing;
+};
+
+const decoratePublicSellerSeo = (seller) => {
+  if (!seller) return seller;
+
+  const slug = buildSellerSlug(seller);
+  seller.slug = slug;
+  seller.canonicalPath = slug ? `/seller/${slug}` : "";
+
+  return seller;
+};
 
 const HOME_CATEGORY_TYPE_COUNT_CONFIG = {
   cars: {
@@ -2175,6 +2199,7 @@ export const searchPublicListingsService = async (query, userId = null, language
   const [aggregateResult = {}] = await VehicleListing.aggregate(pipeline);
   const items = aggregateResult.items || [];
   const totalItems = aggregateResult.metadata?.[0]?.total || 0;
+  items.forEach(decoratePublicListingSeo);
   await translateDocuments({
     documents: items,
     model: VehicleListing,
@@ -2276,6 +2301,8 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}, l
   if (viewResult?.counted) {
     listing.viewCount = Number(listing.viewCount || 0) + 1;
   }
+
+  decoratePublicListingSeo(listing);
 
   await translateDocument({
     document: listing,
@@ -2420,7 +2447,7 @@ export const comparePublicListingsService = async (vehicleIds, userId = null, la
       image: firstListing.category?.categoryImage || null,
     },
     columns: orderedListings.map((listing) => String(listing._id)),
-    vehicles: orderedListings.map(mapCompareVehicle),
+    vehicles: orderedListings.map((listing) => decoratePublicListingSeo(mapCompareVehicle(listing))),
     sections: buildCompareSections(orderedListings, formType),
     comparedAt: new Date().toISOString(),
   };
@@ -2656,6 +2683,7 @@ export const getPublicSellerProfileService = async ({
 
   const items = aggregateResult.items || [];
   const totalItems = aggregateResult.metadata?.[0]?.total || 0;
+  items.forEach(decoratePublicListingSeo);
   await translateDocuments({
     documents: items,
     model: VehicleListing,
@@ -2682,8 +2710,7 @@ export const getPublicSellerProfileService = async ({
     .filter(Boolean)
     .join(", ");
 
-  const response = {
-    seller: {
+  const responseSeller = decoratePublicSellerSeo({
       id: String(seller._id),
       isPlatform: isPlatformSeller,
       name: sellerName,
@@ -2729,7 +2756,10 @@ export const getPublicSellerProfileService = async ({
             endDate: activeDealerSubscription?.endDate || null,
           }
         : null,
-    },
+    });
+
+  const response = {
+    seller: responseSeller,
     stats: {
       totalListings: statsResult.totalListings || 0,
       totalViews: statsResult.totalViews || 0,
@@ -3296,6 +3326,10 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
 
   const items = result?.items || [];
   const totalItems = result?.total?.[0]?.count || 0;
+  items.forEach((item) => {
+    decoratePublicSellerSeo(item);
+    item.sellerPath = item.canonicalPath;
+  });
 
   await translateDocuments({
     documents: items,

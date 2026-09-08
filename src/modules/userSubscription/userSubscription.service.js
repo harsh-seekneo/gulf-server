@@ -8,10 +8,14 @@ import {
 import { initiateUserSubscriptionPaymentService } from "../payment/payment.service.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
+import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import User from "../user/user.model.js";
 import { translateDocument, translateDocuments } from "../translation/translation.service.js";
 import UserSubscription from "./userSubscription.model.js";
-import { BAHRAIN_COUNTRY_ISO } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
+import {
+  isIndividualListingPlan,
+  resolvePlanForCountry,
+} from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 const USER_SUBSCRIPTION_TRANSLATION_PATHS = ["planNameSnapshot", "featuresSnapshot"];
 
@@ -329,7 +333,44 @@ export const getUsableSubscriptionsListService = async (userId, category, langua
   }
 };
 
-export const getFreeListingEligibilityService = async (userId) => {
+const getFreeListingLimitPolicy = async ({ user, category }) => {
+  const query = {
+    status: "ACTIVE",
+    isAddOn: { $ne: true },
+  };
+
+  if (category) {
+    query.category = category;
+  } else {
+    query.category = { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] };
+  }
+
+  const plans = await SubscriptionPlan.find(query).lean();
+  const freePlans = plans
+    .map((plan) => resolvePlanForCountry(plan, user.countryIso))
+    .filter(
+      (plan) =>
+        plan.isSelectable &&
+        isIndividualListingPlan(plan) &&
+        Number(plan.finalPrice || 0) <= 0,
+    );
+
+  const limitedPlans = freePlans.filter((plan) => plan.freeListingLimitEnabled);
+
+  if (!limitedPlans.length) {
+    return { enabled: false, limit: null };
+  }
+
+  return {
+    enabled: true,
+    limit: Math.max(
+      1,
+      ...limitedPlans.map((plan) => Number(plan.freeListingLimitCount || 1)),
+    ),
+  };
+};
+
+export const getFreeListingEligibilityService = async (userId, category = "") => {
   const user = await User.findById(userId).select("countryIso countryCode phone isPhoneVerified");
 
   if (!user) {
@@ -343,7 +384,9 @@ export const getFreeListingEligibilityService = async (userId) => {
     };
   }
 
-  if (user.countryIso !== BAHRAIN_COUNTRY_ISO) {
+  const policy = await getFreeListingLimitPolicy({ user, category });
+
+  if (!policy.enabled) {
     return {
       eligible: true,
       reason: "",
@@ -351,7 +394,7 @@ export const getFreeListingEligibilityService = async (userId) => {
     };
   }
 
-  const previousFreeListingPurchase = await ListingPlanPurchase.findOne({
+  const usedFreeListingCount = await ListingPlanPurchase.countDocuments({
     isFreePlan: true,
     status: "PAID",
     $or: [
@@ -363,10 +406,12 @@ export const getFreeListingEligibilityService = async (userId) => {
     ],
   });
 
-  if (previousFreeListingPurchase) {
+  if (usedFreeListingCount >= policy.limit) {
     return {
       eligible: false,
-      reason: "The Free listing plan can only be used once across the entire platform",
+      reason: `The Free listing plan can only be used ${policy.limit} ${
+        policy.limit === 1 ? "time" : "times"
+      } across the entire platform`,
     };
   }
 
@@ -382,10 +427,12 @@ export const getFreeListingEligibilityService = async (userId) => {
     category: { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] },
   });
 
-  if (legacyFreeSubscription) {
+  if (usedFreeListingCount + (legacyFreeSubscription ? 1 : 0) >= policy.limit) {
     return {
       eligible: false,
-      reason: "The Free listing plan can only be used once across the entire platform",
+      reason: `The Free listing plan can only be used ${policy.limit} ${
+        policy.limit === 1 ? "time" : "times"
+      } across the entire platform`,
     };
   }
 

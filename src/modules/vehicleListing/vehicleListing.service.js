@@ -26,7 +26,6 @@ import {
   sendNotificationToUser,
 } from "../notifications/notification.service.js";
 import {
-  BAHRAIN_COUNTRY_ISO,
   assertPlanCountryActiveForUser,
   getCountryName,
 } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
@@ -826,11 +825,22 @@ const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
     throw ApiError(403, "Please verify your phone number to use the Free Plan.");
   }
 
-  if (user.countryIso !== BAHRAIN_COUNTRY_ISO) {
-    return user;
+  return user;
+};
+
+const assertFreeListingLimitAvailable = async ({
+  userId,
+  user,
+  plan,
+  session,
+}) => {
+  if (!plan?.freeListingLimitEnabled) {
+    return;
   }
 
-  const previousFreeListingPurchase = await ListingPlanPurchase.findOne({
+  const limit = Math.max(1, Number(plan.freeListingLimitCount || 1));
+
+  const usedFreeListingCount = await ListingPlanPurchase.countDocuments({
     isFreePlan: true,
     status: "PAID",
     $or: [
@@ -841,13 +851,6 @@ const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
       },
     ],
   }).session(session);
-
-  if (previousFreeListingPurchase) {
-    throw ApiError(
-      409,
-      "The Free listing plan can only be used once across the entire platform",
-    );
-  }
 
   const legacyFreeUserIds = await User.distinct("_id", {
     countryCode: user.countryCode,
@@ -861,14 +864,17 @@ const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
     category: { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] },
   }).session(session);
 
-  if (legacyFreeSubscription) {
+  const totalUsedFreeListings =
+    usedFreeListingCount + (legacyFreeSubscription ? 1 : 0);
+
+  if (totalUsedFreeListings >= limit) {
     throw ApiError(
       409,
-      "The Free listing plan can only be used once across the entire platform",
+      `The Free listing plan can only be used ${limit} ${
+        limit === 1 ? "time" : "times"
+      } across the entire platform`,
     );
   }
-
-  return user;
 };
 
 const buildFreeListingPlanPurchasePayload = ({ userId, listing, plan, user }) => {
@@ -4349,6 +4355,13 @@ export const submitListingService = async (listingId, userId) => {
       if (price.finalPrice > 0) {
         throw ApiError(400, "Selected listing plan payment was not completed");
       }
+
+      await assertFreeListingLimitAvailable({
+        userId,
+        user,
+        plan: resolvedSelectedPlan,
+        session,
+      });
 
       const [freePurchase] = await ListingPlanPurchase.create(
         [

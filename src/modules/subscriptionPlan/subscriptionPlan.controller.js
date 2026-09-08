@@ -10,6 +10,7 @@ import {
   getPlanByIdService,
   getPlansByCategoryService,
   getPublicPlansByCategoryService,
+  getSubscriptionHistoryService,
   updateSubscriptionPlanService,
 } from "./subscriptionPlan.service.js";
 
@@ -99,6 +100,17 @@ export const bulkDeleteSubscriptionPlans = asyncHandler(async (req, res) => {
     200,
     result,
     "Subscription plans deleted successfully"
+  );
+});
+
+export const getSubscriptionHistory = asyncHandler(async (req, res) => {
+  const history = await getSubscriptionHistoryService(req.query);
+
+  return ApiResponse(
+    res,
+    200,
+    history,
+    "Subscription history fetched successfully"
   );
 });
 

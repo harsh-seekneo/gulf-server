@@ -89,6 +89,8 @@ const countryPricingSchema = Joi.object({
   status: Joi.string()
     .valid(...countryStatusValues)
     .default("COMING_SOON"),
+  freeListingLimitEnabled: Joi.boolean().allow(null),
+  freeListingLimitCount: Joi.number().integer().min(1).allow(null),
 });
 
 const promotionTypeSchema = Joi.string().valid(
@@ -219,7 +221,7 @@ export const bulkUpdateSubscriptionPlansSchema = Joi.object({
         features: Joi.array().items(Joi.string().trim().min(1).max(200)),
         promotionType: promotionTypeSchema,
         status: Joi.string().valid("ACTIVE", "INACTIVE"),
-        pricingTiers: Joi.array().items(pricingTierSchema).min(1).required(),
+        pricingTiers: Joi.array().items(pricingTierSchema).min(1),
       })
     )
     .min(1)
@@ -246,6 +248,10 @@ export const categoryQuerySchema = Joi.object({
     .optional(),
 });
 
+export const subscriptionHistoryQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(20),
+});
 
 export const validateBody = (schema) => {
   return (req, res, next) => {

@@ -5,6 +5,7 @@ import ApiError from "../../utils/ApiError.js";
 import { sendEmail } from "../../utils/email.service.js";
 import {
   createCustomerInquiryEmail,
+  createListingExpiryEmail,
   createPaymentInvoiceEmail,
 } from "../../utils/mailTemplates/transactionalEmails.template.js";
 import { getFirebaseMessaging } from "../../config/firebaseAdmin.js";
@@ -850,6 +851,34 @@ export const sendListingReviewNotification = async ({
     title,
     body,
     data: { reason },
+  });
+};
+
+export const sendListingExpiryEmailNotification = async ({
+  listingId,
+  status = "expired",
+}) => {
+  const listing = await VehicleListing.findById(listingId)
+    .select("owner listingId vehicleInfo.title expiresAt")
+    .populate("owner", "fullName name email")
+    .lean();
+
+  if (!listing?.owner?.email) {
+    return null;
+  }
+
+  return sendEmailSafely({
+    context: `email:listings:${status}`,
+    to: listing.owner.email,
+    template: createListingExpiryEmail({
+      fullName: listing.owner.fullName || listing.owner.name,
+      listingTitle: listing.vehicleInfo?.title,
+      expiresAt: listing.expiresAt,
+      status,
+      ctaUrl: `${(
+        process.env.FRONTEND_URL || "https://gulfincart.com"
+      ).replace(/\/$/, "")}/profile/my-listings`,
+    }),
   });
 };
 

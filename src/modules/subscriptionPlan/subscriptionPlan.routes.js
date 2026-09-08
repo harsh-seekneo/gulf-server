@@ -7,6 +7,7 @@ import {
   deleteSubscriptionPlan,
   getPlanById,
   getPlansByCategory,
+  getSubscriptionHistory,
   updateSubscriptionPlan,
 } from "./subscriptionPlan.controller.js";
 
@@ -15,6 +16,7 @@ import {
   bulkUpdateSubscriptionPlansSchema,
   categoryQuerySchema,
   createSubscriptionPlanSchema,
+  subscriptionHistoryQuerySchema,
   updateSubscriptionPlanSchema,
   validateBody,
   validateQuery,
@@ -33,6 +35,12 @@ router.get(
   "/",
   validateQuery(categoryQuerySchema),
   getPlansByCategory
+);
+
+router.get(
+  "/subscriptions",
+  validateQuery(subscriptionHistoryQuerySchema),
+  getSubscriptionHistory
 );
 
 router.get("/:id", getPlanById);

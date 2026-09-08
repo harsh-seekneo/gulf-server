@@ -159,6 +159,15 @@ const countryPricingSchema = new mongoose.Schema(
       default: "COMING_SOON",
       index: true,
     },
+    freeListingLimitEnabled: {
+      type: Boolean,
+      default: null,
+    },
+    freeListingLimitCount: {
+      type: Number,
+      min: 1,
+      default: null,
+    },
   },
   { _id: false }
 );
@@ -529,6 +538,17 @@ subscriptionPlanSchema.pre("validate", function () {
       vatAmount: countryVatAmount,
       finalPrice: countryFinalPrice,
       status: entryObject.status || "COMING_SOON",
+      freeListingLimitEnabled:
+        entryObject.freeListingLimitEnabled === null ||
+        entryObject.freeListingLimitEnabled === undefined
+          ? null
+          : Boolean(entryObject.freeListingLimitEnabled),
+      freeListingLimitCount:
+        entryObject.freeListingLimitCount === null ||
+        entryObject.freeListingLimitCount === undefined ||
+        entryObject.freeListingLimitCount === ""
+          ? null
+          : Math.max(1, Number(entryObject.freeListingLimitCount) || 1),
     };
   });
 });

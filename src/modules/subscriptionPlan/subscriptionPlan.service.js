@@ -1,6 +1,9 @@
 import mongoose from "mongoose";
 
+import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import SubscriptionPlan from "./subscriptionPlan.model.js";
+import UserSubscription from "../userSubscription/userSubscription.model.js";
 import ApiError from "../../utils/ApiError.js";
 import { translateDocuments } from "../translation/translation.service.js";
 import {
@@ -10,6 +13,8 @@ import {
 
 const ACTIVE_LISTING_ALLOWED_CATEGORIES = ["BULK_LISTING", "BUSINESS_PAGE"];
 const AD_SPACE_ALLOWED_CATEGORIES = ["BUSINESS_PAGE", "ADVERTISEMENT"];
+const DEFAULT_HISTORY_LIMIT = 20;
+const MAX_HISTORY_LIMIT = 100;
 
 const hasProvidedValue = (payload, key) =>
   Object.prototype.hasOwnProperty.call(payload, key) &&
@@ -306,6 +311,150 @@ export const getPublicPlansByCategoryService = async (
   } catch (error) {
     console.error(
       error.stack || "[subscriptionPlan.service.js: getPublicPlansByCategoryService] Unknown error"
+    );
+    throw error;
+  }
+};
+
+const clampHistoryLimit = (limit) =>
+  Math.min(Math.max(Number(limit) || DEFAULT_HISTORY_LIMIT, 1), MAX_HISTORY_LIMIT);
+
+const getSubscriberName = ({ user, dealer }) =>
+  dealer?.business?.name ||
+  dealer?.user?.fullName ||
+  user?.fullName ||
+  user?.email ||
+  "Unknown subscriber";
+
+const getSubscriberCountry = ({ user, dealer }) =>
+  dealer?.location?.country || user?.countryIso || dealer?.user?.countryIso || "";
+
+const formatHistoryItem = (item, source) => {
+  const user = item.user || null;
+  const dealer = item.dealer || null;
+  const amount =
+    source === "dealer"
+      ? item.amount
+      : source === "listing"
+        ? item.finalPrice
+        : item.pricePaid;
+  const purchasedAt = item.purchasedAt || item.createdAt;
+
+  return {
+    id: String(item._id),
+    subId: item.subId || String(item._id).slice(-8).toUpperCase(),
+    source,
+    subscriber: getSubscriberName({ user, dealer }),
+    country: getSubscriberCountry({ user, dealer }),
+    plan: item.planNameSnapshot || "Subscription",
+    category: item.category || (source === "dealer" ? "BUSINESS_PAGE" : ""),
+    amount: Number(amount || 0),
+    currency: item.currency || "BHD",
+    status: item.status || "-",
+    startDate: item.startDate || item.activatedAt || purchasedAt || null,
+    endDate: item.endDate || item.expiresAt || null,
+    purchasedAt,
+  };
+};
+
+const getRecentHistorySourceItems = async (limit) => {
+  const [listingPurchases, userSubscriptions, dealerSubscriptions] = await Promise.all([
+    ListingPlanPurchase.find({})
+      .sort({ purchasedAt: -1, createdAt: -1 })
+      .limit(limit)
+      .populate("user", "fullName email countryIso")
+      .lean(),
+    UserSubscription.find({})
+      .sort({ purchasedAt: -1, createdAt: -1 })
+      .limit(limit)
+      .populate("user", "fullName email countryIso")
+      .lean(),
+    DealerSubscription.find({})
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .populate({
+        path: "dealer",
+        select: "business user location",
+        populate: { path: "user", select: "fullName email countryIso" },
+      })
+      .lean(),
+  ]);
+
+  return [
+    ...listingPurchases.map((item) => formatHistoryItem(item, "listing")),
+    ...userSubscriptions.map((item) => formatHistoryItem(item, "user")),
+    ...dealerSubscriptions.map((item) => formatHistoryItem(item, "dealer")),
+  ];
+};
+
+export const getSubscriptionHistoryService = async ({ page = 1, limit = DEFAULT_HISTORY_LIMIT } = {}) => {
+  try {
+    const resolvedPage = Math.max(Number(page) || 1, 1);
+    const resolvedLimit = clampHistoryLimit(limit);
+    const sourceLimit = resolvedPage * resolvedLimit;
+
+    const [
+      listingPurchaseCount,
+      paidListingPurchaseCount,
+      userSubscriptionCount,
+      dealerSubscriptionCount,
+      activeUserSubscriptionCount,
+      activeDealerSubscriptionCount,
+      listingRevenue,
+      userRevenue,
+      dealerRevenue,
+      sourceItems,
+    ] = await Promise.all([
+      ListingPlanPurchase.countDocuments({}),
+      ListingPlanPurchase.countDocuments({ status: "PAID" }),
+      UserSubscription.countDocuments({}),
+      DealerSubscription.countDocuments({}),
+      UserSubscription.countDocuments({ status: "ACTIVE" }),
+      DealerSubscription.countDocuments({ status: "ACTIVE" }),
+      ListingPlanPurchase.aggregate([
+        { $match: { status: "PAID" } },
+        { $group: { _id: null, total: { $sum: "$finalPrice" } } },
+      ]),
+      UserSubscription.aggregate([
+        { $match: { status: { $ne: "CANCELLED" } } },
+        { $group: { _id: null, total: { $sum: "$pricePaid" } } },
+      ]),
+      DealerSubscription.aggregate([
+        { $match: { status: { $ne: "CANCELLED" } } },
+        { $group: { _id: null, total: { $sum: "$amount" } } },
+      ]),
+      getRecentHistorySourceItems(sourceLimit),
+    ]);
+
+    const items = sourceItems
+      .sort((a, b) => new Date(b.purchasedAt || 0) - new Date(a.purchasedAt || 0))
+      .slice((resolvedPage - 1) * resolvedLimit, resolvedPage * resolvedLimit);
+    const total =
+      listingPurchaseCount + userSubscriptionCount + dealerSubscriptionCount;
+    const revenue =
+      Number(listingRevenue[0]?.total || 0) +
+      Number(userRevenue[0]?.total || 0) +
+      Number(dealerRevenue[0]?.total || 0);
+
+    return {
+      stats: {
+        totalSubscribers: total,
+        activeSubscribers:
+          paidListingPurchaseCount + activeUserSubscriptionCount + activeDealerSubscriptionCount,
+        totalRevenue: revenue,
+        currency: "BHD",
+      },
+      items,
+      pagination: {
+        page: resolvedPage,
+        limit: resolvedLimit,
+        total,
+        totalPages: Math.max(Math.ceil(total / resolvedLimit), 1),
+      },
+    };
+  } catch (error) {
+    console.error(
+      error.stack || "[subscriptionPlan.service.js: getSubscriptionHistoryService] Unknown error"
     );
     throw error;
   }

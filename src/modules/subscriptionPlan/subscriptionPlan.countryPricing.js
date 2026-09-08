@@ -107,6 +107,17 @@ export const normalizeCountryPricingEntry = (entry) => {
     currency,
     ...price,
     status,
+    freeListingLimitEnabled:
+      entry?.freeListingLimitEnabled === null ||
+      entry?.freeListingLimitEnabled === undefined
+        ? null
+        : Boolean(entry.freeListingLimitEnabled),
+    freeListingLimitCount:
+      entry?.freeListingLimitCount === null ||
+      entry?.freeListingLimitCount === undefined ||
+      entry?.freeListingLimitCount === ""
+        ? null
+        : Math.max(1, Number(entry.freeListingLimitCount) || 1),
   };
 };
 
@@ -125,6 +136,8 @@ export const getPlanLegacyBahrainPricing = (plan) => {
     currency: getCurrencyForCountry(BAHRAIN_COUNTRY_ISO),
     ...price,
     status: plan?.status === "ACTIVE" ? "ACTIVE" : "INACTIVE",
+    freeListingLimitEnabled: isIndividualListingPlan(plan) && price.finalPrice <= 0,
+    freeListingLimitCount: isIndividualListingPlan(plan) && price.finalPrice <= 0 ? 1 : null,
   };
 };
 
@@ -164,6 +177,8 @@ export const getPlanCountryPricing = (plan, countryIso) => {
     vatAmount: 0,
     finalPrice: null,
     status: "COMING_SOON",
+    freeListingLimitEnabled: null,
+    freeListingLimitCount: null,
   };
 };
 
@@ -173,18 +188,26 @@ export const isFreePlanForBahrain = (plan) =>
 export const resolvePlanForCountry = (plan, countryIso) => {
   const planObject = plan?.toObject ? plan.toObject() : { ...plan };
   const pricing = getPlanCountryPricing(planObject, countryIso);
+  const countryStatus = pricing.status;
+  const finalPrice = pricing.finalPrice;
+  const basePrice = pricing.basePrice;
   const isBahrain = pricing.countryIso === BAHRAIN_COUNTRY_ISO;
-  const isIndividual = isIndividualListingPlan(planObject);
-  const isNonBahrainFreeIndividual =
-    !isBahrain && isIndividual && isFreePlanForBahrain(planObject);
-  const countryStatus = isNonBahrainFreeIndividual ? "ACTIVE" : pricing.status;
-  const finalPrice = isNonBahrainFreeIndividual ? 0 : pricing.finalPrice;
-  const basePrice = isNonBahrainFreeIndividual ? 0 : pricing.basePrice;
+  const isFreeIndividual =
+    isIndividualListingPlan(planObject) && Number(finalPrice ?? 1) <= 0;
+  const defaultFreeListingLimitEnabled = isBahrain && isFreeIndividual;
+  const freeListingLimitEnabled = isFreeIndividual
+    ? Boolean(
+        pricing.freeListingLimitEnabled ?? defaultFreeListingLimitEnabled,
+      )
+    : false;
+  const freeListingLimitCount = freeListingLimitEnabled
+    ? Math.max(1, Number(pricing.freeListingLimitCount || 1))
+    : null;
   const isComingSoon = countryStatus === "COMING_SOON";
   const isSelectable =
     planObject.status === "ACTIVE" &&
     countryStatus === "ACTIVE" &&
-    (finalPrice !== null || isNonBahrainFreeIndividual);
+    finalPrice !== null;
 
   return {
     ...planObject,
@@ -192,10 +215,12 @@ export const resolvePlanForCountry = (plan, countryIso) => {
     countryName: pricing.countryName,
     currency: pricing.currency,
     basePrice,
-    vatEnabled: isNonBahrainFreeIndividual ? false : pricing.vatEnabled,
-    vatPercentage: isNonBahrainFreeIndividual ? 0 : pricing.vatPercentage,
-    vatAmount: isNonBahrainFreeIndividual ? 0 : pricing.vatAmount,
+    vatEnabled: pricing.vatEnabled,
+    vatPercentage: pricing.vatPercentage,
+    vatAmount: pricing.vatAmount,
     finalPrice,
+    freeListingLimitEnabled,
+    freeListingLimitCount,
     countryStatus,
     isComingSoon,
     isSelectable,
@@ -205,9 +230,9 @@ export const resolvePlanForCountry = (plan, countryIso) => {
             ...tier,
             price: finalPrice,
             basePrice,
-            vatEnabled: isNonBahrainFreeIndividual ? false : pricing.vatEnabled,
-            vatPercentage: isNonBahrainFreeIndividual ? 0 : pricing.vatPercentage,
-            vatAmount: isNonBahrainFreeIndividual ? 0 : pricing.vatAmount,
+            vatEnabled: pricing.vatEnabled,
+            vatPercentage: pricing.vatPercentage,
+            vatAmount: pricing.vatAmount,
             finalPrice,
           }
         : tier,
@@ -229,6 +254,7 @@ export const assertPlanCountryActiveForUser = ({
     allowNonBahrainFreeIndividual &&
     resolvedPlan.countryIso !== BAHRAIN_COUNTRY_ISO &&
     isIndividualListingPlan(resolvedPlan) &&
+    resolvedPlan.countryStatus === "ACTIVE" &&
     resolvedPlan.finalPrice === 0
   ) {
     return resolvedPlan;

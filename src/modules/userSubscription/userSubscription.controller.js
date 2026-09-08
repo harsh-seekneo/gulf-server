@@ -82,7 +82,10 @@ export const getUsableSubscriptionsList = asyncHandler(async (req, res) => {
 
 export const getFreeListingEligibility = asyncHandler(async (req, res) => {
   const userId = req.user._id;
-  const eligibility = await getFreeListingEligibilityService(userId);
+  const eligibility = await getFreeListingEligibilityService(
+    userId,
+    req.query?.category,
+  );
 
   return ApiResponse(
     res,

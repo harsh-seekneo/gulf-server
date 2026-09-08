@@ -141,3 +141,50 @@ export const createPaymentInvoiceEmail = ({
     }),
   };
 };
+
+export const createListingExpiryEmail = ({
+  fullName,
+  listingTitle,
+  expiresAt,
+  status = "expired",
+  ctaUrl,
+}) => {
+  const isExpired = status === "expired";
+  const displayListingTitle = listingTitle || "Your vehicle listing";
+  const displayExpiryDate = formatDate(expiresAt) || "soon";
+  const safeName = escapeHtml(fullName || "there");
+  const safeListingTitle = escapeHtml(displayListingTitle);
+  const safeExpiryDate = escapeHtml(displayExpiryDate);
+  const subject = isExpired
+    ? "Your GulfInCart listing has expired"
+    : "Your GulfInCart listing expires soon";
+  const lead = isExpired
+    ? "Your listing is no longer visible to buyers."
+    : "Your listing will expire soon.";
+  const statusLine = isExpired
+    ? `Your listing expired on ${safeExpiryDate}.`
+    : `Your listing is scheduled to expire on ${safeExpiryDate}.`;
+
+  return {
+    subject,
+    text:
+      `Hi ${fullName || "there"},\n\n` +
+      `${isExpired ? "Your listing has expired." : "Your listing expires soon."}\n\n` +
+      `Listing - ${displayListingTitle}\n` +
+      `Expiry Date - ${displayExpiryDate}\n\n` +
+      "Visit your listings to renew or manage it.",
+    html: createFigmaEmailTemplate({
+      heroTitle: isExpired ? "Listing Expired" : "Listing Expiring Soon",
+      lead,
+      bodyLines: [
+        `Hi ${safeName},`,
+        statusLine,
+        `Listing - ${safeListingTitle}`,
+        `Expiry Date - ${safeExpiryDate}`,
+        "Visit your listings to renew or manage it.",
+      ],
+      ctaLabel: "Manage Listing",
+      ctaUrl: ctaUrl || `${getFrontendUrl()}/profile/my-listings`,
+    }),
+  };
+};

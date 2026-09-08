@@ -41,10 +41,7 @@ import {
   addOfferDays,
   getOfferDays,
 } from "../dealerSubscription/dealerSubscription.utils.js";
-import {
-  BAHRAIN_COUNTRY_ISO,
-  assertPlanCountryActiveForUser,
-} from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
+import { assertPlanCountryActiveForUser } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 const PAYMENT_EXPIRY_MINUTES = 30;
 const SUCCESSFUL_TAP_STATUSES = new Set(["CAPTURED"]);
@@ -749,11 +746,13 @@ const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null
     throw ApiError(403, "Please verify your phone number to use the Free Plan.");
   }
 
-  if (user.countryIso !== BAHRAIN_COUNTRY_ISO) {
+  if (!plan.freeListingLimitEnabled) {
     return user;
   }
 
-  const previousFreeListingPurchase = await ListingPlanPurchase.findOne({
+  const limit = Math.max(1, Number(plan.freeListingLimitCount || 1));
+
+  const usedFreeListingCount = await ListingPlanPurchase.countDocuments({
     isFreePlan: true,
     status: "PAID",
     $or: [
@@ -764,13 +763,6 @@ const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null
       },
     ],
   }).session(session);
-
-  if (previousFreeListingPurchase) {
-    throw ApiError(
-      409,
-      "The Free listing plan can only be used once across the entire platform",
-    );
-  }
 
   const legacyFreeUserIds = await User.distinct("_id", {
     countryCode: user.countryCode,
@@ -784,10 +776,15 @@ const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null
     category: { $in: ["CARS_BIKES", "COMMERCIAL_VEHICLES", "HEAVY_EQUIPMENT"] },
   }).session(session);
 
-  if (legacyFreeSubscription) {
+  const totalUsedFreeListings =
+    usedFreeListingCount + (legacyFreeSubscription ? 1 : 0);
+
+  if (totalUsedFreeListings >= limit) {
     throw ApiError(
       409,
-      "The Free listing plan can only be used once across the entire platform",
+      `The Free listing plan can only be used ${limit} ${
+        limit === 1 ? "time" : "times"
+      } across the entire platform`,
     );
   }
 

@@ -1,5 +1,6 @@
 import VehicleListing from "../../vehicleListing/vehicleListing.model.js";
 import {
+  sendListingExpiryEmailNotification,
   sendNotificationToUser,
 } from "../notification.service.js";
 import {
@@ -44,6 +45,11 @@ export const sendListingExpiryRemindersJob = async () => {
         publicListingId: listing.listingId,
         expiresAt: listing.expiresAt,
       },
+    });
+
+    await sendListingExpiryEmailNotification({
+      listingId: listing._id,
+      status: "expiring-soon",
     });
 
     sent += 1;
@@ -92,6 +98,11 @@ export const expireListingsJob = async () => {
         publicListingId: listing.listingId,
         expiresAt: listing.expiresAt,
       },
+    });
+
+    await sendListingExpiryEmailNotification({
+      listingId: listing._id,
+      status: "expired",
     });
 
     notified += 1;

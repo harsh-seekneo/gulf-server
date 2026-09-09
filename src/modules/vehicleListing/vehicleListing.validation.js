@@ -288,6 +288,8 @@ export const step5Schema = Joi.object({
   maxReach: Joi.number().min(0).allow(null),
   maxLiftingHeight: Joi.number().min(0).allow(null),
   hasWarrantyAvailable: Joi.boolean().allow(null),
+  insuranceValid: Joi.boolean().allow(null),
+  insuranceIncluded: Joi.boolean().allow(null),
   registrationNumber: Joi.string().trim().max(30).allow("", null),
   previousOwners: Joi.string().trim().allow("", null),
   serviceHistory: Joi.string().valid(...SERVICE_HISTORY_VALUES).allow("", null),

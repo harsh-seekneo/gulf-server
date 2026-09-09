@@ -25,7 +25,7 @@ const expectedFormTypes = [
     vehicleFormType: "COMMERCIAL",
   },
   {
-    names: ["Buggy"],
+    names: ["Buggies", "Buggy"],
     parentCategory: "VEHICLE",
     vehicleFormType: "BUGGY",
   },
@@ -35,12 +35,12 @@ const expectedFormTypes = [
     vehicleFormType: "SPECIAL_NUMBER",
   },
   {
-    names: ["Heavy Equipments", "Heavy Equipment"],
+    names: ["Heavy Equipment", "Heavy Equipments"],
     parentCategory: "EQUIPMENT",
     vehicleFormType: "HEAVY_EQUIPMENT",
   },
   {
-    names: ["Caravan", "Carvaan", "Caravans"],
+    names: ["Caravans", "Caravan", "Carvaan"],
     parentCategory: "EQUIPMENT",
     vehicleFormType: "CARAVAN",
   },

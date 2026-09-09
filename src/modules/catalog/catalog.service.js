@@ -46,9 +46,9 @@ export const CATALOG_MENU_GROUPS = [
   },
   {
     key: "heavy-equipments",
-    categoryName: "Heavy Equipments",
-    categoryAliases: ["Heavy Equipment"],
-    label: "Heavy Equipments",
+    categoryName: "Heavy Equipment",
+    categoryAliases: ["Heavy Equipments"],
+    label: "Heavy Equipment",
     singularLabel: "Heavy Equipment",
     parentCategory: "EQUIPMENT",
     facetLabel: "Equipment Type",
@@ -57,8 +57,9 @@ export const CATALOG_MENU_GROUPS = [
   },
   {
     key: "buggy",
-    categoryName: "Buggy",
-    label: "Buggy",
+    categoryName: "Buggies",
+    categoryAliases: ["Buggy"],
+    label: "Buggies",
     singularLabel: "Buggy",
     parentCategory: "VEHICLE",
     facetLabel: "Buggy Type",
@@ -67,9 +68,9 @@ export const CATALOG_MENU_GROUPS = [
   },
   {
     key: "caravan",
-    categoryName: "Caravan",
-    categoryAliases: ["Carvaan"],
-    label: "Caravan",
+    categoryName: "Caravans",
+    categoryAliases: ["Caravan", "Carvaan"],
+    label: "Caravans",
     singularLabel: "Caravan",
     parentCategory: "EQUIPMENT",
     facetLabel: "Caravan Type",
@@ -147,6 +148,57 @@ const getMenuGroupForCategory = (category) => {
       .includes(categoryName);
   });
 };
+
+const CATEGORY_FORM_TYPE_ORDER = [
+  "CAR",
+  "MOTORBIKE",
+  "COMMERCIAL",
+  "HEAVY_EQUIPMENT",
+  "BUGGY",
+  "CARAVAN",
+  "SPECIAL_NUMBER",
+];
+
+const CATEGORY_NAME_ORDER = [
+  ["Cars", "Car"],
+  ["Motorcycles", "Motorcycle", "Motercycle", "Motercycles"],
+  ["Commercial Vehicles", "Commercial Vehicle"],
+  ["Heavy Equipment", "Heavy Equipments"],
+  ["Buggies", "Buggy"],
+  ["Caravans", "Caravan", "Carvaan"],
+  ["Special Numbers", "Special Number"],
+];
+
+const getCategorySortRank = (category) => {
+  const formTypeIndex = CATEGORY_FORM_TYPE_ORDER.indexOf(category?.vehicleFormType);
+
+  if (formTypeIndex !== -1) return formTypeIndex;
+
+  const categoryName = normalizeLookupValue(category?.name || "");
+  const nameIndex = CATEGORY_NAME_ORDER.findIndex((names) =>
+    names.map(normalizeLookupValue).includes(categoryName),
+  );
+
+  return nameIndex === -1 ? Number.MAX_SAFE_INTEGER : nameIndex;
+};
+
+const getKnownCategoryNameAliases = (name) => {
+  const normalizedName = normalizeLookupValue(name || "");
+  const match = CATEGORY_NAME_ORDER.find((names) =>
+    names.map(normalizeLookupValue).includes(normalizedName),
+  );
+
+  return match || [name];
+};
+
+const sortCategoriesByCanonicalOrder = (categories = []) =>
+  [...categories].sort((first, second) => {
+    const rankDifference = getCategorySortRank(first) - getCategorySortRank(second);
+
+    if (rankDifference !== 0) return rankDifference;
+
+    return String(first.name || "").localeCompare(String(second.name || ""));
+  });
 
 const getPagination = ({ page = 1, limit = 10 }) => {
   const currentPage = Number(page);
@@ -374,7 +426,9 @@ const ensureCategoryNotDuplicate = async ({
   excludeId = null,
 }) => {
   const filter = {
-    name: createExactRegex(name),
+    name: {
+      $in: getKnownCategoryNameAliases(name).map(createExactRegex),
+    },
     parentCategory,
     isDeleted: false,
   };
@@ -647,12 +701,14 @@ export const getCategoryOptionsService =
       },
     ]);
 
-    return translateDocuments({
+    const translatedCategories = await translateDocuments({
       documents: categories,
       model: Category,
       language,
       paths: ["name"],
     });
+
+    return sortCategoriesByCanonicalOrder(translatedCategories);
   };
 
 /*

@@ -18,6 +18,7 @@ const csvSources = [
   {
     key: "cars",
     categoryName: "Cars",
+    categoryAliases: ["Car"],
     parentCategory: "VEHICLE",
     vehicleFormType: "CAR",
     filePath:
@@ -27,6 +28,7 @@ const csvSources = [
   {
     key: "motorcycles",
     categoryName: "Motorcycles",
+    categoryAliases: ["Motorcycle", "Motercycle", "Motercycles"],
     parentCategory: "VEHICLE",
     vehicleFormType: "MOTORBIKE",
     filePath:
@@ -36,6 +38,7 @@ const csvSources = [
   {
     key: "commercial",
     categoryName: "Commercial Vehicles",
+    categoryAliases: ["Commercial Vehicle"],
     parentCategory: "VEHICLE",
     vehicleFormType: "COMMERCIAL",
     filePath:
@@ -44,7 +47,8 @@ const csvSources = [
   },
   {
     key: "heavy",
-    categoryName: "Heavy Equipments",
+    categoryName: "Heavy Equipment",
+    categoryAliases: ["Heavy Equipments"],
     parentCategory: "EQUIPMENT",
     vehicleFormType: "HEAVY_EQUIPMENT",
     filePath:
@@ -53,7 +57,8 @@ const csvSources = [
   },
   {
     key: "buggy",
-    categoryName: "Buggy",
+    categoryName: "Buggies",
+    categoryAliases: ["Buggy"],
     parentCategory: "VEHICLE",
     vehicleFormType: "BUGGY",
     filePath:
@@ -62,7 +67,8 @@ const csvSources = [
   },
   {
     key: "caravan",
-    categoryName: "Caravan",
+    categoryName: "Caravans",
+    categoryAliases: ["Caravan", "Carvaan"],
     parentCategory: "EQUIPMENT",
     vehicleFormType: "CARAVAN",
     filePath:
@@ -74,6 +80,7 @@ const csvSources = [
 const categoryOnlySeeds = [
   {
     categoryName: "Special Numbers",
+    categoryAliases: ["Special Number"],
     parentCategory: "VEHICLE",
     vehicleFormType: "SPECIAL_NUMBER",
   },
@@ -186,10 +193,12 @@ const summarizeRecords = (records) => {
   };
 };
 
-const upsertCategory = ({ categoryName, parentCategory, vehicleFormType }) =>
+const upsertCategory = ({ categoryName, categoryAliases = [], parentCategory, vehicleFormType }) =>
   Category.findOneAndUpdate(
     {
-      name: categoryName,
+      name: {
+        $in: [categoryName, ...categoryAliases].map((name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i")),
+      },
       parentCategory,
       isDeleted: false,
     },

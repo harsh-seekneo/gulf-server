@@ -30,18 +30,6 @@ const contactUsSchema = new Schema(
       default: "",
     },
 
-    enquiryType: {
-      type: String,
-      enum: [
-        "GENERAL_INQUIRY",
-        "SALES_DEALER_REGISTRATION",
-        "LISTING_ADVERTISEMENT_SUPPORT",
-        "TECHNICAL_SUPPORT",
-        "BILLING_PAYMENTS",
-      ],
-      required: true,
-    },
-
     subject: {
       type: String,
       trim: true,

@@ -7,6 +7,7 @@ import {
   PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
 } from "../vehicleListing/vehicleListing.service.js";
 import { translateDocuments } from "../translation/translation.service.js";
+import Dealer from "../dealer/dealer.model.js";
 import SavedVehicle from "./savedVehicle.model.js";
 
 const MAX_SAVED_VEHICLES = 50;
@@ -135,11 +136,41 @@ const listingLookupStages = [
   { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
   { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
   {
+    $lookup: {
+      from: Dealer.collection.name,
+      let: { ownerUserId: "$ownerDetails._id" },
+      as: "publicDealerDetails",
+      pipeline: [
+        {
+          $match: {
+            $expr: {
+              $and: [
+                { $eq: ["$user", "$$ownerUserId"] },
+                { $eq: ["$status", "APPROVED"] },
+                { $eq: ["$isPublished", true] },
+              ],
+            },
+          },
+        },
+        { $sort: { updatedAt: -1, createdAt: -1 } },
+        { $limit: 1 },
+        { $project: { _id: 1 } },
+      ],
+    },
+  },
+  {
     $set: {
       "listing.category": "$categoryDetails",
       "listing.vehicleInfo.brand": "$brandDetails",
       "listing.vehicleInfo.catalogModel": "$modelDetails",
-      "listing.owner": "$ownerDetails",
+      "listing.owner": {
+        $mergeObjects: [
+          "$ownerDetails",
+          {
+            publicDealerId: { $first: "$publicDealerDetails._id" },
+          },
+        ],
+      },
       "listing.isSaved": true,
       "listing.savedAt": "$createdAt",
     },

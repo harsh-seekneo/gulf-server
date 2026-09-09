@@ -148,7 +148,7 @@ export const vehicleApprovalEmailTemplate = ({ userName, listing }) =>
       line("Price", getPrice(listing)),
       line("Listing ID", listing?.listingId),
       "Status - Approved & Live",
-      "Interested buyers can now discover your listing and contact you directly through Call, WhatsApp, or Email.",
+      "Interested buyers can now discover your listing and contact you directly through call, WhatsApp, or email.",
     ],
   });
 
@@ -181,7 +181,7 @@ export const dealerApprovalEmailTemplate = ({ userName, dealer }) =>
   buildReviewTemplate({
     subject: "Your GulfInCart dealer profile is approved",
     heroTitle: "Welcome Dealer",
-    lead: "Your Business Showcase Has Been Approved",
+    lead: "Your Business Showcase has been approved",
     greetingName: userName,
     intro: "Your dealer profile has been verified and approved. You can now use dealer features on GulfInCart.",
     statusLabel: "Approved",

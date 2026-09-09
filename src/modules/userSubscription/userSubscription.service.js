@@ -380,7 +380,7 @@ export const getFreeListingEligibilityService = async (userId, category = "") =>
   if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
     return {
       eligible: false,
-      reason: "Please verify your phone number to use the Free Plan.",
+      reason: "Please verify your phone number to use the free plan.",
     };
   }
 

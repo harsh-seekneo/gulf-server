@@ -11,14 +11,6 @@ const objectId = Joi.string()
   })
   .messages({ "objectId.invalid": "{{#label}} is invalid" });
 
-const ENQUIRY_TYPES = [
-  "GENERAL_INQUIRY",
-  "SALES_DEALER_REGISTRATION",
-  "LISTING_ADVERTISEMENT_SUPPORT",
-  "TECHNICAL_SUPPORT",
-  "BILLING_PAYMENTS",
-];
-
 export const createContactUsSchema = Joi.object({
   fullName: Joi.string().trim().min(2).max(100).required().messages({
     "any.required": "Full name is required",
@@ -31,14 +23,6 @@ export const createContactUsSchema = Joi.object({
   }),
 
   phone: Joi.string().trim().max(20).allow("", null),
-
-  enquiryType: Joi.string()
-    .valid(...ENQUIRY_TYPES)
-    .required()
-    .messages({
-      "any.required": "Please select an enquiry type",
-      "any.only": "Please select a valid enquiry type",
-    }),
 
   subject: Joi.string().trim().max(150).required().messages({
     "any.required": "Subject is required",
@@ -61,6 +45,5 @@ export const contactUsListQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(100).default(10),
   search: Joi.string().trim().allow(""),
   date: Joi.string().trim().allow(""),
-  enquiryType: Joi.string().valid(...ENQUIRY_TYPES),
   status: Joi.string().valid("ACTIVE", "DELETED"),
 });

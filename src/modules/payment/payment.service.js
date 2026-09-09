@@ -743,7 +743,7 @@ const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null
   }
 
   if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
-    throw ApiError(403, "Please verify your phone number to use the Free Plan.");
+    throw ApiError(403, "Please verify your phone number to use the free plan.");
   }
 
   if (!plan.freeListingLimitEnabled) {

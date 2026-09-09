@@ -74,22 +74,22 @@ const SEARCH_CATEGORY_CONFIG = {
   },
   "heavy-equipments": {
     parentCategory: "EQUIPMENT",
-    names: ["Heavy Equipments", "Heavy Equipment"],
+    names: ["Heavy Equipment", "Heavy Equipments"],
     vehicleFormTypes: ["HEAVY_EQUIPMENT"],
   },
   buggy: {
     parentCategory: "VEHICLE",
-    names: ["Buggy", "Buggies"],
+    names: ["Buggies", "Buggy"],
     vehicleFormTypes: ["BUGGY"],
   },
   caravan: {
     parentCategory: "EQUIPMENT",
-    names: ["Caravan", "Carvaan", "Caravans"],
+    names: ["Caravans", "Caravan", "Carvaan"],
     vehicleFormTypes: ["CARAVAN"],
   },
   "special-number": {
     parentCategory: "VEHICLE",
-    names: ["Special Number", "Special Numbers"],
+    names: ["Special Numbers", "Special Number"],
     vehicleFormTypes: ["SPECIAL_NUMBER"],
   },
 };
@@ -822,7 +822,7 @@ const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
   }
 
   if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
-    throw ApiError(403, "Please verify your phone number to use the Free Plan.");
+    throw ApiError(403, "Please verify your phone number to use the free plan.");
   }
 
   return user;
@@ -1441,6 +1441,7 @@ const COMMON_COMPARE_SECTIONS = [
     title: "Ownership & Registration",
     fields: [
       field("warranty", "Warranty", ["specs.warranty", "specs.hasWarrantyAvailable"]),
+      field("insuranceValid", "Insurance Covered", ["specs.insuranceValid", "specs.insuranceIncluded"]),
       field("serviceHistory", "Service History", "specs.serviceHistory"),
       field("registrationCountry", "Registration", [
         "vehicleInfo.registrationCountry",
@@ -1759,7 +1760,7 @@ const mapCompareVehicle = (listing) => {
   };
 };
 
-const getFeaturedListingsSortStages = () => [
+const getFeaturedListingsSortStages = ({ includeBumped = true } = {}) => [
   {
     $addFields: {
       featuredAddOns: {
@@ -1807,7 +1808,9 @@ const getFeaturedListingsSortStages = () => [
   },
   {
     $match: {
-      $or: [{ isFeatured: true }, { isBumpedToTop: true }],
+      ...(includeBumped
+        ? { $or: [{ isFeatured: true }, { isBumpedToTop: true }] }
+        : { isFeatured: true }),
     },
   },
   {
@@ -2061,8 +2064,11 @@ export const searchPublicListingsService = async (query, userId = null, language
   );
 
   const sort = getSortForSearch(query.sort);
-  const shouldUseFeaturedAggregation = query.featured || query.sort === "featured";
-  const featuredStages = shouldUseFeaturedAggregation ? getFeaturedListingsSortStages() : [];
+  const isFeaturedFilterRequested = String(query.featured || "").toLowerCase() === "true";
+  const shouldUseFeaturedAggregation = isFeaturedFilterRequested || query.sort === "featured";
+  const featuredStages = shouldUseFeaturedAggregation
+    ? getFeaturedListingsSortStages({ includeBumped: !isFeaturedFilterRequested })
+    : [];
   const sellerValues = parseCsv(query.sellerType).map(normalizeToken);
   const postLookupMatches = [];
 
@@ -2536,6 +2542,10 @@ export const getPublicSellerProfileService = async ({
         .sort({ updatedAt: -1, createdAt: -1 })
         .lean()
     : null;
+
+  if (!isPlatformSeller && !publicDealer) {
+    throw ApiError(404, "Dealer profile not found");
+  }
 
   const activeDealerSubscription = publicDealer
     ? await DealerSubscription.findOne({
@@ -3617,7 +3627,12 @@ const stepFieldMap = {
   },
   5: (listing, data) => {
     const existing = listing.specs ? listing.specs.toObject() : {};
-    listing.specs = { ...existing, ...data };
+    const nextSpecs = { ...existing, ...data };
+    if (nextSpecs.insuranceValid === undefined && nextSpecs.insuranceIncluded !== undefined) {
+      nextSpecs.insuranceValid = nextSpecs.insuranceIncluded;
+    }
+    delete nextSpecs.insuranceIncluded;
+    listing.specs = nextSpecs;
     listing.markModified("specs");
   },
   6: (listing, data) => {
@@ -3638,6 +3653,33 @@ const stepFieldMap = {
       currency: getCurrencyForListingCountry(listing.location?.country),
     };
   },
+};
+
+const isBlankValue = (value) =>
+  value === undefined || value === null || String(value).trim() === "";
+
+const isElectricFuelValue = (value) =>
+  String(value || "").trim().toLowerCase() === "electric";
+
+const formTypeHasEngineCapacityInVehicleInfo = (category) =>
+  String(category?.vehicleFormType || "").toUpperCase() === "CAR";
+
+const formTypeHasEngineCapacityInSpecs = (category) =>
+  ["MOTORBIKE", "HEAVY_EQUIPMENT", "BUGGY"].includes(
+    String(category?.vehicleFormType || "").toUpperCase(),
+  );
+
+const formTypeHasNumberOfCylinders = (category) =>
+  String(category?.vehicleFormType || "").toUpperCase() === "CAR";
+
+const isMotorbikeCategory = (category) => {
+  const formType = String(category?.vehicleFormType || "").toUpperCase();
+  const name = String(category?.name || "").toLowerCase();
+  return (
+    formType === "MOTORBIKE" ||
+    name.includes("motorcycle") ||
+    name.includes("motercycle")
+  );
 };
 
 export const saveListingStepService = async (listingId, userId, step, data) => {
@@ -3689,6 +3731,47 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
 
     if (!isDealerSeller) {
       data.companyName = "";
+    }
+
+    const category = await Category.findById(listing.category)
+      .select("name vehicleFormType")
+      .lean();
+    const fuelType = data.fuelType || listing.vehicleInfo?.fuelType;
+
+    if (isElectricFuelValue(fuelType)) {
+      data.engineCapacity = null;
+      const existingSpecs = listing.specs ? listing.specs.toObject() : {};
+      listing.specs = {
+        ...existingSpecs,
+        engineCapacity: null,
+        numberOfCylinders: null,
+      };
+      listing.markModified("specs");
+    } else if (fuelType && formTypeHasEngineCapacityInVehicleInfo(category) && isBlankValue(data.engineCapacity)) {
+      throw ApiError(400, "Engine Capacity (cc) is required");
+    }
+  }
+
+  if (step === 5) {
+    const category = await Category.findById(listing.category)
+      .select("name vehicleFormType")
+      .lean();
+    const fuelType = data.fuelType || listing.vehicleInfo?.fuelType;
+
+    if (isElectricFuelValue(fuelType)) {
+      data.engineCapacity = null;
+      data.numberOfCylinders = null;
+    } else if (fuelType) {
+      if (
+        (isMotorbikeCategory(category) || formTypeHasEngineCapacityInSpecs(category)) &&
+        isBlankValue(data.engineCapacity)
+      ) {
+        throw ApiError(400, "Engine Capacity (cc) is required");
+      }
+
+      if (formTypeHasNumberOfCylinders(category) && isBlankValue(data.numberOfCylinders)) {
+        throw ApiError(400, "Number of Cylinders is required");
+      }
     }
   }
 
@@ -4181,6 +4264,8 @@ export const saveListingMediaStepService = async (
   if (brochure !== undefined) {
     listing.media.brochure = brochure;
   }
+
+  listing.markModified("media");
 
     if (listing.currentStep <= 7) {
     listing.currentStep = 8;

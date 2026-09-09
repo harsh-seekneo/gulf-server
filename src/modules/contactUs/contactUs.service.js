@@ -35,7 +35,6 @@ export const createContactUsService = async (payload) => {
     fullName: payload.fullName,
     email: payload.email,
     phone: payload.phone || "",
-    enquiryType: payload.enquiryType,
     subject: payload.subject,
     message: payload.message,
   });
@@ -70,10 +69,6 @@ export const getAllContactUsService = async (query) => {
 
   const filter = { status: "ACTIVE" };
 
-  if (query.enquiryType) {
-    filter.enquiryType = query.enquiryType;
-  }
-
   if (query.date) {
     const startOfDay = new Date(query.date);
     const endOfDay = new Date(query.date);
@@ -105,7 +100,6 @@ export const getAllContactUsService = async (query) => {
               fullName: 1,
               email: 1,
               phone: 1,
-              enquiryType: 1,
               isRead: 1,
               status: 1,
               createdAt: 1,

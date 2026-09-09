@@ -65,7 +65,7 @@ const seedCatalog = [
     ],
   },
   {
-    name: "Heavy Equipments",
+    name: "Heavy Equipment",
     parentCategory: "EQUIPMENT",
     brands: [
       { name: "Caterpillar", models: ["320 Excavator", "D8 Dozer", "950 Wheel Loader"] },

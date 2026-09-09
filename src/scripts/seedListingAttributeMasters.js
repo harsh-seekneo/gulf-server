@@ -183,7 +183,7 @@ const seedGroups = [
     ],
   },
   {
-    categoryNames: ["Heavy Equipments", "Heavy Equipment"],
+    categoryNames: ["Heavy Equipment", "Heavy Equipments"],
     attributes: [
       { key: "exteriorColor", label: "Exterior Colour", options: utilityColorOptions },
       { key: "fuelType", label: "Fuel Type", isRequired: true, options: ["Diesel", "Electric", "Hybrid", "Petrol"] },
@@ -205,7 +205,7 @@ const seedGroups = [
     ],
   },
   {
-    categoryNames: ["Buggy", "Buggies"],
+    categoryNames: ["Buggies", "Buggy"],
     attributes: [
       { key: "mileageMetric", label: "Mileage Metric", options: [{ label: "KM", value: "km" }, { label: "Engine Hours", value: "engine-hours" }] },
       { key: "exteriorColor", label: "Exterior Colour", isRequired: true, options: utilityColorOptions },
@@ -219,7 +219,7 @@ const seedGroups = [
     ],
   },
   {
-    categoryNames: ["Caravan", "Carvaan", "Caravans"],
+    categoryNames: ["Caravans", "Caravan", "Carvaan"],
     attributes: [
       { key: "exteriorColor", label: "Exterior Colour", isRequired: true, options: utilityColorOptions },
       { key: "interiorColor", label: "Interior Colour", options: ["Beige", "Black", "Blue", "Brown", "Charcoal", "Cream", "Dark Brown", "Dark Grey", "Grey", "Ivory", "Light Brown", "Light Grey", "Oak", "Off White", "Tan", "Walnut", "White", "Wood Finish"] },

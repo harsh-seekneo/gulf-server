@@ -47,6 +47,23 @@ const COUNTRY_CURRENCY_MAP = {
 const getCurrencyForListingCountry = (country) =>
   COUNTRY_CURRENCY_MAP[String(country || "").trim()] || "BHD";
 
+const isBlankValue = (value) =>
+  value === undefined || value === null || String(value).trim() === "";
+
+const isElectricFuelValue = (value) =>
+  String(value || "").trim().toLowerCase() === "electric";
+
+const formTypeHasEngineCapacityInVehicleInfo = (category) =>
+  String(category?.vehicleFormType || "").toUpperCase() === "CAR";
+
+const formTypeHasEngineCapacityInSpecs = (category) =>
+  ["MOTORBIKE", "HEAVY_EQUIPMENT", "BUGGY"].includes(
+    String(category?.vehicleFormType || "").toUpperCase(),
+  );
+
+const formTypeHasNumberOfCylinders = (category) =>
+  String(category?.vehicleFormType || "").toUpperCase() === "CAR";
+
 const populateListingRefs = (query) => {
   return query
     .populate("category", "name parentCategory categoryImage vehicleFormType")
@@ -919,6 +936,51 @@ export const createListingByAdminService = async (adminId, payload) => {
     vehicleInfo.whatsappNumber = vehicleInfo.mobileNumber;
   }
 
+  const specs = {
+    ...(payload.specs || {}),
+  };
+  if (specs.insuranceValid === undefined && specs.insuranceIncluded !== undefined) {
+    specs.insuranceValid = specs.insuranceIncluded;
+  }
+  delete specs.insuranceIncluded;
+
+  const isMotorbikeCategory = (() => {
+    const formType = String(category?.vehicleFormType || "").toUpperCase();
+    const name = String(category?.name || "").toLowerCase();
+    return (
+      formType === "MOTORBIKE" ||
+      name.includes("motorcycle") ||
+      name.includes("motercycle")
+    );
+  })();
+  const fuelType = specs.fuelType || vehicleInfo.fuelType;
+
+  if (isElectricFuelValue(fuelType)) {
+    if (formTypeHasEngineCapacityInVehicleInfo(category)) {
+      vehicleInfo.engineCapacity = null;
+    }
+    specs.engineCapacity = null;
+    specs.numberOfCylinders = null;
+  } else if (fuelType) {
+    if (
+      (isMotorbikeCategory || formTypeHasEngineCapacityInSpecs(category)) &&
+      isBlankValue(specs.engineCapacity)
+    ) {
+      throw ApiError(400, "Engine Capacity (cc) is required");
+    }
+
+    if (
+      formTypeHasEngineCapacityInVehicleInfo(category) &&
+      isBlankValue(vehicleInfo.engineCapacity)
+    ) {
+      throw ApiError(400, "Engine Capacity (cc) is required");
+    }
+
+    if (formTypeHasNumberOfCylinders(category) && isBlankValue(specs.numberOfCylinders)) {
+      throw ApiError(400, "Number of Cylinders is required");
+    }
+  }
+
   const listing = await VehicleListing.create({
     listingId,
 
@@ -930,7 +992,7 @@ export const createListingByAdminService = async (adminId, payload) => {
     condition: payload.condition,
 
     vehicleInfo,
-    specs: payload.specs || {},
+    specs,
     features: payload.features || {},
     media: payload.media || {},
     location,

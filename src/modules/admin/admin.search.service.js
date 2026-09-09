@@ -212,7 +212,7 @@ export const searchAdminSuggestionsService = async ({ q = "", limit = 8 }) => {
           label: { $literal: "Inquiry" },
           title: "$fullName",
           subtitle: "$email",
-          meta: { $concat: [{ $ifNull: ["$inquiryId", "-"] }, " · ", { $ifNull: ["$enquiryType", "Inquiry"] }] },
+          meta: { $concat: [{ $ifNull: ["$inquiryId", "-"] }, " · ", { $ifNull: ["$subject", "Inquiry"] }] },
           status: "$status",
           path: { $concat: ["/contact-us/", { $toString: "$_id" }] },
           createdAt: 1,

@@ -15,6 +15,11 @@ import {
   sendPasswordResetOtpEmail,
   sendUserEmailVerification,
 } from "../../utils/email.service.js";
+import {
+  isMessageCentralConfigured,
+  sendMessageCentralOtp,
+  verifyMessageCentralOtp,
+} from "../../utils/sms.service.js";
 
 const createAccessToken = (admin) => {
   return jwt.sign(
@@ -541,7 +546,9 @@ export const sendPhoneOtpService = async ({
     countryIso,
     countryCode,
     phone: normalizedPhone,
-  }).select("+phoneOtpHash +phoneOtpExpiresAt");
+  }).select(
+    "+phoneOtpHash +phoneOtpVerificationId +phoneOtpProvider +phoneOtpExpiresAt",
+  );
 
   if (!user) {
     throw ApiError(404, "User account not found");
@@ -558,9 +565,34 @@ export const sendPhoneOtpService = async ({
     };
   }
 
+  if (isMessageCentralConfigured()) {
+    const { verificationId } = await sendMessageCentralOtp({
+      countryCode,
+      phone: normalizedPhone,
+      otpLength: 6,
+    });
+
+    user.phoneOtpHash = null;
+    user.phoneOtpVerificationId = verificationId;
+    user.phoneOtpProvider = "messagecentral";
+    user.phoneOtpExpiresAt = addMinutes(5);
+    await user.save();
+
+    return {
+      user: serializeUser(user),
+      expiresInSeconds: 5 * 60,
+    };
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw ApiError(500, "SMS service is not configured");
+  }
+
   const otp = generateOtp();
 
   user.phoneOtpHash = hashValue(otp);
+  user.phoneOtpVerificationId = null;
+  user.phoneOtpProvider = "local";
   user.phoneOtpExpiresAt = addMinutes(10);
   await user.save();
 
@@ -584,13 +616,19 @@ export const verifyPhoneOtpService = async ({
     countryIso,
     countryCode,
     phone: normalizedPhone,
-  }).select("+phoneOtpHash +phoneOtpExpiresAt");
+  }).select(
+    "+phoneOtpHash +phoneOtpVerificationId +phoneOtpProvider +phoneOtpExpiresAt",
+  );
 
   if (!user) {
     throw ApiError(404, "User account not found");
   }
 
-  if (!user.phoneOtpHash || !user.phoneOtpExpiresAt) {
+  const hasMessageCentralOtp =
+    user.phoneOtpProvider === "messagecentral" && user.phoneOtpVerificationId;
+  const hasLocalOtp = user.phoneOtpHash;
+
+  if ((!hasMessageCentralOtp && !hasLocalOtp) || !user.phoneOtpExpiresAt) {
     throw ApiError(400, "Please request a new OTP");
   }
 
@@ -598,12 +636,22 @@ export const verifyPhoneOtpService = async ({
     throw ApiError(400, "OTP has expired");
   }
 
-  if (user.phoneOtpHash !== hashValue(otp)) {
-    throw ApiError(400, "Invalid OTP");
+  if (user.phoneOtpProvider === "messagecentral") {
+    await verifyMessageCentralOtp({
+      countryCode,
+      verificationId: user.phoneOtpVerificationId,
+      otp,
+    });
+  } else {
+    if (user.phoneOtpHash !== hashValue(otp)) {
+      throw ApiError(400, "Invalid OTP");
+    }
   }
 
   user.isPhoneVerified = true;
   user.phoneOtpHash = null;
+  user.phoneOtpVerificationId = null;
+  user.phoneOtpProvider = null;
   user.phoneOtpExpiresAt = null;
   await user.save();
 

@@ -69,6 +69,7 @@ const pricingTierSchema = Joi.object({
   basePrice: Joi.number().min(0),
   vatEnabled: Joi.boolean(),
   vatPercentage: Joi.number().min(0),
+  taxName: Joi.string().trim().max(40).allow(""),
   vatAmount: Joi.number().min(0),
   finalPrice: Joi.number().min(0),
 }).or("price", "basePrice", "finalPrice");
@@ -84,6 +85,7 @@ const countryPricingSchema = Joi.object({
   basePrice: Joi.number().min(0).allow(null),
   vatEnabled: Joi.boolean(),
   vatPercentage: Joi.number().min(0),
+  taxName: Joi.string().trim().max(40).allow(""),
   vatAmount: Joi.number().min(0),
   finalPrice: Joi.number().min(0).allow(null),
   status: Joi.string()
@@ -123,6 +125,7 @@ const phaseOnePlanFields = {
   basePrice: Joi.number().min(0),
   vatEnabled: Joi.boolean(),
   vatPercentage: Joi.number().min(0),
+  taxName: Joi.string().trim().max(40).allow(""),
   vatAmount: Joi.number().min(0),
   finalPrice: Joi.number().min(0),
   isMostPopular: Joi.boolean(),

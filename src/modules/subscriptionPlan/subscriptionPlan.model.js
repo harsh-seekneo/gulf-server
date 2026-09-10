@@ -93,6 +93,11 @@ const pricingTierSchema = new mongoose.Schema(
       min: 0,
       default: 0,
     },
+    taxName: {
+      type: String,
+      trim: true,
+      default: "VAT",
+    },
     vatAmount: {
       type: Number,
       min: 0,
@@ -142,6 +147,11 @@ const countryPricingSchema = new mongoose.Schema(
       type: Number,
       min: 0,
       default: 0,
+    },
+    taxName: {
+      type: String,
+      trim: true,
+      default: "VAT",
     },
     vatAmount: {
       type: Number,
@@ -345,6 +355,11 @@ const subscriptionPlanSchema = new mongoose.Schema(
       min: 0,
       default: 0,
     },
+    taxName: {
+      type: String,
+      trim: true,
+      default: "VAT",
+    },
 
     vatAmount: {
       type: Number,
@@ -475,12 +490,14 @@ subscriptionPlanSchema.pre("validate", function () {
   const isFreePlan = basePrice <= 0;
   const vatEnabled = isFreePlan ? false : Boolean(this.vatEnabled);
   const vatPercentage = vatEnabled ? Number(this.vatPercentage || 0) : 0;
+  const taxName = String(this.taxName || "VAT").trim() || "VAT";
   const vatAmount = vatEnabled ? roundMoney(basePrice * (vatPercentage / 100)) : 0;
   const finalPrice = roundMoney(basePrice + vatAmount);
 
   this.basePrice = basePrice;
   this.vatEnabled = vatEnabled;
   this.vatPercentage = vatPercentage;
+  this.taxName = taxName;
   this.vatAmount = vatAmount;
   this.finalPrice = finalPrice;
 
@@ -502,6 +519,7 @@ subscriptionPlanSchema.pre("validate", function () {
       basePrice: tierBasePrice,
       vatEnabled: tierVatEnabled,
       vatPercentage: tierVatPercentage,
+      taxName: String(tierObject.taxName || taxName).trim() || taxName,
       vatAmount: tierVatAmount,
       finalPrice: tierFinalPrice,
     };
@@ -519,6 +537,7 @@ subscriptionPlanSchema.pre("validate", function () {
         : roundMoney(entryObject.basePrice);
     const countryVatEnabled = Number(countryBasePrice || 0) > 0 && Boolean(entryObject.vatEnabled);
     const countryVatPercentage = countryVatEnabled ? Number(entryObject.vatPercentage || 0) : 0;
+    const countryTaxName = String(entryObject.taxName || taxName).trim() || taxName;
     const countryVatAmount = countryVatEnabled
       ? roundMoney(Number(countryBasePrice || 0) * (countryVatPercentage / 100))
       : 0;
@@ -535,6 +554,7 @@ subscriptionPlanSchema.pre("validate", function () {
       basePrice: countryBasePrice,
       vatEnabled: countryVatEnabled,
       vatPercentage: countryVatPercentage,
+      taxName: countryTaxName,
       vatAmount: countryVatAmount,
       finalPrice: countryFinalPrice,
       status: entryObject.status || "COMING_SOON",

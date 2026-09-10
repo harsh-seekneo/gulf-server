@@ -495,13 +495,19 @@ const publicListingCardProject = {
   viewCount: { $ifNull: ["$viewCount", 0] },
   isSaved: { $toBool: "$isSaved" },
   isFeatured: {
-    $toBool: { $ifNull: ["$promotions.isFeatured", "$isFeatured"] },
+    $toBool: {
+      $or: [
+        { $eq: ["$promotions.isFeatured", true] },
+        { $eq: ["$isFeatured", true] },
+      ],
+    },
   },
   isBumpedToTop: {
     $toBool: {
-      $ifNull: [
-        "$promotions.isBumpedToTop",
-        { $ifNull: ["$isBumpedToTop", "$bumpToTop.isActive"] },
+      $or: [
+        { $eq: ["$promotions.isBumpedToTop", true] },
+        { $eq: ["$isBumpedToTop", true] },
+        { $eq: ["$bumpToTop.isActive", true] },
       ],
     },
   },
@@ -796,6 +802,7 @@ const getSubscriptionPlanPriceSnapshot = (plan) => {
   const basePrice = Number(plan?.basePrice ?? tier.basePrice ?? tier.price ?? 0);
   const vatEnabled = basePrice > 0 && Boolean(plan?.vatEnabled ?? tier.vatEnabled);
   const vatPercentage = vatEnabled ? Number(plan?.vatPercentage ?? tier.vatPercentage ?? 0) : 0;
+  const taxName = String(plan?.taxName ?? tier.taxName ?? "VAT").trim() || "VAT";
   const vatAmount = vatEnabled
     ? Number(plan?.vatAmount ?? tier.vatAmount ?? basePrice * (vatPercentage / 100))
     : 0;
@@ -807,6 +814,7 @@ const getSubscriptionPlanPriceSnapshot = (plan) => {
     basePrice,
     vatEnabled,
     vatPercentage,
+    taxName,
     vatAmount,
     finalPrice,
   };
@@ -897,6 +905,7 @@ const buildFreeListingPlanPurchasePayload = ({ userId, listing, plan, user }) =>
     basePrice: price.basePrice,
     vatEnabled: price.vatEnabled,
     vatPercentage: price.vatPercentage,
+    taxName: price.taxName,
     vatAmount: price.vatAmount,
     finalPrice: price.finalPrice,
     currency: plan.currency || "BHD",
@@ -1760,7 +1769,7 @@ const mapCompareVehicle = (listing) => {
   };
 };
 
-const getFeaturedListingsSortStages = ({ includeBumped = true } = {}) => [
+const getListingPromotionFlagStages = () => [
   {
     $addFields: {
       featuredAddOns: {
@@ -1806,6 +1815,10 @@ const getFeaturedListingsSortStages = ({ includeBumped = true } = {}) => [
       },
     },
   },
+];
+
+const getFeaturedListingsSortStages = ({ includeBumped = true } = {}) => [
+  ...getListingPromotionFlagStages(),
   {
     $match: {
       ...(includeBumped
@@ -2135,6 +2148,7 @@ export const searchPublicListingsService = async (query, userId = null, language
   const pipeline = [
     { $match: filter },
     ...featuredStages,
+    ...(shouldUseFeaturedAggregation ? [] : getListingPromotionFlagStages()),
     {
       $lookup: {
         from: "categories",
@@ -3871,6 +3885,7 @@ export const saveListingPlanStepService = async (
     const basePrice = Number(plan.basePrice ?? tier.basePrice ?? tier.price ?? 0);
     const vatEnabled = basePrice > 0 && Boolean(plan.vatEnabled ?? tier.vatEnabled);
     const vatPercentage = vatEnabled ? Number(plan.vatPercentage ?? tier.vatPercentage ?? 0) : 0;
+    const taxName = String(plan.taxName ?? tier.taxName ?? "VAT").trim() || "VAT";
     const vatAmount = vatEnabled
       ? Number(plan.vatAmount ?? tier.vatAmount ?? basePrice * (vatPercentage / 100))
       : 0;
@@ -3882,6 +3897,7 @@ export const saveListingPlanStepService = async (
       basePrice,
       vatEnabled,
       vatPercentage,
+      taxName,
       vatAmount,
       finalPrice,
     };
@@ -3897,9 +3913,11 @@ export const saveListingPlanStepService = async (
       maxPhotosSnapshot: plan.maxPhotos,
       maxVideosSnapshot: plan.maxVideos,
       priceSnapshot: price.finalPrice,
+      currencySnapshot: plan.currency || getCurrencyForListingCountry(listing.location?.country),
       basePriceSnapshot: price.basePrice,
       vatEnabledSnapshot: price.vatEnabled,
       vatPercentageSnapshot: price.vatPercentage,
+      taxNameSnapshot: price.taxName,
       vatAmountSnapshot: price.vatAmount,
       finalPriceSnapshot: price.finalPrice,
       hasFeaturedListingSnapshot: Boolean(plan.hasFeaturedListing),
@@ -3914,6 +3932,7 @@ export const saveListingPlanStepService = async (
     maxPhotosSnapshot: subscription.maxPhotosSnapshot,
     maxVideosSnapshot: subscription.maxVideosSnapshot,
     priceSnapshot: subscription.pricePaid,
+    currencySnapshot: subscription.currency || getCurrencyForListingCountry(listing.location?.country),
     finalPriceSnapshot: subscription.pricePaid,
     hasFeaturedListingSnapshot: Boolean(
       subscription.featuresSnapshot?.some((feature) => featuredAddOnRegex.test(feature))
@@ -3928,9 +3947,11 @@ export const saveListingPlanStepService = async (
     maxPhotosSnapshot: purchase.maxPhotosSnapshot,
     maxVideosSnapshot: purchase.maxVideosSnapshot,
     priceSnapshot: purchase.finalPrice,
+    currencySnapshot: purchase.currency || getCurrencyForListingCountry(listing.location?.country),
     basePriceSnapshot: purchase.basePrice,
     vatEnabledSnapshot: Boolean(purchase.vatEnabled),
     vatPercentageSnapshot: purchase.vatPercentage,
+    taxNameSnapshot: purchase.taxName || "VAT",
     vatAmountSnapshot: purchase.vatAmount,
     finalPriceSnapshot: purchase.finalPrice,
     hasFeaturedListingSnapshot: Boolean(purchase.hasFeaturedListingSnapshot),
@@ -3998,6 +4019,7 @@ export const saveListingPlanStepService = async (
         planId: addOnSubscription.plan || null,
         planNameSnapshot: addOnSubscription.planNameSnapshot,
         priceSnapshot: addOnSubscription.pricePaid,
+        currencySnapshot: addOnSubscription.currency || getCurrencyForListingCountry(listing.location?.country),
         promotionTypeSnapshot: inferPromotionType(
           addOnSubscription.planNameSnapshot,
           addOnSubscription.promotionTypeSnapshot
@@ -4021,11 +4043,19 @@ export const saveListingPlanStepService = async (
         plan: addOnPlan,
         user,
       });
+      const addOnPrice = getPlanPriceSnapshot(resolvedAddOnPlan);
 
       addOnDocs.push({
         planId: resolvedAddOnPlan._id,
         planNameSnapshot: resolvedAddOnPlan.planName,
-        priceSnapshot: getPlanPriceSnapshot(resolvedAddOnPlan).finalPrice,
+        priceSnapshot: addOnPrice.finalPrice,
+        currencySnapshot: resolvedAddOnPlan.currency || getCurrencyForListingCountry(listing.location?.country),
+        basePriceSnapshot: addOnPrice.basePrice,
+        vatEnabledSnapshot: addOnPrice.vatEnabled,
+        vatPercentageSnapshot: addOnPrice.vatPercentage,
+        taxNameSnapshot: addOnPrice.taxName,
+        vatAmountSnapshot: addOnPrice.vatAmount,
+        finalPriceSnapshot: addOnPrice.finalPrice,
         promotionTypeSnapshot: inferPromotionType(
           resolvedAddOnPlan.planName,
           resolvedAddOnPlan.promotionType
@@ -4042,9 +4072,11 @@ export const saveListingPlanStepService = async (
       maxPhotosSnapshot: purchase.maxPhotosSnapshot,
       maxVideosSnapshot: purchase.maxVideosSnapshot,
       priceSnapshot: purchase.finalPrice,
+      currencySnapshot: purchase.currency || getCurrencyForListingCountry(listing.location?.country),
       basePriceSnapshot: purchase.basePrice,
       vatEnabledSnapshot: Boolean(purchase.vatEnabled),
       vatPercentageSnapshot: purchase.vatPercentage,
+      taxNameSnapshot: purchase.taxName || "VAT",
       vatAmountSnapshot: purchase.vatAmount,
       finalPriceSnapshot: purchase.finalPrice,
       hasFeaturedListingSnapshot: Boolean(purchase.hasFeaturedListingSnapshot),
@@ -4096,6 +4128,7 @@ export const saveListingPlanStepService = async (
         planId: addOnSubscription.plan || null,
         planNameSnapshot: addOnSubscription.planNameSnapshot,
         priceSnapshot: addOnSubscription.pricePaid,
+        currencySnapshot: addOnSubscription.currency || getCurrencyForListingCountry(listing.location?.country),
         promotionTypeSnapshot: inferPromotionType(
           addOnSubscription.planNameSnapshot,
           addOnSubscription.promotionTypeSnapshot
@@ -4119,11 +4152,19 @@ export const saveListingPlanStepService = async (
         plan: addOnPlan,
         user,
       });
+      const addOnPrice = getPlanPriceSnapshot(resolvedAddOnPlan);
 
       addOnDocs.push({
         planId: resolvedAddOnPlan._id,
         planNameSnapshot: resolvedAddOnPlan.planName,
-        priceSnapshot: getPlanPriceSnapshot(resolvedAddOnPlan).finalPrice,
+        priceSnapshot: addOnPrice.finalPrice,
+        currencySnapshot: resolvedAddOnPlan.currency || getCurrencyForListingCountry(listing.location?.country),
+        basePriceSnapshot: addOnPrice.basePrice,
+        vatEnabledSnapshot: addOnPrice.vatEnabled,
+        vatPercentageSnapshot: addOnPrice.vatPercentage,
+        taxNameSnapshot: addOnPrice.taxName,
+        vatAmountSnapshot: addOnPrice.vatAmount,
+        finalPriceSnapshot: addOnPrice.finalPrice,
         promotionTypeSnapshot: inferPromotionType(
           resolvedAddOnPlan.planName,
           resolvedAddOnPlan.promotionType
@@ -4171,11 +4212,19 @@ export const saveListingPlanStepService = async (
         plan: addOnPlan,
         user,
       });
+      const addOnPrice = getPlanPriceSnapshot(resolvedAddOnPlan);
 
       addOnDocs.push({
         planId: resolvedAddOnPlan._id,
         planNameSnapshot: resolvedAddOnPlan.planName,
-        priceSnapshot: getPlanPriceSnapshot(resolvedAddOnPlan).finalPrice,
+        priceSnapshot: addOnPrice.finalPrice,
+        currencySnapshot: resolvedAddOnPlan.currency || getCurrencyForListingCountry(listing.location?.country),
+        basePriceSnapshot: addOnPrice.basePrice,
+        vatEnabledSnapshot: addOnPrice.vatEnabled,
+        vatPercentageSnapshot: addOnPrice.vatPercentage,
+        taxNameSnapshot: addOnPrice.taxName,
+        vatAmountSnapshot: addOnPrice.vatAmount,
+        finalPriceSnapshot: addOnPrice.finalPrice,
         promotionTypeSnapshot: inferPromotionType(
           resolvedAddOnPlan.planName,
           resolvedAddOnPlan.promotionType
@@ -4336,9 +4385,11 @@ export const submitListingService = async (listingId, userId) => {
           maxPhotosSnapshot: existingPaidPurchase.maxPhotosSnapshot,
           maxVideosSnapshot: existingPaidPurchase.maxVideosSnapshot,
           priceSnapshot: existingPaidPurchase.finalPrice,
+          currencySnapshot: existingPaidPurchase.currency || getCurrencyForListingCountry(listing.location?.country),
           basePriceSnapshot: existingPaidPurchase.basePrice,
           vatEnabledSnapshot: Boolean(existingPaidPurchase.vatEnabled),
           vatPercentageSnapshot: existingPaidPurchase.vatPercentage,
+          taxNameSnapshot: existingPaidPurchase.taxName || "VAT",
           vatAmountSnapshot: existingPaidPurchase.vatAmount,
           finalPriceSnapshot: existingPaidPurchase.finalPrice,
           hasFeaturedListingSnapshot: Boolean(existingPaidPurchase.hasFeaturedListingSnapshot),

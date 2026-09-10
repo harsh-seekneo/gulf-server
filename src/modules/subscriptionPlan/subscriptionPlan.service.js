@@ -127,6 +127,7 @@ const PLAN_PROJECTION = {
   basePrice: 1,
   vatEnabled: 1,
   vatPercentage: 1,
+  taxName: 1,
   vatAmount: 1,
   finalPrice: 1,
   isMostPopular: 1,

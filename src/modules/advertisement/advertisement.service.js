@@ -65,6 +65,84 @@ const attachCategoryLabel = (advertisement, language = "en") => {
   };
 };
 
+const normalizeDealerPlanTier = (planName = "") => {
+  const normalized = String(planName).trim().toLowerCase();
+
+  if (normalized.includes("premium")) return "premium";
+  if (normalized.includes("prestige")) return "prestige";
+  if (normalized.includes("pro")) return "pro";
+
+  return "";
+};
+
+const buildDealerPlanBadge = (subscription) => {
+  const planName =
+    subscription?.planNameSnapshot ||
+    subscription?.plan?.planName ||
+    "";
+  const tier = normalizeDealerPlanTier(planName);
+
+  if (!tier) return null;
+
+  return {
+    tier,
+    planName,
+  };
+};
+
+const attachDealerPlanBadges = async (advertisements = []) => {
+  const userIds = [
+    ...new Set(
+      advertisements
+        .map((advertisement) => advertisement?.createdByUser)
+        .filter(Boolean)
+        .map((id) => String(id)),
+    ),
+  ];
+
+  if (!userIds.length) {
+    return advertisements.map((advertisement) => ({
+      ...advertisement,
+      dealerPlanBadge: null,
+    }));
+  }
+
+  const now = new Date();
+  const dealers = await Dealer.find({
+    user: { $in: userIds },
+    status: "APPROVED",
+  })
+    .select("user subscription")
+    .populate({
+      path: "subscription",
+      select: "planNameSnapshot status endDate plan",
+      populate: {
+        path: "plan",
+        select: "planName",
+      },
+    })
+    .lean();
+
+  const badgesByUserId = new Map(
+    dealers.map((dealer) => {
+      const subscription = dealer.subscription;
+      const isActive =
+        subscription?.status === "ACTIVE" &&
+        (!subscription.endDate || new Date(subscription.endDate) >= now);
+
+      return [
+        String(dealer.user),
+        isActive ? buildDealerPlanBadge(subscription) : null,
+      ];
+    }),
+  );
+
+  return advertisements.map((advertisement) => ({
+    ...advertisement,
+    dealerPlanBadge: badgesByUserId.get(String(advertisement.createdByUser)) || null,
+  }));
+};
+
 const getAdvertisementPrice = async ({ category, durationDays, userId = null }) => {
   const user = userId
     ? await User.findById(userId).select("countryIso")
@@ -110,16 +188,22 @@ const getAdvertisementPrice = async ({ category, durationDays, userId = null }) 
   return {
     price: tier.price,
     currency: resolvedSubscription.currency,
+    vatEnabled: Boolean(resolvedSubscription.vatEnabled),
+    vatPercentage: resolvedSubscription.vatEnabled
+      ? Number(resolvedSubscription.vatPercentage || 0)
+      : 0,
+    taxName: resolvedSubscription.taxName || "VAT",
   };
 };
 
-const calculateAdvertisementTotals = (price) => {
-  const vatRate = 0.05;
+const calculateAdvertisementTotals = (price, tax = {}) => {
+  const vatRate = tax.vatEnabled ? Number(tax.vatPercentage || 0) / 100 : 0;
   const vatAmount = Number((price * vatRate).toFixed(3));
   const totalAmount = Number((price + vatAmount).toFixed(3));
 
   return {
     vatRate,
+    taxName: tax.taxName || "VAT",
     vatAmount,
     totalAmount,
   };
@@ -482,7 +566,7 @@ export const createAdvertisementService = async (payload) => {
         vatAmount: 0,
         totalAmount: 0,
       }
-    : calculateAdvertisementTotals(price);
+    : calculateAdvertisementTotals(price, priceSnapshot);
   const session = await mongoose.startSession();
 
   try {
@@ -652,7 +736,7 @@ export const submitAdvertisementDraftService = async ({
       });
       advertisement.price = priceSnapshot.price;
       advertisement.currency = priceSnapshot.currency;
-      Object.assign(advertisement, calculateAdvertisementTotals(advertisement.price));
+      Object.assign(advertisement, calculateAdvertisementTotals(advertisement.price, priceSnapshot));
       advertisement.status = "DRAFT";
       advertisement.paymentStatus = "PENDING";
       advertisement.paymentMethod = normalizePaymentMethod(payload.paymentMethod);
@@ -776,6 +860,9 @@ export const getAdvertisementsService = async (query) => {
               durationDays: 1,
               price: 1,
               currency: 1,
+              taxName: 1,
+              vatRate: 1,
+              vatAmount: 1,
               totalAmount: 1,
               status: 1,
               paymentStatus: 1,
@@ -854,9 +941,10 @@ export const getPublicAdvertisementsService = async (query = {}, language = "en"
     language,
     paths: ADVERTISEMENT_TRANSLATION_PATHS,
   });
+  const itemsWithDealerPlanBadges = await attachDealerPlanBadges(items);
 
   return createPaginationResponse({
-    items: items.map((item) => attachCategoryLabel(item, language)),
+    items: itemsWithDealerPlanBadges.map((item) => attachCategoryLabel(item, language)),
     page,
     limit,
     totalItems,
@@ -915,8 +1003,9 @@ export const getUserAdvertisementsService = async ({
               durationDays: 1,
               price: 1,
               currency: 1,
-              subtotalAmount: 1,
-              taxAmount: 1,
+              taxName: 1,
+              vatRate: 1,
+              vatAmount: 1,
               totalAmount: 1,
               status: 1,
               paymentStatus: 1,
@@ -1115,12 +1204,12 @@ export const updateAdvertisementService = async (
       durationDays: finalDurationDays,
       userId: advertisement.createdByUser,
     });
-    advertisement.price = priceSnapshot.price;
-    advertisement.currency = priceSnapshot.currency;
-    Object.assign(
-      advertisement,
-      calculateAdvertisementTotals(advertisement.price),
-    );
+      advertisement.price = priceSnapshot.price;
+      advertisement.currency = priceSnapshot.currency;
+      Object.assign(
+        advertisement,
+        calculateAdvertisementTotals(advertisement.price, priceSnapshot),
+      );
   }
 
   if (payload.name !== undefined) {

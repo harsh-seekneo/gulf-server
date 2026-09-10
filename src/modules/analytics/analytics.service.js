@@ -29,6 +29,14 @@ const ANALYTICS_TIMEZONES = {
   QA: { name: "Asia/Qatar", offsetMinutes: 180 },
   OM: { name: "Asia/Muscat", offsetMinutes: 240 },
 };
+const COUNTRY_CURRENCY_MAP = {
+  BH: "BHD",
+  SA: "SAR",
+  AE: "AED",
+  QA: "QAR",
+  KW: "KWD",
+  OM: "OMR",
+};
 
 const toMoney = (value) => Number(Number(value || 0).toFixed(3));
 const compactNumber = (value) => Number(value || 0);
@@ -55,6 +63,27 @@ const prettifyStatus = (status = "") =>
     .join(" ") || "Active";
 
 const getCountry = (country) => getNormalizedAdminCountry(country);
+
+const getAnalyticsCurrency = (country) => {
+  const normalizedCountry = getCountry(country);
+
+  return normalizedCountry ? COUNTRY_CURRENCY_MAP[normalizedCountry.iso] || "BHD" : null;
+};
+
+const normalizeCurrency = (currency) =>
+  String(currency || "BHD").trim().toUpperCase() || "BHD";
+
+const getCurrencyBreakdown = (rows = [], valueKey = "total") =>
+  rows
+    .map((row) => ({
+      currency: normalizeCurrency(row._id?.currency || row._id),
+      amount: toMoney(row[valueKey]),
+    }))
+    .filter((row) => row.amount > 0)
+    .sort((a, b) => a.currency.localeCompare(b.currency));
+
+const getTotalFromBreakdown = (breakdown = []) =>
+  toMoney(breakdown.reduce((sum, row) => sum + Number(row.amount || 0), 0));
 
 const getAnalyticsTimezone = (country) => {
   const normalizedCountry = getCountry(country);
@@ -201,6 +230,7 @@ const revenueByPurposePipeline = ({ from, to, country, timezone }) => [
         year: { $year: { date: "$paidAt", timezone: timezone.name } },
         month: { $month: { date: "$paidAt", timezone: timezone.name } },
         purpose: "$purpose",
+        currency: "$currency",
       },
       amount: { $sum: "$amount" },
       transactions: { $sum: 1 },
@@ -218,6 +248,8 @@ const mergeMonthlyRevenue = (buckets, groupedRows = []) => {
         subRevenue: 0,
         total: 0,
         transactions: 0,
+        currencyBreakdown: [],
+        __currencyMap: new Map(),
       },
     ]),
   );
@@ -230,18 +262,41 @@ const mergeMonthlyRevenue = (buckets, groupedRows = []) => {
 
     const amount = toMoney(row.amount);
     const purpose = String(row._id.purpose || "");
+    const currency = normalizeCurrency(row._id.currency);
+    const currencyItem =
+      item.__currencyMap.get(currency) ||
+      {
+        currency,
+        adRevenue: 0,
+        subRevenue: 0,
+        total: 0,
+      };
 
     if (purpose.includes("ADVERTISEMENT")) {
       item.adRevenue = toMoney(item.adRevenue + amount);
+      currencyItem.adRevenue = toMoney(currencyItem.adRevenue + amount);
     } else {
       item.subRevenue = toMoney(item.subRevenue + amount);
+      currencyItem.subRevenue = toMoney(currencyItem.subRevenue + amount);
     }
 
     item.total = toMoney(item.total + amount);
+    currencyItem.total = toMoney(currencyItem.total + amount);
     item.transactions += row.transactions || 0;
+    item.__currencyMap.set(currency, currencyItem);
   });
 
-  return [...map.values()];
+  return [...map.values()].map(({ __currencyMap, ...item }) => {
+    const currencyBreakdown = [...__currencyMap.values()].sort((a, b) =>
+      a.currency.localeCompare(b.currency),
+    );
+
+    return {
+      ...item,
+      currency: currencyBreakdown.length === 1 ? currencyBreakdown[0].currency : null,
+      currencyBreakdown,
+    };
+  });
 };
 
 const buildRecentActivities = async ({
@@ -546,7 +601,7 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
       ...withUserCountryStages(query.country),
       {
         $group: {
-          _id: null,
+          _id: "$currency",
           total: { $sum: "$amount" },
           count: { $sum: 1 },
         },
@@ -563,9 +618,13 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
   const listingMap = Object.fromEntries(listings.map((row) => [row._id, row.count]));
   const adMap = Object.fromEntries(advertisements.map((row) => [row._id, row.count]));
   const subMap = Object.fromEntries(subscriptions.map((row) => [row._id, row.count]));
-  const totalRevenue = revenue[0]?.total || 0;
+  const currency = getAnalyticsCurrency(query.country);
+  const totalRevenueByCurrency = getCurrencyBreakdown(revenue);
+  const totalRevenue = getTotalFromBreakdown(totalRevenueByCurrency);
 
   return {
+    currency,
+    isMultiCurrency: !currency,
     kpis: {
       totalCustomers: compactNumber(userMap.BUYER + userMap.USER),
       totalVendors: compactNumber(userMap.DEALER + userMap.VENDOR),
@@ -574,6 +633,7 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
       pendingListings: compactNumber(listingMap.PENDING_REVIEW),
       activeAdvertisements: compactNumber((adMap.ACTIVE || 0) + (adMap.APPROVED || 0)),
       totalRevenue: toMoney(totalRevenue),
+      totalRevenueByCurrency,
       activeSubscriptions: compactNumber(subMap.ACTIVE),
     },
     recentActivities,
@@ -582,6 +642,7 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
 
 export const getAdminAnalyticsRevenueService = async (query = {}) => {
   const timezone = getAnalyticsTimezone(query.country);
+  const currency = getAnalyticsCurrency(query.country);
   const { from, to } = parseRange(query, timezone);
   const buckets = buildMonthBuckets(from, to, timezone);
   const todayParts = getDatePartsForTimezone(new Date(), timezone);
@@ -594,7 +655,7 @@ export const getAdminAnalyticsRevenueService = async (query = {}) => {
       ...withUserCountryStages(query.country),
       {
         $group: {
-          _id: null,
+          _id: "$currency",
           totalRevenue: { $sum: "$amount" },
           todaysRevenue: {
             $sum: {
@@ -614,23 +675,38 @@ export const getAdminAnalyticsRevenueService = async (query = {}) => {
     PaymentIntent.aggregate([
       { $match: { status: { $in: ["REFUNDED", "CANCELLED"] }, updatedAt: { $gte: from, $lte: to } } },
       ...withUserCountryStages(query.country),
-      { $group: { _id: null, total: { $sum: "$amount" } } },
+      { $group: { _id: "$currency", total: { $sum: "$amount" } } },
     ]),
   ]);
 
-  const monthly = mergeMonthlyRevenue(buckets, monthlyGrouped);
+  const monthly = mergeMonthlyRevenue(buckets, monthlyGrouped).map((row) => ({
+    ...row,
+    currency: row.currency || currency,
+  }));
+  const totalRevenueByCurrency = getCurrencyBreakdown(totals, "totalRevenue");
+  const todaysRevenueByCurrency = getCurrencyBreakdown(totals, "todaysRevenue");
+  const refundedAmountsByCurrency = getCurrencyBreakdown(refunded);
   const currentMonth = monthly.find(
     (item) => item.year === todayParts.year && item.month === todayParts.month + 1,
   );
 
   return {
+    currency,
+    isMultiCurrency: !currency,
     summary: {
-      totalRevenue: toMoney(totals[0]?.totalRevenue),
-      todaysRevenue: toMoney(totals[0]?.todaysRevenue),
+      totalRevenue: getTotalFromBreakdown(totalRevenueByCurrency),
+      todaysRevenue: getTotalFromBreakdown(todaysRevenueByCurrency),
       monthlyRevenue: toMoney(currentMonth?.total || monthly.at(-1)?.total),
-      yearlyRevenue: toMoney(totals[0]?.totalRevenue),
-      refundedAmounts: toMoney(refunded[0]?.total),
-      totalTransactions: compactNumber(totals[0]?.totalTransactions),
+      yearlyRevenue: getTotalFromBreakdown(totalRevenueByCurrency),
+      refundedAmounts: getTotalFromBreakdown(refundedAmountsByCurrency),
+      totalTransactions: compactNumber(
+        totals.reduce((sum, row) => sum + Number(row.totalTransactions || 0), 0),
+      ),
+      totalRevenueByCurrency,
+      todaysRevenueByCurrency,
+      monthlyRevenueByCurrency: currentMonth?.currencyBreakdown || monthly.at(-1)?.currencyBreakdown || [],
+      yearlyRevenueByCurrency: totalRevenueByCurrency,
+      refundedAmountsByCurrency,
     },
     monthly,
   };
@@ -646,7 +722,10 @@ const planReportPipeline = ({
   ...preGroupStages,
   {
     $group: {
-      _id: "$planNameSnapshot",
+      _id: {
+        planName: "$planNameSnapshot",
+        currency: "$currency",
+      },
       users: { $sum: 1 },
       active: { $sum: { $cond: [{ $in: ["$status", activeStatuses] }, 1, 0] } },
       revenue: { $sum: revenueField },
@@ -655,7 +734,8 @@ const planReportPipeline = ({
   {
     $project: {
       _id: 0,
-      planName: { $ifNull: ["$_id", "Unknown"] },
+      planName: { $ifNull: ["$_id.planName", "Unknown"] },
+      currency: { $ifNull: ["$_id.currency", "BHD"] },
       users: 1,
       renewal: {
         $cond: [
@@ -672,6 +752,7 @@ const planReportPipeline = ({
 
 export const getAdminAnalyticsReportsService = async (query = {}) => {
   const timezone = getAnalyticsTimezone(query.country);
+  const currency = getAnalyticsCurrency(query.country);
   const { from, to } = parseRange(query, timezone);
   const buckets = buildMonthBuckets(from, to, timezone);
 
@@ -730,7 +811,10 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
       },
       {
         $group: {
-          _id: "$category",
+          _id: {
+            category: "$category",
+            currency: "$pricing.currency",
+          },
           listings: { $sum: 1 },
           views: { $sum: "$viewCount" },
           avgPrice: { $avg: "$pricing.price" },
@@ -739,7 +823,7 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
       {
         $lookup: {
           from: Category.collection.name,
-          localField: "_id",
+          localField: "_id.category",
           foreignField: "_id",
           as: "category",
         },
@@ -752,7 +836,10 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
       ...withUserCountryStages(query.country, "createdByUser"),
       {
         $group: {
-          _id: "$category",
+          _id: {
+            category: "$category",
+            currency: "$currency",
+          },
           sales: { $sum: 1 },
           revenue: { $sum: "$totalAmount" },
           avgDuration: { $avg: "$durationDays" },
@@ -787,18 +874,24 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
     ]),
   ]);
 
-  const monthlyRevenue = mergeMonthlyRevenue(buckets, revenueGrouped);
+  const monthlyRevenue = mergeMonthlyRevenue(buckets, revenueGrouped).map((row) => ({
+    ...row,
+    currency: row.currency || currency,
+  }));
   const leadMap = new Map(
     leads.map((row) => [`${row._id.year}-${row._id.month}`, row]),
   );
   const totalFeedbacks = listingFeedbacks.reduce((sum, item) => sum + item.count, 0);
 
   return {
+    currency,
+    isMultiCurrency: !currency,
     range: { from, to },
     tabs: {
       revenue: monthlyRevenue,
       dealers: dealers.map((row) => ({
         country: COUNTRY_LABELS[row._id] || row._id || "Unknown",
+        currency: COUNTRY_CURRENCY_MAP[getCountry(row._id)?.iso] || "BHD",
         totalDealers: row.totalDealers,
         approved: row.approved,
         pending: row.pending,
@@ -815,13 +908,15 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
       }),
       categories: categories.map((row) => ({
         category: row.category?.name || "Unknown",
+        currency: normalizeCurrency(row._id?.currency || currency),
         listings: compactNumber(row.listings),
         leads: 0,
         views: compactNumber(row.views),
         avgPrice: toMoney(row.avgPrice),
       })),
       advertisements: advertisements.map((row) => ({
-        package: row._id || "Unknown",
+        package: row._id?.category || "Unknown",
+        currency: normalizeCurrency(row._id?.currency || currency),
         sales: compactNumber(row.sales),
         revenue: toMoney(row.revenue),
         avgDuration: Math.round(row.avgDuration || 0),

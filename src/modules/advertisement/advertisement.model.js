@@ -106,6 +106,12 @@ const advertisementSchema = new mongoose.Schema(
       default: 0.05,
     },
 
+    taxName: {
+      type: String,
+      trim: true,
+      default: "VAT",
+    },
+
     vatAmount: {
       type: Number,
       min: 0,

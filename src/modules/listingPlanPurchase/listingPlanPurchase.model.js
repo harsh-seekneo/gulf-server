@@ -90,6 +90,11 @@ const listingPlanPurchaseSchema = new mongoose.Schema(
       default: false,
     },
     vatPercentage: moneyField,
+    taxName: {
+      type: String,
+      trim: true,
+      default: "VAT",
+    },
     vatAmount: moneyField,
     finalPrice: moneyField,
 

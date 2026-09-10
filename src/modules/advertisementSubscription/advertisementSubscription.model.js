@@ -67,6 +67,20 @@ const countryAdvertisementPricingSchema = new mongoose.Schema(
         message: "Pricing is required for every advertisement duration",
       },
     },
+    vatEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    vatPercentage: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    taxName: {
+      type: String,
+      trim: true,
+      default: "VAT",
+    },
     status: {
       type: String,
       enum: PLAN_COUNTRY_STATUSES,
@@ -151,6 +165,9 @@ advertisementSubscriptionSchema.pre("validate", function () {
         .trim()
         .toUpperCase(),
       pricingTiers: entryObject.pricingTiers,
+      vatEnabled: Boolean(entryObject.vatEnabled),
+      vatPercentage: entryObject.vatEnabled ? Number(entryObject.vatPercentage || 0) : 0,
+      taxName: String(entryObject.taxName || "VAT").trim() || "VAT",
       status: entryObject.status || "COMING_SOON",
     };
   });

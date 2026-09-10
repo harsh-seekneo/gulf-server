@@ -46,6 +46,9 @@ const countryPricingSchema = Joi.object({
     .items(pricingTierSchema)
     .length(ADVERTISEMENT_DURATIONS.length)
     .required(),
+  vatEnabled: Joi.boolean(),
+  vatPercentage: Joi.number().min(0),
+  taxName: Joi.string().trim().max(40).allow(""),
   status: Joi.string().valid(...countryStatusValues).default("COMING_SOON"),
 });
 

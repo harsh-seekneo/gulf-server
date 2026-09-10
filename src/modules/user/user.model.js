@@ -253,6 +253,19 @@ dealerProfile: {
       default: null,
     },
 
+    phoneOtpVerificationId: {
+      type: String,
+      select: false,
+      default: null,
+    },
+
+    phoneOtpProvider: {
+      type: String,
+      select: false,
+      default: null,
+      trim: true,
+    },
+
     phoneOtpExpiresAt: {
       type: Date,
       select: false,

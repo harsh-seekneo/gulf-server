@@ -190,6 +190,7 @@ const getPlanPriceSnapshot = (plan) => {
   const basePrice = roundMoney(plan.basePrice ?? tier.basePrice ?? tier.price ?? 0);
   const vatEnabled = basePrice > 0 && Boolean(plan.vatEnabled ?? tier.vatEnabled);
   const vatPercentage = vatEnabled ? Number(plan.vatPercentage ?? tier.vatPercentage ?? 0) : 0;
+  const taxName = String(plan.taxName ?? tier.taxName ?? "VAT").trim() || "VAT";
   const vatAmount = vatEnabled
     ? roundMoney(plan.vatAmount ?? tier.vatAmount ?? basePrice * (vatPercentage / 100))
     : 0;
@@ -199,6 +200,7 @@ const getPlanPriceSnapshot = (plan) => {
     basePrice,
     vatEnabled,
     vatPercentage,
+    taxName,
     vatAmount,
     finalPrice,
   };
@@ -272,6 +274,7 @@ const buildListingPlanPurchasePayload = ({
     basePrice: price.basePrice,
     vatEnabled: price.vatEnabled,
     vatPercentage: price.vatPercentage,
+    taxName: price.taxName,
     vatAmount: price.vatAmount,
     finalPrice: price.finalPrice,
     currency: plan.currency || "BHD",
@@ -307,6 +310,7 @@ const buildListingSnapshotFromPurchase = (purchase) => ({
   basePriceSnapshot: purchase.basePrice,
   vatEnabledSnapshot: Boolean(purchase.vatEnabled),
   vatPercentageSnapshot: purchase.vatPercentage,
+  taxNameSnapshot: purchase.taxName || "VAT",
   vatAmountSnapshot: purchase.vatAmount,
   finalPriceSnapshot: purchase.finalPrice,
   hasFeaturedListingSnapshot: Boolean(purchase.hasFeaturedListingSnapshot),

@@ -62,6 +62,7 @@ const calculatePrice = ({
   basePrice,
   vatEnabled,
   vatPercentage,
+  taxName,
   finalPrice,
 }) => {
   const normalizedBasePrice = roundMoney(basePrice);
@@ -81,6 +82,7 @@ const calculatePrice = ({
     basePrice: normalizedBasePrice,
     vatEnabled: normalizedVatEnabled,
     vatPercentage: normalizedVatPercentage,
+    taxName: String(taxName || "VAT").trim() || "VAT",
     vatAmount,
     finalPrice: resolvedFinalPrice,
   };
@@ -98,6 +100,7 @@ export const normalizeCountryPricingEntry = (entry) => {
     basePrice: entry?.basePrice,
     vatEnabled: entry?.vatEnabled,
     vatPercentage: entry?.vatPercentage,
+    taxName: entry?.taxName,
     finalPrice: entry?.finalPrice,
   });
 
@@ -127,6 +130,7 @@ export const getPlanLegacyBahrainPricing = (plan) => {
     basePrice: plan?.basePrice ?? tier.basePrice ?? tier.price ?? 0,
     vatEnabled: plan?.vatEnabled ?? tier.vatEnabled,
     vatPercentage: plan?.vatPercentage ?? tier.vatPercentage ?? 0,
+    taxName: plan?.taxName ?? tier.taxName,
     finalPrice: plan?.finalPrice ?? tier.finalPrice ?? tier.price,
   });
 
@@ -174,6 +178,7 @@ export const getPlanCountryPricing = (plan, countryIso) => {
     basePrice: null,
     vatEnabled: false,
     vatPercentage: 0,
+    taxName: "VAT",
     vatAmount: 0,
     finalPrice: null,
     status: "COMING_SOON",
@@ -217,6 +222,7 @@ export const resolvePlanForCountry = (plan, countryIso) => {
     basePrice,
     vatEnabled: pricing.vatEnabled,
     vatPercentage: pricing.vatPercentage,
+    taxName: pricing.taxName,
     vatAmount: pricing.vatAmount,
     finalPrice,
     freeListingLimitEnabled,
@@ -232,6 +238,7 @@ export const resolvePlanForCountry = (plan, countryIso) => {
             basePrice,
             vatEnabled: pricing.vatEnabled,
             vatPercentage: pricing.vatPercentage,
+            taxName: pricing.taxName,
             vatAmount: pricing.vatAmount,
             finalPrice,
           }

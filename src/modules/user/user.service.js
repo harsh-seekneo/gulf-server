@@ -195,6 +195,10 @@ export const updateUserProfileService = async ({
 
     if (hasPhoneChanged) {
       user.isPhoneVerified = false;
+      user.phoneOtpHash = null;
+      user.phoneOtpVerificationId = null;
+      user.phoneOtpProvider = null;
+      user.phoneOtpExpiresAt = null;
     }
   }
 
@@ -1289,6 +1293,8 @@ export const deleteMyAccountService = async ({ userId, password, reason = "" }) 
     user.emailVerificationTokenHash = null;
     user.emailVerificationExpiresAt = null;
     user.phoneOtpHash = null;
+    user.phoneOtpVerificationId = null;
+    user.phoneOtpProvider = null;
     user.phoneOtpExpiresAt = null;
     user.passwordResetOtpHash = null;
     user.passwordResetOtpExpiresAt = null;

@@ -1,6 +1,7 @@
 export const PAYMENT_PROVIDERS = Object.freeze({
   TAP: "TAP",
   INTERNAL_WALLET: "INTERNAL_WALLET",
+  ADMIN: "ADMIN",
 });
 
 export const PAYMENT_PURPOSES = Object.freeze({

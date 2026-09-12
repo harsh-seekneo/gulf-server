@@ -127,7 +127,7 @@ const dealerSubscriptionSchema = new mongoose.Schema(
 
     paymentMethod: {
       type: String,
-      enum: ["CARD", "WALLET", "MIXED"],
+      enum: ["CARD", "WALLET", "MIXED", "ADMIN_GRANT", "OFFLINE", "MANUAL"],
       default: "CARD",
     },
 

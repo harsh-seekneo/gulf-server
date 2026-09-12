@@ -961,6 +961,13 @@ export const getBrandOptionsService = async (query, language = "en") => {
     };
   }
 
+  if (query.search) {
+    filter.name = {
+      $regex: escapeRegex(query.search),
+      $options: "i",
+    };
+  }
+
   const brands = await Brand.aggregate([
     { $match: filter },
     { $sort: { name: 1 } },

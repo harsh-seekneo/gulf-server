@@ -516,14 +516,26 @@ export const sendEmailVerificationService = async ({ email }) => {
   };
 };
 
-export const verifyEmailService = async ({ token }) => {
+export const verifyEmailService = async ({ token, password }) => {
   const user = await User.findOne({
     emailVerificationTokenHash: hashValue(token),
     emailVerificationExpiresAt: { $gt: new Date() },
-  }).select("+emailVerificationTokenHash +emailVerificationExpiresAt");
+  }).select("+password +emailVerificationTokenHash +emailVerificationExpiresAt");
 
   if (!user) {
     throw ApiError(400, "Invalid or expired email verification token");
+  }
+
+  if (user.passwordSetupRequired && !password) {
+    return {
+      requiresPasswordSetup: true,
+      email: user.email,
+    };
+  }
+
+  if (user.passwordSetupRequired) {
+    user.password = password;
+    user.passwordSetupRequired = false;
   }
 
   user.isEmailVerified = true;

@@ -236,6 +236,8 @@ export const brandListQuerySchema = Joi.object({
 export const brandOptionsQuerySchema = Joi.object({
   category: objectId.optional(),
 
+  search: Joi.string().trim().allow("").default(""),
+
   lang: Joi.string().valid("en", "ar").optional(),
 
   status: statusSchema.default("ACTIVE"),

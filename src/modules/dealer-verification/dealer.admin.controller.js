@@ -227,3 +227,68 @@ export const markIncomplete = asyncHandler(async(req,res)=>{
   );
 
 });
+
+export const createVerifiedDealer = asyncHandler(async(req,res)=>{
+
+  const dealer = await dealerService.createVerifiedDealerByAdmin({
+    payload: req.validated?.body || req.body,
+    adminUserId: req.admin._id,
+  });
+
+  return ApiResponse(
+    res,
+    201,
+    dealer,
+    "Verified dealer created"
+  );
+
+});
+
+export const uploadDealerAsset = asyncHandler(async(req,res)=>{
+
+  const asset = await dealerService.uploadAdminDealerAsset({
+    assetType: req.params.assetType,
+    uploadedFile: req.uploadedFile,
+    originalName: req.file?.originalname || "",
+  });
+
+  return ApiResponse(
+    res,
+    201,
+    asset,
+    "Dealer asset uploaded"
+  );
+
+});
+
+export const sendDealerPhoneOtp = asyncHandler(async(req,res)=>{
+
+  const result = await dealerService.sendAdminDealerPhoneOtp({
+    ...(req.validated?.body || req.body),
+    adminUserId: req.admin._id,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Phone OTP sent successfully"
+  );
+
+});
+
+export const verifyDealerPhoneOtp = asyncHandler(async(req,res)=>{
+
+  const result = await dealerService.verifyAdminDealerPhoneOtp({
+    ...(req.validated?.body || req.body),
+    adminUserId: req.admin._id,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Phone number verified successfully"
+  );
+
+});

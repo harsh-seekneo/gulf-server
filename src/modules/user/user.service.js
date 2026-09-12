@@ -490,6 +490,7 @@ export const getUsersService = async (query = {}) => {
     country,
     isEmailVerified,
     isPhoneVerified,
+    excludeDealerUsers,
     dateFrom,
     dateTo,
     sortBy = "createdAt",
@@ -505,7 +506,15 @@ export const getUsersService = async (query = {}) => {
   };
 
   if (search.trim()) {
-    const regex = new RegExp(escapeRegex(search.trim()), "i");
+    const searchTerm = search.trim();
+    const regex = new RegExp(escapeRegex(searchTerm), "i");
+    const fallbackToken = searchTerm
+      .split(/[@\s]+/)
+      .map((item) => item.trim())
+      .find((item) => item.length >= 2);
+    const fallbackRegex = fallbackToken
+      ? new RegExp(escapeRegex(fallbackToken), "i")
+      : null;
 
     match.$or = [
       { userId: regex },
@@ -513,10 +522,31 @@ export const getUsersService = async (query = {}) => {
       { email: regex },
       { phone: regex },
     ];
+
+    if (fallbackRegex && fallbackToken !== searchTerm) {
+      match.$or.push(
+        { userId: fallbackRegex },
+        { fullName: fallbackRegex },
+        { email: fallbackRegex },
+        { phone: fallbackRegex },
+      );
+    }
   }
 
   if (accountType && USER_ACCOUNT_TYPES.includes(accountType)) {
     match.accountType = accountType;
+  }
+
+  if (excludeDealerUsers === "true" || excludeDealerUsers === true) {
+    const dealerUserIds = await Dealer.distinct("user", {
+      user: { $ne: null },
+      status: { $ne: "DRAFT" },
+    });
+
+    match._id = {
+      ...(match._id || {}),
+      $nin: dealerUserIds,
+    };
   }
 
   if (status === "ACTIVE") {
@@ -583,6 +613,7 @@ export const getUsersService = async (query = {}) => {
     : "createdAt";
 
   const selectedSortOrder = sortOrder === "asc" ? 1 : -1;
+  const normalizedSearchTerm = search.trim().toLowerCase();
 
   const [result] = await User.aggregate([
     {
@@ -591,8 +622,30 @@ export const getUsersService = async (query = {}) => {
     {
       $facet: {
         users: [
+          ...(normalizedSearchTerm
+            ? [
+                {
+                  $addFields: {
+                    searchRank: {
+                      $cond: [
+                        {
+                          $or: [
+                            { $eq: [{ $toLower: "$email" }, normalizedSearchTerm] },
+                            { $eq: [{ $toLower: "$userId" }, normalizedSearchTerm] },
+                            { $eq: ["$phone", normalizedSearchTerm] },
+                          ],
+                        },
+                        0,
+                        1,
+                      ],
+                    },
+                  },
+                },
+              ]
+            : []),
           {
             $sort: {
+              ...(normalizedSearchTerm ? { searchRank: 1 } : {}),
               [selectedSortField]: selectedSortOrder,
               _id: selectedSortOrder,
             },

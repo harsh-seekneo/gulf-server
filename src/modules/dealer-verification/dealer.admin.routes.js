@@ -3,9 +3,14 @@ import { Router } from "express";
 import {
   authenticateAdmin,
 } from "../../middlewares/authAdmin.middleware.js";
+import upload from "../../middlewares/upload.middleware.js";
+import { uploadSingleFile } from "../../middlewares/fileStorage.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import * as adminController from "./dealer.admin.controller.js";
 import {
+  adminCreateVerifiedDealerSchema,
+  adminDealerSendPhoneOtpSchema,
+  adminDealerVerifyPhoneOtpSchema,
   dealerDetailQuerySchema,
   dealerListQuerySchema,
   dealerStatsQuerySchema,
@@ -24,6 +29,27 @@ router.get(
   "/",
   validateRequest(dealerListQuerySchema, "query"),
   adminController.getAll
+);
+router.post(
+  "/create-verified",
+  validateRequest(adminCreateVerifiedDealerSchema),
+  adminController.createVerifiedDealer
+);
+router.post(
+  "/assets/:assetType",
+  upload.single("file"),
+  uploadSingleFile({ folder: "dealer-admin-assets" }),
+  adminController.uploadDealerAsset
+);
+router.post(
+  "/phone-otp/send",
+  validateRequest(adminDealerSendPhoneOtpSchema),
+  adminController.sendDealerPhoneOtp
+);
+router.post(
+  "/phone-otp/verify",
+  validateRequest(adminDealerVerifyPhoneOtpSchema),
+  adminController.verifyDealerPhoneOtp
 );
 router.get(
   "/:id",

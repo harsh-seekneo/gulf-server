@@ -231,6 +231,25 @@ export const verifyEmailSchema = Joi.object({
     "string.empty": "Verification token is required",
     "any.required": "Verification token is required",
   }),
+  password: Joi.string()
+    .min(8)
+    .max(100)
+    .pattern(/^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/)
+    .optional()
+    .messages({
+      "string.min": "Password must contain at least 8 characters",
+      "string.max": "Password cannot exceed 100 characters",
+      "string.pattern.base":
+        "Password must contain uppercase, number, and special character",
+    }),
+  confirmPassword: Joi.when("password", {
+    is: Joi.exist(),
+    then: Joi.string().valid(Joi.ref("password")).required().messages({
+      "any.only": "Passwords do not match",
+      "any.required": "Confirm password is required",
+    }),
+    otherwise: Joi.string().optional(),
+  }),
 });
 
 export const sendPhoneOtpSchema = Joi.object({

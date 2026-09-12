@@ -29,6 +29,14 @@ import {
   assertPlanCountryActiveForUser,
   getCountryName,
 } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
+import {
+  abortMultipartUpload,
+  buildStoragePublicUrl,
+  completeMultipartUpload,
+  createMultipartUpload,
+  deleteFile,
+  getMultipartPartUploadUrl,
+} from "../../utils/storage.service.js";
 
 const COUNTRY_CURRENCY_MAP = {
   Bahrain: "BHD",
@@ -54,6 +62,19 @@ const COUNTRY_CURRENCY_MAP = {
 
 const getCurrencyForListingCountry = (country) =>
   COUNTRY_CURRENCY_MAP[String(country || "").trim()] || "BHD";
+
+const VEHICLE_VIDEO_UPLOAD_FOLDER = "vehicle-listings/media/videos";
+const ALLOWED_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
+const MAX_VIDEO_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024;
+
+const getFileExtension = (fileName = "") => {
+  const extension = String(fileName).split(".").pop()?.toLowerCase();
+  return extension && extension !== fileName.toLowerCase() ? extension : "mp4";
+};
+
+const buildVideoUploadKey = ({ listingId, fileName }) => (
+  `${VEHICLE_VIDEO_UPLOAD_FOLDER}/${listingId}/${Date.now()}-${new mongoose.Types.ObjectId().toString()}.${getFileExtension(fileName)}`
+);
 
 
 const SEARCH_CATEGORY_CONFIG = {
@@ -1002,12 +1023,8 @@ const mapListingTypeFilters = (queryValues, conditionValues) => {
   };
 };
 
-const getSortForSearch = (sort) => {
-  if (sort === "featured") return { viewCount: -1, publishedAt: -1, createdAt: -1 };
-  if (sort === "price-low") return { "pricing.price": 1, publishedAt: -1 };
-  if (sort === "price-high") return { "pricing.price": -1, publishedAt: -1 };
-  if (sort === "mileage-low") return { "vehicleInfo.mileage": 1, publishedAt: -1 };
-  return { publishedAt: -1, createdAt: -1 };
+const getSortForSearch = () => {
+  return { isBumpedToTop: -1, publishedAt: -1, createdAt: -1 };
 };
 
 export const getHomeCategoryTypeCountsService = async (query = {}) => {
@@ -1059,7 +1076,7 @@ export const getHomeCategoryTypeCountsService = async (query = {}) => {
   };
 };
 
-const featuredAddOnRegex = /(featured|homepage)/i;
+const homepageFeaturedAddOnRegex = /homepage/i;
 const bumpAddOnRegex = /bump/i;
 const PROMOTION_TYPES = Object.freeze({
   NONE: "NONE",
@@ -1101,8 +1118,8 @@ const inferPromotionType = (name = "", explicitType = PROMOTION_TYPES.NONE) => {
   return PROMOTION_TYPES.NONE;
 };
 
-const isFeaturedPromotionType = (type) =>
-  [PROMOTION_TYPES.FEATURED_LISTING, PROMOTION_TYPES.HOMEPAGE_FEATURED].includes(type);
+const isHomepageFeaturedPromotionType = (type) =>
+  type === PROMOTION_TYPES.HOMEPAGE_FEATURED;
 
 const emptyPromotionDetail = () => ({
   isActive: false,
@@ -1110,15 +1127,6 @@ const emptyPromotionDetail = () => ({
   planId: null,
   subscriptionId: null,
   activatedAt: null,
-  expiresAt: null,
-});
-
-const buildPlanPromotionDetail = (listing) => ({
-  isActive: true,
-  source: "PLAN",
-  planId: listing.planLimitsSnapshot?.planId || null,
-  subscriptionId: listing.subscriptionUsed || null,
-  activatedAt: listing.submittedAt || listing.createdAt || new Date(),
   expiresAt: null,
 });
 
@@ -1134,7 +1142,7 @@ const buildAddOnPromotionDetail = (listing, addOn) => ({
 const syncListingPromotions = (listing) => {
   const addOns = Array.isArray(listing.addOns) ? listing.addOns : [];
   const featuredAddOn = addOns.find((addOn) =>
-    isFeaturedPromotionType(
+    isHomepageFeaturedPromotionType(
       inferPromotionType(addOn.planNameSnapshot, addOn.promotionTypeSnapshot)
     )
   );
@@ -1144,24 +1152,15 @@ const syncListingPromotions = (listing) => {
       PROMOTION_TYPES.BUMP_TO_TOP
   );
 
-  const planPromotionType = inferPromotionType(
-    listing.planLimitsSnapshot?.planNameSnapshot,
-    listing.planLimitsSnapshot?.promotionTypeSnapshot
-  );
-  const hasPlanFeatured =
-    Boolean(listing.planLimitsSnapshot?.hasFeaturedListingSnapshot) ||
-    isFeaturedPromotionType(planPromotionType);
   const legacyBumpActive = Boolean(listing.bumpToTop?.isActive);
   const bumpActive = legacyBumpActive || (!listing.isBulkListing && Boolean(bumpAddOn));
 
   listing.promotions = {
-    isFeatured: Boolean(hasPlanFeatured || featuredAddOn),
+    isFeatured: Boolean(featuredAddOn),
     isBumpedToTop: bumpActive,
-    featured: hasPlanFeatured
-      ? buildPlanPromotionDetail(listing)
-      : featuredAddOn
-        ? buildAddOnPromotionDetail(listing, featuredAddOn)
-        : emptyPromotionDetail(),
+    featured: featuredAddOn
+      ? buildAddOnPromotionDetail(listing, featuredAddOn)
+      : emptyPromotionDetail(),
     bumpToTop: bumpActive
       ? legacyBumpActive
         ? {
@@ -1777,10 +1776,15 @@ const getListingPromotionFlagStages = () => [
           input: { $ifNull: ["$addOns", []] },
           as: "addOn",
           cond: {
-            $regexMatch: {
-              input: { $ifNull: ["$$addOn.planNameSnapshot", ""] },
-              regex: featuredAddOnRegex,
-            },
+            $or: [
+              { $eq: ["$$addOn.promotionTypeSnapshot", PROMOTION_TYPES.HOMEPAGE_FEATURED] },
+              {
+                $regexMatch: {
+                  input: { $ifNull: ["$$addOn.planNameSnapshot", ""] },
+                  regex: homepageFeaturedAddOnRegex,
+                },
+              },
+            ],
           },
         },
       },
@@ -1789,10 +1793,15 @@ const getListingPromotionFlagStages = () => [
           input: { $ifNull: ["$addOns", []] },
           as: "addOn",
           cond: {
-            $regexMatch: {
-              input: { $ifNull: ["$$addOn.planNameSnapshot", ""] },
-              regex: bumpAddOnRegex,
-            },
+            $or: [
+              { $eq: ["$$addOn.promotionTypeSnapshot", PROMOTION_TYPES.BUMP_TO_TOP] },
+              {
+                $regexMatch: {
+                  input: { $ifNull: ["$$addOn.planNameSnapshot", ""] },
+                  regex: bumpAddOnRegex,
+                },
+              },
+            ],
           },
         },
       },
@@ -1817,13 +1826,11 @@ const getListingPromotionFlagStages = () => [
   },
 ];
 
-const getFeaturedListingsSortStages = ({ includeBumped = true } = {}) => [
+const getFeaturedListingsSortStages = () => [
   ...getListingPromotionFlagStages(),
   {
     $match: {
-      ...(includeBumped
-        ? { $or: [{ isFeatured: true }, { isBumpedToTop: true }] }
-        : { isFeatured: true }),
+      isFeatured: true,
     },
   },
   {
@@ -2078,9 +2085,9 @@ export const searchPublicListingsService = async (query, userId = null, language
 
   const sort = getSortForSearch(query.sort);
   const isFeaturedFilterRequested = String(query.featured || "").toLowerCase() === "true";
-  const shouldUseFeaturedAggregation = isFeaturedFilterRequested || query.sort === "featured";
+  const shouldUseFeaturedAggregation = isFeaturedFilterRequested;
   const featuredStages = shouldUseFeaturedAggregation
-    ? getFeaturedListingsSortStages({ includeBumped: !isFeaturedFilterRequested })
+    ? getFeaturedListingsSortStages()
     : [];
   const sellerValues = parseCsv(query.sellerType).map(normalizeToken);
   const postLookupMatches = [];
@@ -3934,9 +3941,7 @@ export const saveListingPlanStepService = async (
     priceSnapshot: subscription.pricePaid,
     currencySnapshot: subscription.currency || getCurrencyForListingCountry(listing.location?.country),
     finalPriceSnapshot: subscription.pricePaid,
-    hasFeaturedListingSnapshot: Boolean(
-      subscription.featuresSnapshot?.some((feature) => featuredAddOnRegex.test(feature))
-    ),
+    hasFeaturedListingSnapshot: false,
     promotionTypeSnapshot: subscription.promotionTypeSnapshot || PROMOTION_TYPES.NONE,
   });
 
@@ -4329,6 +4334,146 @@ export const saveListingMediaStepService = async (
     .populate("vehicleInfo.catalogModel", "name");
 };
 
+const findVideoUploadListingOrFail = async (listingId, userId) => {
+  const listing = await findOwnedDraftOrFail(listingId, userId);
+
+  if (!["DRAFT", "PENDING_REVIEW", "REJECTED"].includes(listing.status)) {
+    throw ApiError(400, "This listing can no longer be edited");
+  }
+
+  if (!listing.planLimitsSnapshot) {
+    throw ApiError(400, "Please select a plan before uploading media");
+  }
+
+  const maxVideos = listing.planLimitsSnapshot.maxVideosSnapshot;
+
+  if (maxVideos === null || maxVideos === undefined || maxVideos === 0) {
+    throw ApiError(
+      403,
+      `Your plan (${listing.planLimitsSnapshot.planNameSnapshot}) does not include video uploads`
+    );
+  }
+
+  return listing;
+};
+
+const validateVideoUploadRequest = ({ contentType, fileSize }) => {
+  if (!ALLOWED_VIDEO_TYPES.includes(contentType)) {
+    throw ApiError(400, "Only MP4, MOV or WEBM videos are allowed");
+  }
+
+  if (!Number.isFinite(fileSize) || fileSize <= 0) {
+    throw ApiError(400, "Video file size is required");
+  }
+
+  if (fileSize > MAX_VIDEO_UPLOAD_SIZE_BYTES) {
+    throw ApiError(400, "Video must be 100MB or smaller");
+  }
+};
+
+export const startListingVideoMultipartUploadService = async (
+  listingId,
+  userId,
+  { fileName, contentType, fileSize }
+) => {
+  await findVideoUploadListingOrFail(listingId, userId);
+  validateVideoUploadRequest({ contentType, fileSize });
+
+  const key = buildVideoUploadKey({ listingId, fileName });
+  const upload = await createMultipartUpload({
+    key,
+    contentType,
+  });
+
+  return {
+    ...upload,
+    partSize: 8 * 1024 * 1024,
+    expiresIn: 900,
+  };
+};
+
+export const getListingVideoMultipartPartUrlService = async (
+  listingId,
+  userId,
+  { key, uploadId, partNumber }
+) => {
+  await findVideoUploadListingOrFail(listingId, userId);
+
+  if (!String(key || "").startsWith(`${VEHICLE_VIDEO_UPLOAD_FOLDER}/${listingId}/`)) {
+    throw ApiError(400, "Invalid video upload key");
+  }
+
+  const uploadUrl = await getMultipartPartUploadUrl({
+    key,
+    uploadId,
+    partNumber,
+  });
+
+  return {
+    uploadUrl,
+    expiresIn: 900,
+  };
+};
+
+export const completeListingVideoMultipartUploadService = async (
+  listingId,
+  userId,
+  { key, uploadId, parts, fileName, contentType, fileSize }
+) => {
+  const listing = await findVideoUploadListingOrFail(listingId, userId);
+  validateVideoUploadRequest({ contentType, fileSize });
+
+  if (!String(key || "").startsWith(`${VEHICLE_VIDEO_UPLOAD_FOLDER}/${listingId}/`)) {
+    throw ApiError(400, "Invalid video upload key");
+  }
+
+  if (!Array.isArray(parts) || parts.length === 0) {
+    throw ApiError(400, "Uploaded video parts are required");
+  }
+
+  const uploadedVideo = await completeMultipartUpload({
+    key,
+    uploadId,
+    parts: [...parts].sort((a, b) => a.partNumber - b.partNumber),
+  });
+
+  if (listing.media?.video?.key && listing.media.video.key !== key) {
+    await deleteFile(listing.media.video.key).catch((error) => {
+      console.error("[completeListingVideoMultipartUploadService: old video cleanup]", error);
+    });
+  }
+
+  listing.media.video = {
+    key: uploadedVideo.key,
+    url: uploadedVideo.url || buildStoragePublicUrl(uploadedVideo.key),
+    fileName,
+  };
+  listing.markModified("media");
+
+  await listing.save();
+
+  return VehicleListing.findById(listing._id)
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name");
+};
+
+export const abortListingVideoMultipartUploadService = async (
+  listingId,
+  userId,
+  { key, uploadId }
+) => {
+  await findVideoUploadListingOrFail(listingId, userId);
+
+  if (!String(key || "").startsWith(`${VEHICLE_VIDEO_UPLOAD_FOLDER}/${listingId}/`)) {
+    throw ApiError(400, "Invalid video upload key");
+  }
+
+  await abortMultipartUpload({ key, uploadId });
+
+  return { key };
+};
+
 /*
 |--------------------------------------------------------------------------
 | Save as Draft (explicit button — just persists current progress)
@@ -4533,6 +4678,7 @@ export const submitListingService = async (listingId, userId) => {
     listing.status = "PENDING_REVIEW";
     listing.submittedAt = new Date();
     listing.currentStep = 11;
+    syncListingPromotions(listing);
 
     await listing.save({ session });
 

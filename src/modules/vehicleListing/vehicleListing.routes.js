@@ -30,6 +30,10 @@ import {
   homeCategoryTypeCountsQuerySchema,
   createBulkDraftSchema,
   toggleBumpToTopSchema,
+  videoMultipartAbortSchema,
+  videoMultipartCompleteSchema,
+  videoMultipartPartUrlSchema,
+  videoMultipartStartSchema,
 } from "./vehicleListing.validation.js";
 
 
@@ -58,6 +62,10 @@ import {
   toggleBumpToTop,
   toggleListingSold,
   submitSingleBulkListing,
+  startListingVideoMultipartUpload,
+  getListingVideoMultipartPartUrl,
+  completeListingVideoMultipartUpload,
+  abortListingVideoMultipartUpload,
 } from "./vehicleListing.controller.js";
 
 
@@ -219,6 +227,35 @@ router.patch(
   validateStepBody,
   saveListingStep
 );
+
+router.post(
+  "/:listingId/video/multipart/start",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(videoMultipartStartSchema, "body"),
+  startListingVideoMultipartUpload
+);
+
+router.post(
+  "/:listingId/video/multipart/part-url",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(videoMultipartPartUrlSchema, "body"),
+  getListingVideoMultipartPartUrl
+);
+
+router.post(
+  "/:listingId/video/multipart/complete",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(videoMultipartCompleteSchema, "body"),
+  completeListingVideoMultipartUpload
+);
+
+router.post(
+  "/:listingId/video/multipart/abort",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(videoMultipartAbortSchema, "body"),
+  abortListingVideoMultipartUpload
+);
+
 router.patch(
   "/:listingId/media",
   validateRequest(vehicleListingIdParamSchema, "params"),

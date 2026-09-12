@@ -3,10 +3,15 @@ import fs from "fs/promises";
 import path from "path";
 
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   PutObjectCommand,
+  UploadPartCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import ApiError from "../utils/ApiError.js";
 
@@ -35,6 +40,15 @@ const createS3Client = () =>
         process.env.AWS_SECRET_ACCESS_KEY,
     },
   });
+
+const requireS3Config = () => {
+  if (!hasS3Config()) {
+    throw ApiError(
+      500,
+      "S3 direct upload is not configured"
+    );
+  }
+};
 
 const getPublicBaseUrl = () => {
   const configuredBaseUrl = process.env.AWS_S3_PUBLIC_URL?.replace(
@@ -145,6 +159,97 @@ export const uploadFile = async ({
     url: `${baseUrl}/${key}`,
     key,
   };
+};
+
+export const buildStoragePublicUrl = (key) => {
+  if (!key) {
+    throw ApiError(400, "Storage key is required");
+  }
+
+  return `${getPublicBaseUrl()}/${String(key).replace(/^\/+/, "")}`;
+};
+
+export const createMultipartUpload = async ({
+  key,
+  contentType,
+  cacheControl = "public, max-age=31536000, immutable",
+}) => {
+  requireS3Config();
+
+  const response = await createS3Client().send(
+    new CreateMultipartUploadCommand({
+      Bucket: getBucketName(),
+      Key: key,
+      ContentType: contentType,
+      CacheControl: cacheControl,
+    })
+  );
+
+  return {
+    uploadId: response.UploadId,
+    key,
+    url: buildStoragePublicUrl(key),
+  };
+};
+
+export const getMultipartPartUploadUrl = async ({
+  key,
+  uploadId,
+  partNumber,
+  expiresIn = 900,
+}) => {
+  requireS3Config();
+
+  const command = new UploadPartCommand({
+    Bucket: getBucketName(),
+    Key: key,
+    UploadId: uploadId,
+    PartNumber: partNumber,
+  });
+
+  return getSignedUrl(createS3Client(), command, { expiresIn });
+};
+
+export const completeMultipartUpload = async ({
+  key,
+  uploadId,
+  parts,
+}) => {
+  requireS3Config();
+
+  await createS3Client().send(
+    new CompleteMultipartUploadCommand({
+      Bucket: getBucketName(),
+      Key: key,
+      UploadId: uploadId,
+      MultipartUpload: {
+        Parts: parts.map((part) => ({
+          ETag: part.eTag,
+          PartNumber: part.partNumber,
+        })),
+      },
+    })
+  );
+
+  return {
+    key,
+    url: buildStoragePublicUrl(key),
+  };
+};
+
+export const abortMultipartUpload = async ({
+  key,
+  uploadId,
+}) => {
+  requireS3Config();
+
+  await createS3Client().send(
+    new AbortMultipartUploadCommand({
+      Bucket: getBucketName(),
+      Key: key,
+      UploadId: uploadId,
+    })
+  );
 };
 
 export const deleteFile = async (key) => {

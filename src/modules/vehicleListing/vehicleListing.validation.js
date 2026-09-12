@@ -505,3 +505,80 @@ export const toggleBumpToTopSchema = Joi.object({
     "any.required": "Add-on subscription is required",
   }),
 });
+
+const videoMimeType = Joi.string()
+  .valid("video/mp4", "video/quicktime", "video/webm")
+  .required()
+  .messages({
+    "any.only": "Only MP4, MOV or WEBM videos are allowed",
+    "any.required": "Video content type is required",
+  });
+
+const uploadKey = Joi.string()
+  .trim()
+  .max(500)
+  .required()
+  .messages({ "any.required": "Upload key is required" });
+
+const uploadId = Joi.string()
+  .trim()
+  .max(1500)
+  .required()
+  .messages({ "any.required": "Upload id is required" });
+
+export const videoMultipartStartSchema = Joi.object({
+  fileName: Joi.string().trim().min(1).max(255).required().messages({
+    "any.required": "Video file name is required",
+  }),
+  contentType: videoMimeType,
+  fileSize: Joi.number()
+    .integer()
+    .min(1)
+    .max(100 * 1024 * 1024)
+    .required()
+    .messages({
+      "number.max": "Video must be 100MB or smaller",
+      "any.required": "Video file size is required",
+    }),
+});
+
+export const videoMultipartPartUrlSchema = Joi.object({
+  key: uploadKey,
+  uploadId,
+  partNumber: Joi.number().integer().min(1).max(10000).required().messages({
+    "any.required": "Part number is required",
+  }),
+});
+
+export const videoMultipartCompleteSchema = Joi.object({
+  key: uploadKey,
+  uploadId,
+  fileName: Joi.string().trim().min(1).max(255).required().messages({
+    "any.required": "Video file name is required",
+  }),
+  contentType: videoMimeType,
+  fileSize: Joi.number()
+    .integer()
+    .min(1)
+    .max(100 * 1024 * 1024)
+    .required()
+    .messages({
+      "number.max": "Video must be 100MB or smaller",
+      "any.required": "Video file size is required",
+    }),
+  parts: Joi.array()
+    .items(
+      Joi.object({
+        partNumber: Joi.number().integer().min(1).max(10000).required(),
+        eTag: Joi.string().trim().min(1).required(),
+      })
+    )
+    .min(1)
+    .required()
+    .messages({ "any.required": "Uploaded video parts are required" }),
+});
+
+export const videoMultipartAbortSchema = Joi.object({
+  key: uploadKey,
+  uploadId,
+});

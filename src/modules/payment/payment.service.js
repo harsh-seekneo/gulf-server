@@ -300,6 +300,42 @@ const inferListingPurchasePromotionType = (purchase) =>
     ? "FEATURED_LISTING"
     : "NONE";
 
+const LISTING_PROMOTION_TYPES = Object.freeze({
+  BUMP_TO_TOP: "BUMP_TO_TOP",
+  HOMEPAGE_FEATURED: "HOMEPAGE_FEATURED",
+});
+
+const isHomepageFeaturedAddOn = (addOn = {}) =>
+  addOn.promotionTypeSnapshot === LISTING_PROMOTION_TYPES.HOMEPAGE_FEATURED ||
+  /homepage/i.test(addOn.planNameSnapshot || "");
+
+const isBumpToTopAddOn = (addOn = {}) =>
+  addOn.promotionTypeSnapshot === LISTING_PROMOTION_TYPES.BUMP_TO_TOP ||
+  /bump/i.test(addOn.planNameSnapshot || "");
+
+const emptyListingPromotionDetail = () => ({
+  isActive: false,
+  source: "",
+  planId: null,
+  subscriptionId: null,
+  activatedAt: null,
+  expiresAt: null,
+});
+
+const buildListingAddOnPromotionDetail = ({ listing, purchase, addOn }) => ({
+  isActive: true,
+  source: "ADD_ON",
+  planId: addOn.planId || null,
+  subscriptionId: addOn.subscriptionId || null,
+  activatedAt:
+    listing.submittedAt ||
+    purchase.purchasedAt ||
+    purchase.createdAt ||
+    listing.createdAt ||
+    new Date(),
+  expiresAt: null,
+});
+
 const buildListingSnapshotFromPurchase = (purchase) => ({
   planId: purchase.plan || null,
   planNameSnapshot: purchase.planNameSnapshot,
@@ -318,38 +354,23 @@ const buildListingSnapshotFromPurchase = (purchase) => ({
 });
 
 const syncListingToPaidPurchase = async ({ listing, purchase, session = null }) => {
+  const addOns = Array.isArray(listing.addOns) ? listing.addOns : [];
+  const featuredAddOn = addOns.find(isHomepageFeaturedAddOn);
+  const bumpAddOn = addOns.find(isBumpToTopAddOn);
+
   listing.listingPlanPurchase = purchase._id;
   listing.subscriptionUsed = null;
   listing.planLimitsSnapshot = buildListingSnapshotFromPurchase(purchase);
   listing.resubmissionPaymentRequired = false;
   listing.promotions = {
-    isFeatured: Boolean(purchase.hasFeaturedListingSnapshot),
-    isBumpedToTop: false,
-    featured: purchase.hasFeaturedListingSnapshot
-      ? {
-          isActive: true,
-          source: "PLAN",
-          planId: purchase.plan || null,
-          subscriptionId: null,
-          activatedAt: purchase.purchasedAt || purchase.createdAt || new Date(),
-          expiresAt: null,
-        }
-      : {
-          isActive: false,
-          source: "",
-          planId: null,
-          subscriptionId: null,
-          activatedAt: null,
-          expiresAt: null,
-        },
-    bumpToTop: {
-      isActive: false,
-      source: "",
-      planId: null,
-      subscriptionId: null,
-      activatedAt: null,
-      expiresAt: null,
-    },
+    isFeatured: Boolean(featuredAddOn),
+    isBumpedToTop: Boolean(bumpAddOn),
+    featured: featuredAddOn
+      ? buildListingAddOnPromotionDetail({ listing, purchase, addOn: featuredAddOn })
+      : emptyListingPromotionDetail(),
+    bumpToTop: bumpAddOn
+      ? buildListingAddOnPromotionDetail({ listing, purchase, addOn: bumpAddOn })
+      : emptyListingPromotionDetail(),
   };
   await listing.save({ session });
 };

@@ -27,7 +27,11 @@ import {
   submitBulkSessionService,
   toggleBumpToTopService,
   toggleListingSoldService,
-  submitSingleBulkListingService
+  submitSingleBulkListingService,
+  startListingVideoMultipartUploadService,
+  getListingVideoMultipartPartUrlService,
+  completeListingVideoMultipartUploadService,
+  abortListingVideoMultipartUploadService
 } from "./vehicleListing.service.js";
 
 export const searchPublicListings = asyncHandler(async (req, res) => {
@@ -173,6 +177,58 @@ export const saveListingMediaStep = asyncHandler(async (req, res) => {
     removedImageKeys,
   });
   return ApiResponse(res, 200, listing, "Media saved successfully");
+});
+
+export const startListingVideoMultipartUpload = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const upload = await startListingVideoMultipartUploadService(
+    listingId,
+    userId,
+    req.validated.body
+  );
+
+  return ApiResponse(res, 201, upload, "Video upload started successfully");
+});
+
+export const getListingVideoMultipartPartUrl = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const part = await getListingVideoMultipartPartUrlService(
+    listingId,
+    userId,
+    req.validated.body
+  );
+
+  return ApiResponse(res, 200, part, "Video part upload URL generated successfully");
+});
+
+export const completeListingVideoMultipartUpload = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await completeListingVideoMultipartUploadService(
+    listingId,
+    userId,
+    req.validated.body
+  );
+
+  return ApiResponse(res, 200, listing, "Video uploaded successfully");
+});
+
+export const abortListingVideoMultipartUpload = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const result = await abortListingVideoMultipartUploadService(
+    listingId,
+    userId,
+    req.validated.body
+  );
+
+  return ApiResponse(res, 200, result, "Video upload cancelled successfully");
 });
 
 export const saveAsDraft = asyncHandler(async (req, res) => {

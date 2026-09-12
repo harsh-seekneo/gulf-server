@@ -12,6 +12,8 @@
     "migrate:drop-legacy-free-listing-indexes": "node src/scripts/dropLegacyFreeListingIndexes.js --apply",
     "migrate:country-pricing:dry": "node src/scripts/migrateCountryPricing.js --dry-run",
     "migrate:country-pricing": "node src/scripts/migrateCountryPricing.js --apply",
+    "migrate:listing-promotions:dry": "node src/scripts/resyncListingAddOnPromotions.js",
+    "migrate:listing-promotions": "node src/scripts/resyncListingAddOnPromotions.js --apply",
     "seed:admin": "node src/scripts/seedAdmin.js",
     "seed:subscriptions": "node src/scripts/seedSubscriptionPlans.js",
     "seed:listing-addons": "node src/scripts/seedListingAddOnPlans.js",
@@ -37,6 +39,7 @@
   "dependencies": {
     "@aws-sdk/client-pinpoint-sms-voice-v2": "^3.1092.0",
     "@aws-sdk/client-s3": "^3.1092.0",
+    "@aws-sdk/s3-request-presigner": "^3.1131.0",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",

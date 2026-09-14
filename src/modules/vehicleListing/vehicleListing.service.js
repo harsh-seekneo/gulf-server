@@ -516,21 +516,10 @@ const publicListingCardProject = {
   viewCount: { $ifNull: ["$viewCount", 0] },
   isSaved: { $toBool: "$isSaved" },
   isFeatured: {
-    $toBool: {
-      $or: [
-        { $eq: ["$promotions.isFeatured", true] },
-        { $eq: ["$isFeatured", true] },
-      ],
-    },
+    $toBool: "$isFeatured",
   },
   isBumpedToTop: {
-    $toBool: {
-      $or: [
-        { $eq: ["$promotions.isBumpedToTop", true] },
-        { $eq: ["$isBumpedToTop", true] },
-        { $eq: ["$bumpToTop.isActive", true] },
-      ],
-    },
+    $toBool: "$isBumpedToTop",
   },
   publishedAt: { $ifNull: ["$publishedAt", "$createdAt"] },
 };
@@ -1810,14 +1799,10 @@ const getListingPromotionFlagStages = () => [
   {
     $addFields: {
       isFeatured: {
-        $or: [
-          { $eq: ["$promotions.isFeatured", true] },
-          { $gt: [{ $size: "$featuredAddOns" }, 0] },
-        ],
+        $gt: [{ $size: "$featuredAddOns" }, 0],
       },
       isBumpedToTop: {
         $or: [
-          { $eq: ["$promotions.isBumpedToTop", true] },
           { $eq: ["$bumpToTop.isActive", true] },
           { $gt: [{ $size: "$bumpAddOns" }, 0] },
         ],
@@ -2486,12 +2471,7 @@ export const comparePublicListingsService = async (vehicleIds, userId = null, la
   };
 };
 
-const getSellerSort = (sort) => {
-  if (sort === "price-low") return { "pricing.price": 1, publishedAt: -1 };
-  if (sort === "price-high") return { "pricing.price": -1, publishedAt: -1 };
-  if (sort === "views") return { viewCount: -1, publishedAt: -1 };
-  return { publishedAt: -1, createdAt: -1 };
-};
+const getSellerSort = () => ({ isBumpedToTop: -1, publishedAt: -1, createdAt: -1 });
 
 const getDealerPlanTier = (planName = "") => {
   const normalized = normalizeToken(planName);
@@ -2680,6 +2660,7 @@ export const getPublicSellerProfileService = async ({
   const pipeline = [
     { $match: match },
     ...lookupStages,
+    ...getListingPromotionFlagStages(),
     ...getSavedLookupStages(userId),
     ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
     {

@@ -3641,11 +3641,15 @@ const stepFieldMap = {
     listing.features = { ...data };
   },
   8: (listing, data) => {
-    listing.location = { ...data };
+    const nextLocation = { ...data };
+    if (String(listing.category?.vehicleFormType || "").toUpperCase() === "SPECIAL_NUMBER") {
+      delete nextLocation.area;
+    }
+    listing.location = nextLocation;
     if (listing.pricing?.price !== null && listing.pricing?.price !== undefined) {
       listing.pricing = {
         ...(listing.pricing?.toObject?.() || listing.pricing || {}),
-        currency: getCurrencyForListingCountry(data.country),
+        currency: getCurrencyForListingCountry(nextLocation.country),
       };
     }
   },

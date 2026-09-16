@@ -212,6 +212,15 @@ const createSearchTokenRegexes = (value) => {
   });
 };
 
+const isSpecialNumberCategory = async (category) => {
+  const categoryDoc =
+    typeof category === "object" && category?.vehicleFormType
+      ? category
+      : await Category.findById(category).select("vehicleFormType").lean();
+
+  return String(categoryDoc?.vehicleFormType || "").toUpperCase() === "SPECIAL_NUMBER";
+};
+
 const createExactLocationRegex = (value) =>
   new RegExp(`^${escapeRegex(humanizeSlug(value))}$`, "i");
 
@@ -466,6 +475,7 @@ const publicListingCardProject = {
   numberPattern: { $ifNull: ["$vehicleInfo.numberPattern", ""] },
   numberOfDigits: { $ifNull: ["$vehicleInfo.numberOfDigits", ""] },
   price: "$pricing.price",
+  rentalPrices: "$pricing.rentalPrices",
   isNegotiable: "$pricing.isNegotiable",
   location: {
     $trim: {
@@ -830,9 +840,54 @@ const getSubscriptionPlanPriceSnapshot = (plan) => {
   };
 };
 
+const FREE_PLAN_UNAVAILABLE_MESSAGE = "Free Plan is unavailable";
+
+const normalizeEmail = (value = "") => String(value || "").trim().toLowerCase();
+const normalizePhone = (value = "") => String(value || "").replace(/[^\d+]/g, "").trim();
+const getPhoneVariants = (value = "") =>
+  Array.from(new Set([String(value || "").trim(), normalizePhone(value)].filter(Boolean)));
+
+const buildFreeListingIdentityFilters = ({ userId, user }) => {
+  const filters = [{ user: userId }];
+  const email = normalizeEmail(user?.email);
+  const phoneVariants = getPhoneVariants(user?.phone);
+
+  if (email) {
+    filters.push({ userEmailSnapshot: email });
+  }
+
+  if (user?.countryCode && phoneVariants.length) {
+    filters.push({
+      userCountryCodeSnapshot: user.countryCode,
+      userPhoneSnapshot: { $in: phoneVariants },
+    });
+  }
+
+  return filters;
+};
+
+const buildLegacyFreeUserQuery = (user) => {
+  const filters = [];
+  const email = normalizeEmail(user?.email);
+  const phoneVariants = getPhoneVariants(user?.phone);
+
+  if (email) {
+    filters.push({ email });
+  }
+
+  if (user?.countryCode && phoneVariants.length) {
+    filters.push({
+      countryCode: user.countryCode,
+      phone: { $in: phoneVariants },
+    });
+  }
+
+  return filters.length ? { $or: filters } : { _id: user?._id };
+};
+
 const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
   const user = await User.findById(userId)
-    .select("countryIso countryCode phone isPhoneVerified")
+    .select("countryIso countryCode email phone isPhoneVerified")
     .session(session);
 
   if (!user) {
@@ -840,8 +895,11 @@ const assertFreeListingAvailableForSubmit = async ({ userId, session }) => {
   }
 
   if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
-    throw ApiError(403, "Please verify your phone number to use the free plan.");
+    throw ApiError(403, FREE_PLAN_UNAVAILABLE_MESSAGE);
   }
+
+  user.email = normalizeEmail(user.email);
+  user.phone = normalizePhone(user.phone);
 
   return user;
 };
@@ -861,20 +919,13 @@ const assertFreeListingLimitAvailable = async ({
   const usedFreeListingCount = await ListingPlanPurchase.countDocuments({
     isFreePlan: true,
     status: "PAID",
-    $or: [
-      { user: userId },
-      {
-        userCountryCodeSnapshot: user.countryCode,
-        userPhoneSnapshot: user.phone,
-      },
-    ],
+    $or: buildFreeListingIdentityFilters({ userId, user }),
   }).session(session);
 
-  const legacyFreeUserIds = await User.distinct("_id", {
-    countryCode: user.countryCode,
-    phone: user.phone,
-    isPhoneVerified: true,
-  }).session(session);
+  const legacyFreeUserIds = await User.distinct(
+    "_id",
+    buildLegacyFreeUserQuery(user),
+  ).session(session);
 
   const legacyFreeSubscription = await UserSubscription.findOne({
     user: { $in: [...legacyFreeUserIds, userId] },
@@ -888,9 +939,7 @@ const assertFreeListingLimitAvailable = async ({
   if (totalUsedFreeListings >= limit) {
     throw ApiError(
       409,
-      `The Free listing plan can only be used ${limit} ${
-        limit === 1 ? "time" : "times"
-      } across the entire platform`,
+      FREE_PLAN_UNAVAILABLE_MESSAGE,
     );
   }
 };
@@ -923,6 +972,7 @@ const buildFreeListingPlanPurchasePayload = ({ userId, listing, plan, user }) =>
     userCountryIsoSnapshot: user.countryIso || "",
     userCountryCodeSnapshot: user.countryCode || "",
     userPhoneSnapshot: user.phone || "",
+    userEmailSnapshot: normalizeEmail(user.email),
     paymentMethod: "CARD",
     walletAmountUsed: 0,
     onlineAmountPaid: 0,
@@ -1274,7 +1324,7 @@ export const mapPublicListing = (listing) => {
   const owner = listing.owner || {};
   const brandName = vehicleInfo.brand?.name || "";
   const modelName = vehicleInfo.catalogModel?.name || "";
-  const title = vehicleInfo.title || [brandName, modelName].filter(Boolean).join(" ") || "Vehicle listing";
+  const title = vehicleInfo.title || [brandName, modelName].filter(Boolean).join(" ") || "Listing";
   const featuredImage = listing.media?.featuredImage?.url || listing.media?.images?.[0]?.url || null;
   const expiresAt = listing.expiresAt ? new Date(listing.expiresAt) : null;
   const isExpired =
@@ -1341,6 +1391,7 @@ export const mapPublicListing = (listing) => {
     numberPattern: vehicleInfo.numberPattern || "",
     numberOfDigits: vehicleInfo.numberOfDigits || "",
     price: pricing.price,
+    rentalPrices: pricing.rentalPrices || {},
     currency: pricing.currency || getCurrencyForListingCountry(location.country),
     isNegotiable: pricing.isNegotiable,
     location: [location.city, location.governorate, location.country].filter(Boolean).join(", "),
@@ -1530,7 +1581,7 @@ const COMPARE_SECTION_CONFIG = {
         field("torque", "Torque", "specs.torque"),
         field("driveConfiguration", "Drive Configuration", ["specs.driveConfiguration", "specs.driveType"]),
         field("payloadCapacity", "Payload Capacity", "specs.payloadCapacity"),
-        field("grossVehicleWeight", "Gross Vehicle Weight", "specs.grossVehicleWeight"),
+        field("grossVehicleWeight", "Gross Vehicle Weight (kg)", "specs.grossVehicleWeight"),
       ],
     },
     {
@@ -1720,9 +1771,11 @@ const mapCompareVehicle = (listing) => {
     ...summary,
     variant: vehicleInfo.variantTrim || "",
     priceLabel:
-      summary.price == null
-        ? null
-        : `${summary.currency} ${summary.price}${listing.listingType === "RENT" ? "/day" : ""}`,
+      listing.listingType === "RENT"
+        ? formatRentalPriceLabel(listing.pricing, summary.currency)
+        : summary.price == null
+          ? null
+          : `${summary.currency} ${summary.price}`,
     locationParts: {
       country: listing.location?.country || "",
       governorate: listing.location?.governorate || "",
@@ -1955,18 +2008,28 @@ export const searchPublicListingsService = async (query, userId = null, language
     ];
   }
 
-  const driveValues = parseCsv(query.driveType);
+  const driveValues = [
+    ...parseCsv(query.driveType),
+    ...parseCsv(query.driveConfiguration),
+  ];
   if (driveValues.length) {
-    addMultiPathRegexFilter(filter, ["specs.driveType", "vehicleInfo.driveType"], driveValues);
+    addMultiPathRegexFilter(
+      filter,
+      ["specs.driveType", "specs.driveConfiguration", "vehicleInfo.driveType"],
+      driveValues,
+    );
   }
 
   const axleValues = [...parseCsv(query.axle), ...parseCsv(query.axleType)];
   if (axleValues.length) {
-    const axleRegexes = axleValues.map(createLooseRegex);
+    const axleRegexes = axleValues.flatMap(createNormalizedValueRegexes);
     filter.$and = [
       ...(filter.$and || []),
       {
         $or: [
+          { "specs.driveConfiguration": { $in: axleRegexes } },
+          { "specs.driveType": { $in: axleRegexes } },
+          { "vehicleInfo.driveType": { $in: axleRegexes } },
           { "specs.vehicleClass": { $in: axleRegexes } },
           { "specs.axleType": { $in: axleRegexes } },
           { "specs.numberOfAxles": { $in: axleRegexes } },
@@ -2026,20 +2089,20 @@ export const searchPublicListingsService = async (query, userId = null, language
     filter.$and = [
       ...(filter.$and || []),
       ...featureValues.map((value) => {
-        const regex = createLooseRegex(value);
+        const regexes = createNormalizedValueRegexes(value);
 
         return {
           $or: [
-            { "features.comfort": regex },
-            { "features.safety": regex },
-            { "features.exterior": regex },
-            { "features.performance": regex },
-            { "features.interior": regex },
-            { "features.kitchen": regex },
-            { "features.bathroom": regex },
-            { "features.features": regex },
-            { "features.plateBenefits": regex },
-            { "features.registrationFeatures": regex },
+            { "features.comfort": { $in: regexes } },
+            { "features.safety": { $in: regexes } },
+            { "features.exterior": { $in: regexes } },
+            { "features.performance": { $in: regexes } },
+            { "features.interior": { $in: regexes } },
+            { "features.kitchen": { $in: regexes } },
+            { "features.bathroom": { $in: regexes } },
+            { "features.features": { $in: regexes } },
+            { "features.plateBenefits": { $in: regexes } },
+            { "features.registrationFeatures": { $in: regexes } },
           ],
         };
       }),
@@ -2051,9 +2114,15 @@ export const searchPublicListingsService = async (query, userId = null, language
   addRangeFilter(filter, "vehicleInfo.mileage", query.minMileage, query.maxMileage);
   addNumericExpressionRange(
     filter,
-    ["specs.horsepower", "specs.enginePowerHp", "specs.enginePower"],
+    ["specs.horsepower", "specs.enginePowerHp", "specs.enginePower", "vehicleInfo.enginePower"],
     query.minHp,
     query.maxHp,
+  );
+  addNumericExpressionRange(
+    filter,
+    ["vehicleInfo.operatingHours", "specs.operatingHours"],
+    query.minHours,
+    query.maxHours,
   );
   addNumericExpressionRange(
     filter,
@@ -3043,6 +3112,7 @@ export const getRecentViewedListingsService = async (userId, query = {}, languag
         fuelType: "$listing.vehicleInfo.fuelType",
         transmission: "$listing.vehicleInfo.transmission",
         price: "$listing.pricing.price",
+        rentalPrices: "$listing.pricing.rentalPrices",
         isNegotiable: "$listing.pricing.isNegotiable",
         image: {
           $ifNull: [
@@ -3568,6 +3638,7 @@ export const getMyListingsService = async (userId, query) => {
               pricing: {
                 price: "$pricing.price",
                 currency: "$pricing.currency",
+                rentalPrices: "$pricing.rentalPrices",
               },
             },
           },
@@ -3654,15 +3725,86 @@ const stepFieldMap = {
     }
   },
   9: (listing, data) => {
-    listing.pricing = {
-      ...data,
-      currency: getCurrencyForListingCountry(listing.location?.country),
-    };
+    listing.pricing = getValidatedPricingPayload(listing, data);
   },
 };
 
 const isBlankValue = (value) =>
   value === undefined || value === null || String(value).trim() === "";
+
+const RENTAL_PERIODS = ["daily", "weekly", "monthly"];
+
+const normalizePositiveNumber = (value) => {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+};
+
+const normalizeRentalPrices = (rentalPrices = {}) =>
+  RENTAL_PERIODS.reduce((result, period) => {
+    result[period] = normalizePositiveNumber(rentalPrices?.[period]);
+    return result;
+  }, {});
+
+const getPrimaryRentalPrice = (rentalPrices = {}) =>
+  RENTAL_PERIODS.map((period) => normalizePositiveNumber(rentalPrices?.[period])).find(Boolean) ||
+  null;
+
+const hasRentalPrice = (pricing = {}) =>
+  Boolean(getPrimaryRentalPrice(pricing.rentalPrices));
+
+const formatRentalPriceLabel = (pricing = {}, currency = "BHD") => {
+  const rentalPrices = normalizeRentalPrices(pricing.rentalPrices);
+  const labels = [
+    rentalPrices.daily ? `${currency} ${rentalPrices.daily}/day` : null,
+    rentalPrices.weekly ? `${currency} ${rentalPrices.weekly}/week` : null,
+    rentalPrices.monthly ? `${currency} ${rentalPrices.monthly}/month` : null,
+  ].filter(Boolean);
+
+  if (labels.length) return labels.join(", ");
+
+  const legacyPrice = normalizePositiveNumber(pricing.price);
+  return legacyPrice ? `${currency} ${legacyPrice}/day` : null;
+};
+
+const getValidatedPricingPayload = (listing, data = {}) => {
+  const currency = getCurrencyForListingCountry(listing.location?.country);
+
+  if (listing.listingType === "RENT") {
+    const rentalPrices = normalizeRentalPrices(data.rentalPrices);
+    const primaryRentalPrice = getPrimaryRentalPrice(rentalPrices);
+
+    if (!primaryRentalPrice) {
+      throw ApiError(400, "Please enter at least one rental price");
+    }
+
+    return {
+      price: primaryRentalPrice,
+      rentalPrices,
+      currency,
+      isNegotiable: Boolean(data.isNegotiable),
+    };
+  }
+
+  const price = normalizePositiveNumber(data.price);
+  if (!price) {
+    throw ApiError(400, "Price is required");
+  }
+
+  return {
+    price,
+    rentalPrices: {},
+    currency,
+    isNegotiable: Boolean(data.isNegotiable),
+  };
+};
+
+const isListingPricingComplete = (listing) => {
+  if (listing?.listingType === "RENT") {
+    return hasRentalPrice(listing.pricing) || Boolean(normalizePositiveNumber(listing.pricing?.price));
+  }
+
+  return Boolean(normalizePositiveNumber(listing?.pricing?.price));
+};
 
 const isElectricFuelValue = (value) =>
   String(value || "").trim().toLowerCase() === "electric";
@@ -4264,6 +4406,7 @@ export const saveListingMediaStepService = async (
 
   const maxPhotos = listing.planLimitsSnapshot.maxPhotosSnapshot;
   const maxVideos = listing.planLimitsSnapshot.maxVideosSnapshot;
+  const isSpecialNumber = await isSpecialNumberCategory(listing.category);
 
   const remainingExistingImages = (listing.media.images || []).filter(
     (image) => !removedImageKeys.includes(image.key)
@@ -4300,7 +4443,9 @@ export const saveListingMediaStepService = async (
     listing.media.video = video;
   }
 
-  if (brochure !== undefined) {
+  if (isSpecialNumber) {
+    listing.media.brochure = undefined;
+  } else if (brochure !== undefined) {
     listing.media.brochure = brochure;
   }
 
@@ -4541,13 +4686,13 @@ export const submitListingService = async (listingId, userId) => {
         listing.subscriptionUsed || listing.listingPlanPurchase || listing.planLimitsSnapshot?.planId,
         "A plan must be selected",
       ],
-      [listing.vehicleInfo?.title, "Vehicle title is required"],
+      [listing.vehicleInfo?.title, "Listing title is required"],
       ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
       [listing.vehicleInfo?.sellerName, "Seller name is required"],
       [listing.vehicleInfo?.mobileNumber, "Mobile number is required"],
       [listing.vehicleInfo?.whatsappNumber, "WhatsApp number is required"],
       [listing.vehicleInfo?.contactEmail, "Contact email is required"],
-      [listing.pricing?.price, "Price is required"],
+      [isListingPricingComplete(listing), "Price is required"],
       [listing.location?.country, "Location is required"],
       [listing.media?.featuredImage, "Featured image is required"],
     ];
@@ -4727,13 +4872,13 @@ export const resubmitListingService = async (listingId, userId) => {
         listing.subscriptionUsed || listing.listingPlanPurchase || listing.planLimitsSnapshot?.planId,
         "A plan must be selected",
       ],
-      [listing.vehicleInfo?.title, "Vehicle title is required"],
+      [listing.vehicleInfo?.title, "Listing title is required"],
       ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
       [listing.vehicleInfo?.sellerName, "Seller name is required"],
       [listing.vehicleInfo?.mobileNumber, "Mobile number is required"],
       [listing.vehicleInfo?.whatsappNumber, "WhatsApp number is required"],
       [listing.vehicleInfo?.contactEmail, "Contact email is required"],
-      [listing.pricing?.price, "Price is required"],
+      [isListingPricingComplete(listing), "Price is required"],
       [listing.location?.country, "Location is required"],
       [listing.media?.featuredImage, "Featured image is required"],
     ];
@@ -5202,10 +5347,10 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
       if (!draft.vehicleInfo?.title) {
         throw ApiError(
           400,
-          `Draft listing #${draft.listingId} is missing a vehicle title. Please complete or delete it before submitting.`
+          `Draft listing #${draft.listingId} is missing a listing title. Please complete or delete it before submitting.`
         );
       }
-      if (!draft.pricing?.price) {
+      if (!isListingPricingComplete(draft)) {
         throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a price`);
       }
       if (!draft.media?.featuredImage) {
@@ -5315,9 +5460,9 @@ export const submitSingleBulkListingService = async (listingId, userId) => {
     }
 
     if (!listing.vehicleInfo?.title) {
-      throw ApiError(400, "Vehicle title is required before submitting");
+      throw ApiError(400, "Listing title is required before submitting");
     }
-    if (!listing.pricing?.price) {
+    if (!isListingPricingComplete(listing)) {
       throw ApiError(400, "Price is required before submitting");
     }
     if (!listing.media?.featuredImage) {

@@ -324,11 +324,17 @@ export const step8Schema = Joi.object({
   showWhatsappNumber: Joi.boolean().default(true),
 });
 // Step 9 — Pricing
+const rentalPricesSchema = Joi.object({
+  daily: Joi.number().min(0).allow(null, ""),
+  weekly: Joi.number().min(0).allow(null, ""),
+  monthly: Joi.number().min(0).allow(null, ""),
+}).default({});
+
 export const step9Schema = Joi.object({
-  price: Joi.number().min(0).required().messages({
-    "any.required": "Price is required",
+  price: Joi.number().min(0).allow(null, "").messages({
     "number.min": "Price cannot be negative",
   }),
+  rentalPrices: rentalPricesSchema,
   currency: Joi.string().trim().uppercase().length(3).allow("", null),
   isNegotiable: Joi.boolean().default(false),
 });
@@ -392,6 +398,7 @@ export const publicListingSearchQuerySchema = Joi.object({
   seatingCapacity: csvText,
   sleepingCapacity: csvText,
   driveType: csvText,
+  driveConfiguration: csvText,
   axle: csvText,
   axleType: csvText,
   plateType: csvText,

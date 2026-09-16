@@ -80,7 +80,7 @@ const getVehicleTitle = (listing = {}) => {
   return (
     info.title ||
     [info.manufacturingYear, brand, model, info.variantTrim].filter(Boolean).join(" ") ||
-    "Vehicle listing"
+    "Listing"
   );
 };
 
@@ -649,7 +649,7 @@ export const getAdminListingLeadsService = async (query = {}) => {
                 $cond: [
                   { $eq: ["$inquiryType", "seller_profile"] },
                   "Seller profile enquiry",
-                  { $ifNull: ["$listing.vehicleInfo.title", "Vehicle listing"] },
+                  { $ifNull: ["$listing.vehicleInfo.title", "Listing"] },
                 ],
               },
               vehicle: {
@@ -788,7 +788,7 @@ export const getAdminLeadAnalyticsService = async (query = {}) => {
       vehicleTitle:
         item._id.inquiryType === "seller_profile"
           ? "Seller profile enquiry"
-          : item.vehicleTitle || "Vehicle listing",
+          : item.vehicleTitle || "Listing",
       createdByAdmin: Boolean(item._id.createdByAdmin),
       leadCount: item.leadCount,
       newLeadCount: item.newLeadCount,

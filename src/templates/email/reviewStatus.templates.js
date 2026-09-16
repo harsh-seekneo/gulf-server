@@ -7,8 +7,12 @@ const getFrontendUrl = () => {
   return (process.env.FRONTEND_URL || "https://gulfincart.com").replace(/\/$/, "");
 };
 
-const getVehicleTitle = (listing) =>
+const getListingTitle = (listing) =>
   listing?.vehicleInfo?.title ||
+  (String(listing?.category?.vehicleFormType || "").toUpperCase() === "SPECIAL_NUMBER" &&
+  listing?.vehicleInfo?.plateNumber
+    ? `Special Number ${listing.vehicleInfo.plateNumber}`
+    : "") ||
   [
     listing?.vehicleInfo?.manufacturingYear,
     listing?.vehicleInfo?.brand?.name,
@@ -18,7 +22,7 @@ const getVehicleTitle = (listing) =>
     .filter(Boolean)
     .join(" ") ||
   listing?.listingId ||
-  "Vehicle listing";
+  "Listing";
 
 const getPrice = (listing) =>
   listing?.pricing?.price ? `BHD ${Number(listing.pricing.price).toLocaleString("en-US")}` : "";
@@ -130,20 +134,20 @@ export const advertisementRejectionEmailTemplate = ({ userName, advertisement, r
 
 export const vehicleApprovalEmailTemplate = ({ userName, listing }) =>
   buildReviewTemplate({
-    subject: "Your GulfInCart vehicle listing is approved",
+    subject: "Your GulfInCart listing is approved",
     heroTitle: "Listing Status Updated",
     lead: "Your listing is now live and visible to buyers across the Gulf.",
     greetingName: userName,
-    intro: "Your vehicle listing has been approved and published on GulfInCart.",
+    intro: "Your listing has been approved and published on GulfInCart.",
     statusLabel: "Approved & Live",
     ctaLabel: "View My Listing",
     ctaUrl: `${getFrontendUrl()}/profile/my-listings`,
     bodyLines: [
       "Great News!",
       `Hi ${escapeHtml(userName || "there")},`,
-      "Your vehicle listing has been successfully approved and is now live on GulfInCart.",
+      "Your listing has been successfully approved and is now live on GulfInCart.",
       "Listing Details",
-      line("Vehicle", getVehicleTitle(listing)),
+      line("Listing", getListingTitle(listing)),
       line("Category", listing?.category?.name || listing?.category),
       line("Price", getPrice(listing)),
       line("Listing ID", listing?.listingId),
@@ -154,11 +158,11 @@ export const vehicleApprovalEmailTemplate = ({ userName, listing }) =>
 
 export const vehicleRejectionEmailTemplate = ({ userName, listing, reason, note }) =>
   buildReviewTemplate({
-    subject: "Your GulfInCart vehicle listing needs changes",
+    subject: "Your GulfInCart listing needs changes",
     heroTitle: "Listing Status Updated",
     lead: "Your listing needs changes before it can go live.",
     greetingName: userName,
-    intro: "Your vehicle listing was reviewed and could not be approved in its current form.",
+    intro: "Your listing was reviewed and could not be approved in its current form.",
     statusLabel: "Rejected",
     reason,
     note,
@@ -167,9 +171,9 @@ export const vehicleRejectionEmailTemplate = ({ userName, listing, reason, note 
     bodyLines: [
       "Review Update",
       `Hi ${escapeHtml(userName || "there")},`,
-      "Your vehicle listing was reviewed and needs a few changes before approval.",
+      "Your listing was reviewed and needs a few changes before approval.",
       "Listing Details",
-      line("Vehicle", getVehicleTitle(listing)),
+      line("Listing", getListingTitle(listing)),
       line("Listing ID", listing?.listingId),
       reason ? line("Reason", reason) : "",
       note ? line("Admin Note", note) : "",

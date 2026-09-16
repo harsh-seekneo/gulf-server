@@ -3,6 +3,10 @@ import mongoose from "mongoose";
 
 import connectDB from "../config/database.js";
 import SubscriptionPlan from "../modules/subscriptionPlan/subscriptionPlan.model.js";
+import { seedAdvertisementPromotionDefaults } from "../modules/advertisementPromotion/advertisementPromotion.service.js";
+import {
+  BAHRAIN_COUNTRY_ISO,
+} from "../modules/subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 dotenv.config();
 
@@ -298,6 +302,10 @@ const buildPlans = () => {
 
 const seedSubscriptionPlans = async () => {
   const plans = buildPlans();
+  const advertisementPromotionDefaults = await seedAdvertisementPromotionDefaults({
+    countryIso: BAHRAIN_COUNTRY_ISO,
+    dryRun: true,
+  });
   const validationResults = await Promise.all(
     plans.map(async (plan) => {
       const document = new SubscriptionPlan(plan);
@@ -331,6 +339,9 @@ const seedSubscriptionPlans = async () => {
       })),
     );
     console.log(`[seedSubscriptionPlans] Dry run OK: ${plans.length} plans prepared`);
+    console.log(
+      `[seedSubscriptionPlans] Dry run OK: ${advertisementPromotionDefaults.bundles.length} advertisement bundles prepared`,
+    );
     return;
   }
 
@@ -359,7 +370,14 @@ const seedSubscriptionPlans = async () => {
     upserted += 1;
   }
 
+  const advertisementPromotions = await seedAdvertisementPromotionDefaults({
+    countryIso: BAHRAIN_COUNTRY_ISO,
+  });
+
   console.log(`[seedSubscriptionPlans] Seed complete: ${upserted}/${plans.length} plans upserted`);
+  console.log(
+    `[seedSubscriptionPlans] Advertisement promotions ready: ${advertisementPromotions.bundles.length} bundles + launch offer`,
+  );
 };
 
 seedSubscriptionPlans()

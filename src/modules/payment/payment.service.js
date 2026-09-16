@@ -57,6 +57,51 @@ const FAILED_TAP_STATUSES = new Set([
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
+const FREE_PLAN_UNAVAILABLE_MESSAGE = "Free Plan is unavailable";
+
+const normalizeEmail = (value = "") => String(value || "").trim().toLowerCase();
+const normalizePhone = (value = "") => String(value || "").replace(/[^\d+]/g, "").trim();
+const getPhoneVariants = (value = "") =>
+  Array.from(new Set([String(value || "").trim(), normalizePhone(value)].filter(Boolean)));
+
+const buildFreeListingIdentityFilters = ({ userId, user }) => {
+  const filters = [{ user: userId }];
+  const email = normalizeEmail(user?.email);
+  const phoneVariants = getPhoneVariants(user?.phone);
+
+  if (email) {
+    filters.push({ userEmailSnapshot: email });
+  }
+
+  if (user?.countryCode && phoneVariants.length) {
+    filters.push({
+      userCountryCodeSnapshot: user.countryCode,
+      userPhoneSnapshot: { $in: phoneVariants },
+    });
+  }
+
+  return filters;
+};
+
+const buildLegacyFreeUserQuery = (user) => {
+  const filters = [];
+  const email = normalizeEmail(user?.email);
+  const phoneVariants = getPhoneVariants(user?.phone);
+
+  if (email) {
+    filters.push({ email });
+  }
+
+  if (user?.countryCode && phoneVariants.length) {
+    filters.push({
+      countryCode: user.countryCode,
+      phone: { $in: phoneVariants },
+    });
+  }
+
+  return filters.length ? { $or: filters } : { _id: user?._id };
+};
+
 const FINALIZABLE_PAYMENT_STATUSES = [
   PAYMENT_STATUSES.CREATED,
   PAYMENT_STATUSES.REQUIRES_ACTION,
@@ -281,7 +326,8 @@ const buildListingPlanPurchasePayload = ({
     isFreePlan: price.finalPrice <= 0,
     userCountryIsoSnapshot: user?.countryIso || "",
     userCountryCodeSnapshot: user?.countryCode || "",
-    userPhoneSnapshot: user?.phone || "",
+    userPhoneSnapshot: normalizePhone(user?.phone),
+    userEmailSnapshot: normalizeEmail(user?.email),
     paymentMethod: paymentIntent ? getPaymentMethodFromIntent(paymentIntent) : "CARD",
     walletAmountUsed: paymentIntent?.walletAmount || 0,
     onlineAmountPaid: paymentIntent?.onlineAmount || price.finalPrice,
@@ -760,7 +806,7 @@ const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null
   }
 
   const user = await User.findById(userId)
-    .select("countryIso countryCode phone isPhoneVerified")
+    .select("countryIso countryCode email phone isPhoneVerified")
     .session(session);
 
   if (!user) {
@@ -768,8 +814,11 @@ const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null
   }
 
   if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
-    throw ApiError(403, "Please verify your phone number to use the free plan.");
+    throw ApiError(403, FREE_PLAN_UNAVAILABLE_MESSAGE);
   }
+
+  user.email = normalizeEmail(user.email);
+  user.phone = normalizePhone(user.phone);
 
   if (!plan.freeListingLimitEnabled) {
     return user;
@@ -780,20 +829,13 @@ const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null
   const usedFreeListingCount = await ListingPlanPurchase.countDocuments({
     isFreePlan: true,
     status: "PAID",
-    $or: [
-      { user: userId },
-      {
-        userCountryCodeSnapshot: user.countryCode,
-        userPhoneSnapshot: user.phone,
-      },
-    ],
+    $or: buildFreeListingIdentityFilters({ userId, user }),
   }).session(session);
 
-  const legacyFreeUserIds = await User.distinct("_id", {
-    countryCode: user.countryCode,
-    phone: user.phone,
-    isPhoneVerified: true,
-  }).session(session);
+  const legacyFreeUserIds = await User.distinct(
+    "_id",
+    buildLegacyFreeUserQuery(user),
+  ).session(session);
 
   const legacyFreeSubscription = await UserSubscription.findOne({
     user: { $in: [...legacyFreeUserIds, userId] },
@@ -807,9 +849,7 @@ const assertGlobalFreeListingEligibility = async ({ userId, plan, session = null
   if (totalUsedFreeListings >= limit) {
     throw ApiError(
       409,
-      `The Free listing plan can only be used ${limit} ${
-        limit === 1 ? "time" : "times"
-      } across the entire platform`,
+      FREE_PLAN_UNAVAILABLE_MESSAGE,
     );
   }
 
@@ -835,7 +875,7 @@ const assertListingPlanCanBePurchased = async ({
   }
 
   const user = await User.findById(userId)
-    .select("countryIso countryCode phone isPhoneVerified")
+    .select("countryIso countryCode email phone isPhoneVerified")
     .session(session);
 
   if (!user) {

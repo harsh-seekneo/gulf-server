@@ -47,6 +47,55 @@ const COUNTRY_CURRENCY_MAP = {
 const getCurrencyForListingCountry = (country) =>
   COUNTRY_CURRENCY_MAP[String(country || "").trim()] || "BHD";
 
+const RENTAL_PERIODS = ["daily", "weekly", "monthly"];
+
+const normalizePositiveNumber = (value) => {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+};
+
+const normalizeRentalPrices = (rentalPrices = {}) =>
+  RENTAL_PERIODS.reduce((result, period) => {
+    result[period] = normalizePositiveNumber(rentalPrices?.[period]);
+    return result;
+  }, {});
+
+const getPrimaryRentalPrice = (rentalPrices = {}) =>
+  RENTAL_PERIODS.map((period) => normalizePositiveNumber(rentalPrices?.[period])).find(Boolean) ||
+  null;
+
+const normalizePricingForListingType = (pricing = {}, listingType, country) => {
+  const currency = pricing.currency || getCurrencyForListingCountry(country);
+
+  if (listingType === "RENT") {
+    const rentalPrices = normalizeRentalPrices(pricing.rentalPrices);
+    const primaryRentalPrice = getPrimaryRentalPrice(rentalPrices);
+
+    if (!primaryRentalPrice) {
+      throw ApiError(400, "Please enter at least one rental price");
+    }
+
+    return {
+      price: primaryRentalPrice,
+      rentalPrices,
+      currency,
+      isNegotiable: Boolean(pricing.isNegotiable),
+    };
+  }
+
+  const price = normalizePositiveNumber(pricing.price);
+  if (!price) {
+    throw ApiError(400, "Price is required");
+  }
+
+  return {
+    price,
+    rentalPrices: {},
+    currency,
+    isNegotiable: Boolean(pricing.isNegotiable),
+  };
+};
+
 const isBlankValue = (value) =>
   value === undefined || value === null || String(value).trim() === "";
 
@@ -918,12 +967,15 @@ export const createListingByAdminService = async (adminId, payload) => {
     10000 + Math.random() * 90000
   )}`;
   const location = payload.location || {};
-  const pricing = {
-    ...(payload.pricing || {}),
-    currency:
-      payload.pricing?.currency ||
-      getCurrencyForListingCountry(location.country),
-  };
+  const pricing = normalizePricingForListingType(
+    payload.pricing,
+    payload.listingType,
+    location.country
+  );
+  const media = { ...(payload.media || {}) };
+  if (String(category?.vehicleFormType || "").toUpperCase() === "SPECIAL_NUMBER") {
+    delete media.brochure;
+  }
   const vehicleInfo = {
     ...(payload.vehicleInfo || {}),
   };
@@ -994,7 +1046,7 @@ export const createListingByAdminService = async (adminId, payload) => {
     vehicleInfo,
     specs,
     features: payload.features || {},
-    media: payload.media || {},
+    media,
     location,
     pricing,
 

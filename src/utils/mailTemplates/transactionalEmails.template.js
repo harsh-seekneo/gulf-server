@@ -55,13 +55,13 @@ export const createCustomerInquiryEmail = ({
   const safeInquiryTime = escapeHtml(formatDateTime(inquiryTime) || "08 July 2026 - 10:45 AM");
   const safeCustomerMessage = escapeHtml(
     customerMessage ||
-      "Hello, I'm interested in this vehicle. Is it still available? Can I arrange a viewing this weekend?",
+      "Hello, I'm interested in this listing. Is it still available? Can I arrange a viewing this weekend?",
   );
 
   return {
     subject: "You have a new GulfInCart customer inquiry",
     text:
-      `Hi ${sellerName || "there"}, a customer has shown interest in your vehicle listing.\n\n` +
+      `Hi ${sellerName || "there"}, a customer has shown interest in your listing.\n\n` +
       `Listing - ${listingTitle || "2023 Toyota Land Cruiser VX"}\n` +
       `Customer - ${customerName || "Mohammed Hassan"}\n` +
       `Inquiry Time - ${safeInquiryTime}\n\n` +
@@ -69,11 +69,11 @@ export const createCustomerInquiryEmail = ({
       "Respond quickly to increase your chances of closing the sale.",
     html: createFigmaEmailTemplate({
       heroTitle: "You Have a New Customer Inquiry",
-      lead: "A buyer is interested in your vehicle listing.",
+      lead: "A buyer is interested in your listing.",
       bodyLines: [
         "New Inquiry Received",
         `Hi ${safeSellerName},`,
-        "A customer has shown interest in your vehicle listing.",
+        "A customer has shown interest in your listing.",
         `Listing - ${safeListingTitle}`,
         `Customer - ${safeCustomerName}`,
         `Inquiry Time - ${safeInquiryTime}`,
@@ -114,7 +114,7 @@ export const createPaymentInvoiceEmail = ({
     text:
       `Hi ${fullName || "there"}, we have successfully received your payment.\n\n` +
       `Product - ${displayProductName}\n` +
-      `Vehicle - ${displayVehicleTitle}\n` +
+      `Listing - ${displayVehicleTitle}\n` +
       `Amount Paid - ${displayAmount}\n` +
       `Payment Method - ${displayPaymentMethod}\n` +
       `Transaction ID - ${displayTransactionId}\n` +
@@ -129,7 +129,7 @@ export const createPaymentInvoiceEmail = ({
         "We've successfully received your payment.",
         "Order Summary",
         line("Product", displayProductName),
-        line("Vehicle", displayVehicleTitle),
+        line("Listing", displayVehicleTitle),
         line("Amount Paid", displayAmount),
         line("Payment Method", displayPaymentMethod),
         line("Transaction ID", displayTransactionId),
@@ -150,7 +150,7 @@ export const createListingExpiryEmail = ({
   ctaUrl,
 }) => {
   const isExpired = status === "expired";
-  const displayListingTitle = listingTitle || "Your vehicle listing";
+  const displayListingTitle = listingTitle || "Your listing";
   const displayExpiryDate = formatDate(expiresAt) || "soon";
   const safeName = escapeHtml(fullName || "there");
   const safeListingTitle = escapeHtml(displayListingTitle);

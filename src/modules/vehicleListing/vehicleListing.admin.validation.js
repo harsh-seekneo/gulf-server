@@ -177,8 +177,32 @@ export const createListingByAdminSchema = Joi.object({
   }).required(),
 
   pricing: Joi.object({
-    price: Joi.number().min(0).required(),
+    price: Joi.number().min(0).allow(null, ""),
+    rentalPrices: Joi.object({
+      daily: Joi.number().min(0).allow(null, ""),
+      weekly: Joi.number().min(0).allow(null, ""),
+      monthly: Joi.number().min(0).allow(null, ""),
+    }).default({}),
     currency: Joi.string().trim().uppercase().length(3).allow("", null),
     isNegotiable: Joi.boolean().default(false),
   }).required(),
+}).custom((value, helpers) => {
+  const pricing = value.pricing || {};
+  const rentalPrices = pricing.rentalPrices || {};
+  const hasRentalPrice = ["daily", "weekly", "monthly"].some(
+    (period) => Number(rentalPrices[period]) > 0
+  );
+
+  if (value.listingType === "RENT") {
+    if (!hasRentalPrice) {
+      return helpers.message("Please enter at least one rental price");
+    }
+    return value;
+  }
+
+  if (!(Number(pricing.price) > 0)) {
+    return helpers.message("Price is required");
+  }
+
+  return value;
 });

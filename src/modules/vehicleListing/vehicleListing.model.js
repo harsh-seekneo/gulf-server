@@ -164,6 +164,11 @@ const locationSchema = new Schema(
 const pricingSchema = new Schema(
   {
     price: { type: Number, default: null },
+    rentalPrices: {
+      daily: { type: Number, default: null },
+      weekly: { type: Number, default: null },
+      monthly: { type: Number, default: null },
+    },
     currency: { type: String, trim: true, uppercase: true, default: null },
     isNegotiable: { type: Boolean, default: false },
   },

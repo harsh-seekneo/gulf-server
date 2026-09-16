@@ -370,8 +370,53 @@ const getFreeListingLimitPolicy = async ({ user, category }) => {
   };
 };
 
+const FREE_PLAN_UNAVAILABLE_MESSAGE = "Free Plan is unavailable";
+
+const normalizeEmail = (value = "") => String(value || "").trim().toLowerCase();
+const normalizePhone = (value = "") => String(value || "").replace(/[^\d+]/g, "").trim();
+const getPhoneVariants = (value = "") =>
+  Array.from(new Set([String(value || "").trim(), normalizePhone(value)].filter(Boolean)));
+
+const buildFreeListingIdentityFilters = ({ userId, user }) => {
+  const filters = [{ user: userId }];
+  const email = normalizeEmail(user?.email);
+  const phoneVariants = getPhoneVariants(user?.phone);
+
+  if (email) {
+    filters.push({ userEmailSnapshot: email });
+  }
+
+  if (user?.countryCode && phoneVariants.length) {
+    filters.push({
+      userCountryCodeSnapshot: user.countryCode,
+      userPhoneSnapshot: { $in: phoneVariants },
+    });
+  }
+
+  return filters;
+};
+
+const buildLegacyFreeUserQuery = (user) => {
+  const filters = [];
+  const email = normalizeEmail(user?.email);
+  const phoneVariants = getPhoneVariants(user?.phone);
+
+  if (email) {
+    filters.push({ email });
+  }
+
+  if (user?.countryCode && phoneVariants.length) {
+    filters.push({
+      countryCode: user.countryCode,
+      phone: { $in: phoneVariants },
+    });
+  }
+
+  return filters.length ? { $or: filters } : { _id: user?._id };
+};
+
 export const getFreeListingEligibilityService = async (userId, category = "") => {
-  const user = await User.findById(userId).select("countryIso countryCode phone isPhoneVerified");
+  const user = await User.findById(userId).select("countryIso countryCode email phone isPhoneVerified");
 
   if (!user) {
     throw ApiError(404, "User not found");
@@ -380,9 +425,12 @@ export const getFreeListingEligibilityService = async (userId, category = "") =>
   if (!user.isPhoneVerified || !user.countryCode || !user.phone) {
     return {
       eligible: false,
-      reason: "Please verify your phone number to use the free plan.",
+      reason: FREE_PLAN_UNAVAILABLE_MESSAGE,
     };
   }
+
+  user.email = normalizeEmail(user.email);
+  user.phone = normalizePhone(user.phone);
 
   const policy = await getFreeListingLimitPolicy({ user, category });
 
@@ -397,29 +445,17 @@ export const getFreeListingEligibilityService = async (userId, category = "") =>
   const usedFreeListingCount = await ListingPlanPurchase.countDocuments({
     isFreePlan: true,
     status: "PAID",
-    $or: [
-      { user: userId },
-      {
-        userCountryCodeSnapshot: user.countryCode,
-        userPhoneSnapshot: user.phone,
-      },
-    ],
+    $or: buildFreeListingIdentityFilters({ userId, user }),
   });
 
   if (usedFreeListingCount >= policy.limit) {
     return {
       eligible: false,
-      reason: `The Free listing plan can only be used ${policy.limit} ${
-        policy.limit === 1 ? "time" : "times"
-      } across the entire platform`,
+      reason: FREE_PLAN_UNAVAILABLE_MESSAGE,
     };
   }
 
-  const legacyFreeUserIds = await User.distinct("_id", {
-    countryCode: user.countryCode,
-    phone: user.phone,
-    isPhoneVerified: true,
-  });
+  const legacyFreeUserIds = await User.distinct("_id", buildLegacyFreeUserQuery(user));
 
   const legacyFreeSubscription = await UserSubscription.findOne({
     user: { $in: [...legacyFreeUserIds, userId] },
@@ -430,9 +466,7 @@ export const getFreeListingEligibilityService = async (userId, category = "") =>
   if (usedFreeListingCount + (legacyFreeSubscription ? 1 : 0) >= policy.limit) {
     return {
       eligible: false,
-      reason: `The Free listing plan can only be used ${policy.limit} ${
-        policy.limit === 1 ? "time" : "times"
-      } across the entire platform`,
+      reason: FREE_PLAN_UNAVAILABLE_MESSAGE,
     };
   }
 

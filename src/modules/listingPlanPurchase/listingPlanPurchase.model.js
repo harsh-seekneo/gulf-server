@@ -135,6 +135,14 @@ const listingPlanPurchaseSchema = new mongoose.Schema(
       index: true,
     },
 
+    userEmailSnapshot: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: "",
+      index: true,
+    },
+
     paymentMethod: {
       type: String,
       enum: ["CARD", "WALLET", "MIXED"],
@@ -187,6 +195,10 @@ listingPlanPurchaseSchema.index({
   userCountryIsoSnapshot: 1,
   userCountryCodeSnapshot: 1,
   userPhoneSnapshot: 1,
+});
+listingPlanPurchaseSchema.index({
+  isFreePlan: 1,
+  userEmailSnapshot: 1,
 });
 
 const ListingPlanPurchase = mongoose.model(

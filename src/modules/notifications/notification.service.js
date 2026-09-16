@@ -842,8 +842,8 @@ export const sendListingReviewNotification = async ({
     status === "PUBLISHED" ? "Listing approved" : "Listing needs attention";
   const body =
     status === "PUBLISHED"
-      ? "Your vehicle listing is now live."
-      : reason || "Your vehicle listing was not approved. Please review it.";
+      ? "Your listing is now live."
+      : reason || "Your listing was not approved. Please review it.";
 
   return sendNotificationToListingOwner({
     listingId,
@@ -994,7 +994,7 @@ export const sendLeadNotification = async ({ leadId }) => {
     ]
       .filter(Boolean)
       .join(" ") ||
-    "Vehicle listing";
+    "Listing";
 
   await sendEmailSafely({
     context: "email:leads:new-inquiry",

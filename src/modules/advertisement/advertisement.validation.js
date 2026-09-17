@@ -4,6 +4,13 @@ import {
   ADVERTISEMENT_CATEGORIES,
   ADVERTISEMENT_DURATIONS,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
+import {
+  ADVERTISEMENT_BUNDLE_CODES,
+} from "../advertisementPromotion/advertisementPromotion.defaults.js";
+import {
+  ADVERTISEMENT_BUSINESS_CATEGORY_CODES,
+  ADVERTISEMENT_GCC_COUNTRY_ISOS,
+} from "./advertisementBusiness.constants.js";
 
 const mongoId = Joi.string().hex().length(24);
 const paymentMethodSchema = Joi.string()
@@ -17,6 +24,9 @@ const useDealerPlanBenefitSchema = Joi.boolean()
   .truthy("true")
   .falsy("false")
   .default(false);
+const packageTypeSchema = Joi.string()
+  .valid("INDIVIDUAL", "BUNDLE")
+  .default("INDIVIDUAL");
 
 // `details` arrives as a JSON string over multipart/form-data, so parse
 // it first, then validate its shape. Falls back to {} when not sent.
@@ -24,6 +34,21 @@ const advertisementDetailsSchema = Joi.alternatives()
   .try(
     Joi.object({
       businessName: Joi.string().trim().max(120).allow("", null).default(""),
+      businessCategoryCode: Joi.string()
+        .trim()
+        .valid(...ADVERTISEMENT_BUSINESS_CATEGORY_CODES)
+        .allow("", null)
+        .default(""),
+      businessCategoryLabelSnapshot: Joi.string().trim().max(120).allow("", null).default(""),
+      countryIso: Joi.string()
+        .trim()
+        .uppercase()
+        .valid(...ADVERTISEMENT_GCC_COUNTRY_ISOS)
+        .allow("", null)
+        .default(""),
+      countryNameSnapshot: Joi.string().trim().max(120).allow("", null).default(""),
+      callPhone: Joi.string().trim().max(30).allow("", null).default(""),
+      whatsappPhone: Joi.string().trim().max(30).allow("", null).default(""),
       tagline: Joi.string().trim().max(160).allow("", null).default(""),
       phones: Joi.array().items(Joi.string().trim()).default([]),
       website: Joi.string().trim().allow("", null).default(""),
@@ -88,19 +113,49 @@ export const publicAdvertisementListQuerySchema = Joi.object({
   }),
 });
 
+export const advertisementClickSchema = Joi.object({
+  action: Joi.string()
+    .trim()
+    .uppercase()
+    .valid("CALL", "WHATSAPP", "REDIRECT")
+    .required(),
+});
+
 export const createAdvertisementSchema = Joi.object({
   name: Joi.string().trim().min(2).max(120).required(),
 
   category: Joi.string()
     .valid(...ADVERTISEMENT_CATEGORIES)
-    .required(),
+    .when("packageType", {
+      is: "BUNDLE",
+      then: Joi.allow("", null),
+      otherwise: Joi.required(),
+    }),
 
-  redirectTo: Joi.string().trim().uri({ scheme: ["http", "https"] }).required(),
+  packageType: packageTypeSchema,
+
+  bundleCode: Joi.string()
+    .valid(...ADVERTISEMENT_BUNDLE_CODES)
+    .when("packageType", {
+      is: "BUNDLE",
+      then: Joi.required(),
+      otherwise: Joi.allow("", null),
+    }),
+
+  redirectTo: Joi.string()
+    .trim()
+    .uri({ scheme: ["http", "https"], allowRelative: false })
+    .allow("", null)
+    .default(""),
 
   durationDays: Joi.number()
     .integer()
     .valid(...ADVERTISEMENT_DURATIONS)
-    .required(),
+    .when("packageType", {
+      is: "BUNDLE",
+      then: Joi.allow(null),
+      otherwise: Joi.required(),
+    }),
 
   status: Joi.string()
     .valid("PENDING", "ACTIVE", "INACTIVE")
@@ -120,6 +175,12 @@ export const saveAdvertisementDraftSchema = Joi.object({
     .valid(...ADVERTISEMENT_CATEGORIES)
     .allow("", null),
 
+  packageType: packageTypeSchema,
+
+  bundleCode: Joi.string()
+    .valid(...ADVERTISEMENT_BUNDLE_CODES)
+    .allow("", null),
+
   redirectTo: Joi.string()
     .trim()
     .max(2048)
@@ -131,7 +192,7 @@ export const saveAdvertisementDraftSchema = Joi.object({
     .valid(...ADVERTISEMENT_DURATIONS)
     .allow(null),
 
-  currentStep: Joi.number().integer().min(1).max(7).default(1),
+  currentStep: Joi.number().integer().min(1).max(6).default(1),
 
   details: advertisementDetailsSchema,
 });
@@ -141,7 +202,10 @@ export const updateAdvertisementSchema = Joi.object({
 
   category: Joi.string().valid(...ADVERTISEMENT_CATEGORIES),
 
-  redirectTo: Joi.string().trim().uri({ scheme: ["http", "https"] }),
+  redirectTo: Joi.string()
+    .trim()
+    .uri({ scheme: ["http", "https"], allowRelative: false })
+    .allow("", null),
 
   durationDays: Joi.number()
     .integer()

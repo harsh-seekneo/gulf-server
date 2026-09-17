@@ -371,3 +371,62 @@ export const updateAdvertisementLaunchOfferService = async ({
 
   return launchOffer;
 };
+
+export const getAdvertisementBundlePackageService = async ({
+  bundleCode,
+  countryIso = BAHRAIN_COUNTRY_ISO,
+} = {}) => {
+  const normalizedCountryIso = normalizeCountryIso(countryIso || BAHRAIN_COUNTRY_ISO);
+  const bundle = await AdvertisementPromotionBundle.findOne({
+    code: bundleCode,
+    countryIso: normalizedCountryIso,
+    status: "ACTIVE",
+  }).lean();
+
+  if (!bundle) {
+    throw ApiError(400, "Selected advertisement bundle is not available");
+  }
+
+  const resolvedBundle = await attachBundleComputedFields(bundle);
+
+  if (!resolvedBundle.isValidForSale) {
+    throw ApiError(400, "Selected advertisement bundle is not ready for sale");
+  }
+
+  return resolvedBundle;
+};
+
+export const getActiveAdvertisementLaunchOfferService = async ({
+  countryIso = BAHRAIN_COUNTRY_ISO,
+  durationDays = 30,
+  now = new Date(),
+} = {}) => {
+  const normalizedCountryIso = normalizeCountryIso(countryIso || BAHRAIN_COUNTRY_ISO);
+  const offer = await AdvertisementLaunchOffer.findOne({
+    countryIso: normalizedCountryIso,
+    enabled: true,
+  }).lean();
+
+  if (!offer || Number(offer.triggerDurationDays) !== Number(durationDays)) {
+    return null;
+  }
+
+  if (offer.validFrom && new Date(offer.validFrom) > now) {
+    return null;
+  }
+
+  if (offer.validUntil && new Date(offer.validUntil) < now) {
+    return null;
+  }
+
+  const freeAdditionalDays = Number(offer.freeAdditionalDays || 0);
+
+  if (freeAdditionalDays <= 0) {
+    return null;
+  }
+
+  return {
+    ...offer,
+    freeAdditionalDays,
+  };
+};

@@ -5312,11 +5312,9 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
       throw ApiError(400, "Selected bulk package has expired");
     }
 
-    const sessionIds = [subscription._id, subscription.plan].filter(Boolean);
-
     const drafts = await VehicleListing.find({
       owner: userId,
-      subscriptionUsed: { $in: sessionIds },
+      subscriptionUsed: subscription._id,
       isBulkListing: true,
       status: "DRAFT",
       isDeleted: false,
@@ -5329,7 +5327,7 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
     const maxListings = subscription.activeListingCountSnapshot;
     const pendingCount = await VehicleListing.countDocuments({
       owner: userId,
-      subscriptionUsed: { $in: sessionIds },
+      subscriptionUsed: subscription._id,
       isBulkListing: true,
       status: "PENDING_REVIEW",
       isDeleted: false,

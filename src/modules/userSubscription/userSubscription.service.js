@@ -91,7 +91,12 @@ const getBulkQuotaSnapshot = async (userId, subscription) => {
 export const purchasePlanService = async (
   userId,
   planId,
-  { useWalletBalance = false, listingId = null, addOnPlanIds = [] } = {},
+  {
+    useWalletBalance = false,
+    listingId = null,
+    addOnPlanIds = [],
+    bulkDraftListingIds = [],
+  } = {},
 ) =>
   initiateUserSubscriptionPaymentService({
     userId,
@@ -99,6 +104,7 @@ export const purchasePlanService = async (
     listingId,
     useWalletBalance,
     addOnPlanIds,
+    bulkDraftListingIds,
   });
 
 export const getMySubscriptionsService = async (userId, language = "en") => {

@@ -31,6 +31,7 @@ import subscriptionPlanPublicRoutes from "./modules/subscriptionPlan/subscriptio
 import advertisementSubscriptionRoutes from "./modules/advertisementSubscription/advertisementSubscription.routes.js";
 import advertisementSubscriptionPublicRoutes from "./modules/advertisementSubscription/advertisementSubscription.public.routes.js";
 import advertisementPromotionRoutes from "./modules/advertisementPromotion/advertisementPromotion.routes.js";
+import advertisementPromotionPublicRoutes from "./modules/advertisementPromotion/advertisementPromotion.public.routes.js";
 
 import advertisementRoutes from "./modules/advertisement/advertisement.routes.js";
 import advertisementDealerRoutes from "./modules/advertisement/advertisement.dealer.routes.js";
@@ -171,6 +172,12 @@ app.use(
 app.use(
   "/api/v1/advertisement-subscriptions",
   advertisementSubscriptionPublicRoutes
+);
+
+app.use(
+  "/api/v1/advertisement-promotions",
+  publicReadLimiter,
+  advertisementPromotionPublicRoutes
 );
 
 /* =========================================================

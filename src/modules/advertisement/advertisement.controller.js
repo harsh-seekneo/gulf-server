@@ -13,6 +13,7 @@ import {
   getDealerAdvertisementSummaryService,
   getUserAdvertisementByIdService,
   getUserAdvertisementsService,
+  incrementAdvertisementClickService,
   incrementAdvertisementViewService,
   rejectAdvertisementService,
   endUserAdvertisementService,
@@ -285,6 +286,20 @@ export const incrementAdvertisementView = asyncHandler(async (req, res) => {
     200,
     result,
     "Advertisement view counted successfully",
+  );
+});
+
+export const incrementAdvertisementClick = asyncHandler(async (req, res) => {
+  const result = await incrementAdvertisementClickService({
+    advertisementId: req.validated.params.advertisementId,
+    action: req.validated.body.action,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Advertisement click counted successfully",
   );
 });
 

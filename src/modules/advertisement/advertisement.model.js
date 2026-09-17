@@ -4,6 +4,9 @@ import {
   ADVERTISEMENT_CATEGORIES,
   ADVERTISEMENT_DURATIONS,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
+import {
+  ADVERTISEMENT_BUNDLE_CODES,
+} from "../advertisementPromotion/advertisementPromotion.defaults.js";
 
 const imageSchema = new mongoose.Schema(
   {
@@ -28,6 +31,43 @@ const advertisementDetailsSchema = new mongoose.Schema(
       type: String,
       trim: true,
       maxlength: 120,
+      default: "",
+    },
+
+    businessCategoryCode: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    businessCategoryLabelSnapshot: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    countryIso: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: "",
+    },
+
+    countryNameSnapshot: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    callPhone: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    whatsappPhone: {
+      type: String,
+      trim: true,
       default: "",
     },
 
@@ -92,6 +132,87 @@ const advertisementSchema = new mongoose.Schema(
       type: Number,
       enum: ADVERTISEMENT_DURATIONS,
       default: null,
+    },
+
+    packageType: {
+      type: String,
+      enum: ["INDIVIDUAL", "BUNDLE"],
+      default: "INDIVIDUAL",
+    },
+
+    bundleCode: {
+      type: String,
+      enum: [...ADVERTISEMENT_BUNDLE_CODES, ""],
+      trim: true,
+      default: "",
+    },
+
+    bundleNameSnapshot: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    bundleItemsSnapshot: {
+      type: [
+        {
+          category: {
+            type: String,
+            enum: ADVERTISEMENT_CATEGORIES,
+            required: true,
+          },
+          categoryLabel: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          quantity: {
+            type: Number,
+            min: 1,
+            required: true,
+          },
+          unitPrice: {
+            type: Number,
+            min: 0,
+            default: 0,
+          },
+          lineTotal: {
+            type: Number,
+            min: 0,
+            default: 0,
+          },
+        },
+      ],
+      default: [],
+    },
+
+    paidDurationDaysSnapshot: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    freeAdditionalDaysSnapshot: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    originalPriceSnapshot: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    savingsSnapshot: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    launchOfferApplied: {
+      type: Boolean,
+      default: false,
     },
 
     price: {
@@ -225,7 +346,7 @@ const advertisementSchema = new mongoose.Schema(
     currentStep: {
       type: Number,
       min: 1,
-      max: 7,
+      max: 6,
       default: 1,
     },
 
@@ -253,6 +374,30 @@ const advertisementSchema = new mongoose.Schema(
     },
 
     viewCount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    clickCount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    callClickCount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    whatsappClickCount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    redirectClickCount: {
       type: Number,
       min: 0,
       default: 0,

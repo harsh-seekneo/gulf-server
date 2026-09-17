@@ -3,6 +3,10 @@ import mongoose from "mongoose";
 import Advertisement from "./advertisement.model.js";
 import AdvertisementSubscription from "../advertisementSubscription/advertisementSubscription.model.js";
 import { resolveAdvertisementSubscriptionForCountry } from "../advertisementSubscription/advertisementSubscription.service.js";
+import {
+  getActiveAdvertisementLaunchOfferService,
+  getAdvertisementBundlePackageService,
+} from "../advertisementPromotion/advertisementPromotion.service.js";
 import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import User from "../user/user.model.js";
@@ -11,6 +15,13 @@ import {
   ADVERTISEMENT_CATEGORY_LABELS,
   ADVERTISEMENT_CATEGORY_LABELS_BY_LANGUAGE,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
+import {
+  ADVERTISEMENT_GCC_COUNTRY_ISOS,
+  getAdvertisementCountryDialCode,
+  getAdvertisementBusinessCategoryLabel,
+  getAdvertisementCountryName,
+  getAdvertisementCountryPhoneLength,
+} from "./advertisementBusiness.constants.js";
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/storage.service.js";
 import { getNextSequence } from "../../shared/counter/counter.service.js";
@@ -49,6 +60,8 @@ const createPaginationResponse = ({ items, page, limit, totalItems }) => {
 const ADVERTISEMENT_TRANSLATION_PATHS = [
   "name",
   "details.businessName",
+  "details.businessCategoryLabelSnapshot",
+  "details.countryNameSnapshot",
   "details.tagline",
   "rejectionReason",
   "rejectionRemark",
@@ -193,6 +206,95 @@ const getAdvertisementPrice = async ({ category, durationDays, userId = null }) 
       ? Number(resolvedSubscription.vatPercentage || 0)
       : 0,
     taxName: resolvedSubscription.taxName || "VAT",
+  };
+};
+
+const resolveAdvertisementPackageForPayload = async ({
+  payload,
+  userId = null,
+  isAdminCreated = false,
+  dealerPlanBenefit = null,
+}) => {
+  const user = userId
+    ? await User.findById(userId).select("countryIso")
+    : null;
+  const packageType = payload.packageType === "BUNDLE" ? "BUNDLE" : "INDIVIDUAL";
+
+  if (isAdminCreated || dealerPlanBenefit) {
+    return {
+      packageType: "INDIVIDUAL",
+      category: payload.category,
+      durationDays: payload.durationDays,
+      paidDurationDaysSnapshot: payload.durationDays,
+      freeAdditionalDaysSnapshot: 0,
+      launchOfferApplied: false,
+      priceSnapshot: { price: 0, currency: "BHD" },
+      originalPriceSnapshot: 0,
+      savingsSnapshot: 0,
+      bundleCode: "",
+      bundleNameSnapshot: "",
+      bundleItemsSnapshot: [],
+    };
+  }
+
+  if (packageType === "BUNDLE") {
+    const bundle = await getAdvertisementBundlePackageService({
+      bundleCode: payload.bundleCode,
+      countryIso: user?.countryIso,
+    });
+    const firstBundleCategory = bundle.items?.[0]?.category || null;
+
+    return {
+      packageType: "BUNDLE",
+      category: firstBundleCategory,
+      durationDays: bundle.baseDurationDays,
+      paidDurationDaysSnapshot: bundle.baseDurationDays,
+      freeAdditionalDaysSnapshot: 0,
+      launchOfferApplied: false,
+      priceSnapshot: {
+        price: bundle.bundlePrice,
+        currency: bundle.currency,
+        vatEnabled: bundle.vatEnabled,
+        vatPercentage: bundle.vatPercentage,
+        taxName: bundle.taxName,
+      },
+      originalPriceSnapshot: bundle.originalPrice,
+      savingsSnapshot: bundle.savings,
+      bundleCode: bundle.code,
+      bundleNameSnapshot: bundle.name,
+      bundleItemsSnapshot: bundle.items.map((item) => ({
+        category: item.category,
+        categoryLabel: item.categoryLabel,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice || 0,
+        lineTotal: item.lineTotal || 0,
+      })),
+    };
+  }
+
+  const priceSnapshot = await getAdvertisementPrice({
+    category: payload.category,
+    durationDays: payload.durationDays,
+    userId,
+  });
+  const offer = await getActiveAdvertisementLaunchOfferService({
+    countryIso: user?.countryIso,
+    durationDays: payload.durationDays,
+  });
+
+  return {
+    packageType: "INDIVIDUAL",
+    category: payload.category,
+    durationDays: payload.durationDays,
+    paidDurationDaysSnapshot: payload.durationDays,
+    freeAdditionalDaysSnapshot: Number(offer?.freeAdditionalDays || 0),
+    launchOfferApplied: Boolean(offer),
+    priceSnapshot,
+    originalPriceSnapshot: priceSnapshot.price,
+    savingsSnapshot: 0,
+    bundleCode: "",
+    bundleNameSnapshot: "",
+    bundleItemsSnapshot: [],
   };
 };
 
@@ -370,6 +472,15 @@ const getDealerPlanAdBenefits = async ({ userId }) => {
 };
 
 const applyDealerPlanBenefitPayment = (advertisement, benefit) => {
+  advertisement.packageType = "INDIVIDUAL";
+  advertisement.bundleCode = "";
+  advertisement.bundleNameSnapshot = "";
+  advertisement.bundleItemsSnapshot = [];
+  advertisement.paidDurationDaysSnapshot = advertisement.durationDays || 0;
+  advertisement.freeAdditionalDaysSnapshot = 0;
+  advertisement.originalPriceSnapshot = 0;
+  advertisement.savingsSnapshot = 0;
+  advertisement.launchOfferApplied = false;
   advertisement.price = 0;
   advertisement.vatRate = 0;
   advertisement.vatAmount = 0;
@@ -408,7 +519,9 @@ const getAdvertisementEndDate = ({ startsAt, durationDays }) => {
 const getAdvertisementEndDateForApproval = async (advertisement) => {
   const durationEndDate = getAdvertisementEndDate({
     startsAt: advertisement.startsAt,
-    durationDays: advertisement.durationDays,
+    durationDays:
+      Number(advertisement.paidDurationDaysSnapshot || advertisement.durationDays || 0) +
+      Number(advertisement.freeAdditionalDaysSnapshot || 0),
   });
 
   if (advertisement.paymentMethod !== "DEALER_PLAN" || !advertisement.dealerSubscription) {
@@ -472,13 +585,98 @@ const normalizePaymentMethod = (method) => {
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
-const applyAdvertisementPayload = (advertisement, payload) => {
+const normalizePhoneNumber = (value = "", countryIso = "") => {
+  const dialCode = getAdvertisementCountryDialCode(countryIso);
+  const maxLength = getAdvertisementCountryPhoneLength(countryIso) || 15;
+  const rawValue = String(value || "").trim();
+  const rawDigits = rawValue.replace(/\D/g, "");
+  const dialDigits = dialCode.replace(/\D/g, "");
+  const localDigits = dialDigits && rawDigits.startsWith(dialDigits)
+    ? rawDigits.slice(dialDigits.length)
+    : rawDigits;
+  const trimmedLocalDigits = localDigits.slice(0, maxLength);
+
+  if (!trimmedLocalDigits) return "";
+  return dialCode ? `${dialCode} ${trimmedLocalDigits}` : trimmedLocalDigits;
+};
+
+const normalizeAdvertisementDetails = (details = {}, options = {}) => {
+  const businessCategoryCode = String(details.businessCategoryCode || "").trim();
+  const countryIso = String(
+    options.accountCountryIso || details.countryIso || "",
+  ).trim().toUpperCase();
+  const callPhone = normalizePhoneNumber(details.callPhone, countryIso);
+  const whatsappPhone = normalizePhoneNumber(details.whatsappPhone, countryIso);
+  const legacyPhones = Array.isArray(details.phones)
+    ? details.phones.map((phone) => String(phone || "").trim()).filter(Boolean)
+    : [];
+
+  return {
+    businessName: String(details.businessName || "").trim(),
+    businessCategoryCode,
+    businessCategoryLabelSnapshot:
+      getAdvertisementBusinessCategoryLabel(businessCategoryCode) ||
+      String(details.businessCategoryLabelSnapshot || "").trim(),
+    countryIso,
+    countryNameSnapshot:
+      getAdvertisementCountryName(countryIso) ||
+      String(details.countryNameSnapshot || "").trim(),
+    callPhone,
+    whatsappPhone,
+    tagline: String(details.tagline || "").trim(),
+    phones: legacyPhones,
+    website: String(details.website || "").trim(),
+    email: String(details.email || "").trim(),
+  };
+};
+
+const validateAdvertisementPhone = (value, countryIso, label) => {
+  const dialCode = getAdvertisementCountryDialCode(countryIso);
+  const expectedLength = getAdvertisementCountryPhoneLength(countryIso);
+  const normalized = normalizePhoneNumber(value, countryIso);
+
+  if (!normalized) {
+    throw ApiError(400, `${label} is required`);
+  }
+
+  if (!dialCode || !expectedLength) {
+    throw ApiError(400, "Business country is required");
+  }
+
+  const match = normalized.match(/^(\+\d{1,4})\s+(\d+)$/);
+
+  if (!match || match[1] !== dialCode) {
+    throw ApiError(400, `${label} must use ${dialCode}`);
+  }
+
+  if (match[2].length !== expectedLength) {
+    throw ApiError(400, `${label} must be ${expectedLength} digits for ${dialCode}`);
+  }
+
+  return normalized;
+};
+
+const getAdvertisementAccountCountryIso = async (userId) => {
+  if (!userId) return "";
+  const user = await User.findById(userId).select("countryIso");
+  return user?.countryIso || "";
+};
+
+const applyAdvertisementPayload = (advertisement, payload, options = {}) => {
   if (payload.name !== undefined) {
     advertisement.name = payload.name?.trim?.() || "";
   }
 
   if (payload.category !== undefined) {
     advertisement.category = payload.category || null;
+  }
+
+  if (payload.packageType !== undefined) {
+    advertisement.packageType = payload.packageType === "BUNDLE" ? "BUNDLE" : "INDIVIDUAL";
+  }
+
+  if (payload.bundleCode !== undefined) {
+    advertisement.bundleCode = payload.bundleCode || "";
   }
 
   if (payload.redirectTo !== undefined) {
@@ -494,13 +692,7 @@ const applyAdvertisementPayload = (advertisement, payload) => {
   }
 
   if (payload.details !== undefined) {
-    advertisement.details = {
-      businessName: payload.details?.businessName || "",
-      tagline: payload.details?.tagline || "",
-      phones: payload.details?.phones || [],
-      website: payload.details?.website || "",
-      email: payload.details?.email || "",
-    };
+    advertisement.details = normalizeAdvertisementDetails(payload.details, options);
   }
 
   if (payload.creatives) {
@@ -512,8 +704,12 @@ const applyAdvertisementPayload = (advertisement, payload) => {
   }
 };
 
-const validateAdvertisementReadyForSubmission = (advertisement) => {
-  if (!advertisement.category) {
+const validateAdvertisementReadyForSubmission = (advertisement, options = {}) => {
+  if (advertisement.packageType === "BUNDLE") {
+    if (!advertisement.bundleCode) {
+      throw ApiError(400, "Advertisement bundle is required");
+    }
+  } else if (!advertisement.category) {
     throw ApiError(400, "Advertisement placement is required");
   }
 
@@ -521,11 +717,36 @@ const validateAdvertisementReadyForSubmission = (advertisement) => {
     throw ApiError(400, "Advertisement name is required");
   }
 
-  if (!advertisement.redirectTo?.trim()) {
-    throw ApiError(400, "Redirect URL is required");
+  const details = normalizeAdvertisementDetails(advertisement.details, options);
+
+  if (!details.businessName) {
+    throw ApiError(400, "Business name is required");
   }
 
-  if (!advertisement.durationDays) {
+  if (!details.businessCategoryCode || !details.businessCategoryLabelSnapshot) {
+    throw ApiError(400, "Business category is required");
+  }
+
+  if (
+    !details.countryIso ||
+    !ADVERTISEMENT_GCC_COUNTRY_ISOS.includes(details.countryIso) ||
+    !details.countryNameSnapshot
+  ) {
+    throw ApiError(400, "Business country is required");
+  }
+
+  details.callPhone = validateAdvertisementPhone(
+    details.callPhone,
+    details.countryIso,
+    "Call phone number",
+  );
+  details.whatsappPhone = validateAdvertisementPhone(
+    details.whatsappPhone,
+    details.countryIso,
+    "WhatsApp number",
+  );
+
+  if (advertisement.packageType !== "BUNDLE" && !advertisement.durationDays) {
     throw ApiError(400, "Advertisement duration is required");
   }
 
@@ -536,12 +757,17 @@ const validateAdvertisementReadyForSubmission = (advertisement) => {
   if (missingDevice) {
     throw ApiError(400, `${missingDevice} creative image is required`);
   }
+
+  advertisement.details = details;
 };
 
 export const createAdvertisementService = async (payload) => {
   const isAdminCreated = Boolean(payload.createdByAdmin);
+  const accountCountryIso = isAdminCreated
+    ? payload.details?.countryIso || ""
+    : await getAdvertisementAccountCountryIso(payload.createdByUser);
   const dealerPlanBenefit =
-    !isAdminCreated && payload.createdByUser
+    !isAdminCreated && payload.createdByUser && payload.packageType !== "BUNDLE"
       ? await getAvailableDealerPlanBenefit({
           userId: payload.createdByUser,
           category: payload.category,
@@ -552,13 +778,26 @@ export const createAdvertisementService = async (payload) => {
     throw ApiError(400, "No included dealer plan advertisement slot is available for this category");
   }
 
-  const priceSnapshot = isAdminCreated || dealerPlanBenefit
-    ? { price: 0, currency: "BHD" }
-    : await getAdvertisementPrice({
-        category: payload.category,
-        durationDays: payload.durationDays,
-        userId: payload.createdByUser,
-      });
+  const packageSnapshot = await resolveAdvertisementPackageForPayload({
+    payload,
+    userId: payload.createdByUser,
+    isAdminCreated,
+    dealerPlanBenefit,
+  });
+
+  if (!isAdminCreated) {
+    validateAdvertisementReadyForSubmission({
+      ...payload,
+      packageType: packageSnapshot.packageType,
+      category: packageSnapshot.category,
+      durationDays: packageSnapshot.durationDays,
+      bundleCode: packageSnapshot.bundleCode,
+      details: payload.details,
+      creatives: payload.creatives,
+    }, { accountCountryIso });
+  }
+
+  const priceSnapshot = packageSnapshot.priceSnapshot;
   const price = priceSnapshot.price;
   const totals = isAdminCreated || dealerPlanBenefit
     ? {
@@ -579,20 +818,23 @@ export const createAdvertisementService = async (payload) => {
         {
           advertisementId,
           name: payload.name.trim(),
-          category: payload.category,
-          redirectTo: payload.redirectTo.trim(),
-          durationDays: payload.durationDays,
+          category: packageSnapshot.category,
+          redirectTo: payload.redirectTo?.trim?.() || "",
+          durationDays: packageSnapshot.durationDays,
+          packageType: packageSnapshot.packageType,
+          bundleCode: packageSnapshot.bundleCode,
+          bundleNameSnapshot: packageSnapshot.bundleNameSnapshot,
+          bundleItemsSnapshot: packageSnapshot.bundleItemsSnapshot,
+          paidDurationDaysSnapshot: packageSnapshot.paidDurationDaysSnapshot,
+          freeAdditionalDaysSnapshot: packageSnapshot.freeAdditionalDaysSnapshot,
+          originalPriceSnapshot: packageSnapshot.originalPriceSnapshot,
+          savingsSnapshot: packageSnapshot.savingsSnapshot,
+          launchOfferApplied: packageSnapshot.launchOfferApplied,
           price,
-          currency: priceSnapshot.currency,
+          currency: priceSnapshot.currency || "BHD",
           ...totals,
           creatives: payload.creatives,
-          details: {
-            businessName: payload.details?.businessName || "",
-            tagline: payload.details?.tagline || "",
-            phones: payload.details?.phones || [],
-            website: payload.details?.website || "",
-            email: payload.details?.email || "",
-          },
+          details: normalizeAdvertisementDetails(payload.details, { accountCountryIso }),
           status: isAdminCreated ? "ACTIVE" : dealerPlanBenefit ? "PENDING" : "DRAFT",
           paymentStatus: isAdminCreated || dealerPlanBenefit ? "PAID" : "PENDING",
           paymentMethod: isAdminCreated
@@ -612,7 +854,7 @@ export const createAdvertisementService = async (payload) => {
           endsAt: isAdminCreated
             ? getAdvertisementEndDate({
                 startsAt,
-                durationDays: payload.durationDays,
+                durationDays: packageSnapshot.durationDays,
               })
             : null,
           createdByAdmin: payload.createdByAdmin,
@@ -647,6 +889,7 @@ export const saveAdvertisementDraftService = async ({
   let advertisement;
   let oldCreatives = null;
   let replacedDevices = [];
+  const accountCountryIso = await getAdvertisementAccountCountryIso(userId);
 
   if (advertisementId) {
     advertisement = await Advertisement.findOne({
@@ -662,7 +905,7 @@ export const saveAdvertisementDraftService = async ({
 
     oldCreatives = advertisement.creatives?.toObject?.() || advertisement.creatives;
     replacedDevices = Object.keys(payload.creatives || {});
-    applyAdvertisementPayload(advertisement, payload);
+    applyAdvertisementPayload(advertisement, payload, { accountCountryIso });
   } else {
     advertisement = new Advertisement({
       advertisementId: await generateAdvertisementId(),
@@ -676,7 +919,7 @@ export const saveAdvertisementDraftService = async ({
       createdByUser: userId,
     });
 
-    applyAdvertisementPayload(advertisement, payload);
+    applyAdvertisementPayload(advertisement, payload, { accountCountryIso });
   }
 
   await advertisement.save();
@@ -712,8 +955,10 @@ export const submitAdvertisementDraftService = async ({
     const oldCreatives = advertisement.creatives?.toObject?.() || advertisement.creatives;
     const replacedDevices = Object.keys(payload.creatives || {});
 
-    applyAdvertisementPayload(advertisement, payload);
-    validateAdvertisementReadyForSubmission(advertisement);
+    const accountCountryIso = await getAdvertisementAccountCountryIso(userId);
+
+    applyAdvertisementPayload(advertisement, payload, { accountCountryIso });
+    validateAdvertisementReadyForSubmission(advertisement, { accountCountryIso });
 
     const dealerPlanBenefit = await getAvailableDealerPlanBenefit({
       userId,
@@ -721,21 +966,39 @@ export const submitAdvertisementDraftService = async ({
       session,
       excludeAdvertisementId: advertisement._id,
     });
+    const usableDealerPlanBenefit =
+      advertisement.packageType === "BUNDLE" ? null : dealerPlanBenefit;
 
-    if (payload.useDealerPlanBenefit && !dealerPlanBenefit) {
+    if (payload.useDealerPlanBenefit && !usableDealerPlanBenefit) {
       throw ApiError(400, "No included dealer plan advertisement slot is available for this category");
     }
 
-    if (dealerPlanBenefit) {
-      applyDealerPlanBenefitPayment(advertisement, dealerPlanBenefit);
+    if (usableDealerPlanBenefit) {
+      applyDealerPlanBenefitPayment(advertisement, usableDealerPlanBenefit);
     } else {
-      const priceSnapshot = await getAdvertisementPrice({
-        category: advertisement.category,
-        durationDays: advertisement.durationDays,
+      const packageSnapshot = await resolveAdvertisementPackageForPayload({
+        payload: {
+          packageType: advertisement.packageType,
+          bundleCode: advertisement.bundleCode,
+          category: advertisement.category,
+          durationDays: advertisement.durationDays,
+        },
         userId,
       });
+      const priceSnapshot = packageSnapshot.priceSnapshot;
+      advertisement.packageType = packageSnapshot.packageType;
+      advertisement.category = packageSnapshot.category;
+      advertisement.durationDays = packageSnapshot.durationDays;
+      advertisement.bundleCode = packageSnapshot.bundleCode;
+      advertisement.bundleNameSnapshot = packageSnapshot.bundleNameSnapshot;
+      advertisement.bundleItemsSnapshot = packageSnapshot.bundleItemsSnapshot;
+      advertisement.paidDurationDaysSnapshot = packageSnapshot.paidDurationDaysSnapshot;
+      advertisement.freeAdditionalDaysSnapshot = packageSnapshot.freeAdditionalDaysSnapshot;
+      advertisement.originalPriceSnapshot = packageSnapshot.originalPriceSnapshot;
+      advertisement.savingsSnapshot = packageSnapshot.savingsSnapshot;
+      advertisement.launchOfferApplied = packageSnapshot.launchOfferApplied;
       advertisement.price = priceSnapshot.price;
-      advertisement.currency = priceSnapshot.currency;
+      advertisement.currency = priceSnapshot.currency || "BHD";
       Object.assign(advertisement, calculateAdvertisementTotals(advertisement.price, priceSnapshot));
       advertisement.status = "DRAFT";
       advertisement.paymentStatus = "PENDING";
@@ -752,7 +1015,7 @@ export const submitAdvertisementDraftService = async ({
       advertisement.endsAt = null;
     }
 
-    advertisement.currentStep = 7;
+    advertisement.currentStep = 6;
 
     await advertisement.save({ session });
     await session.commitTransaction();
@@ -858,6 +1121,14 @@ export const getAdvertisementsService = async (query) => {
               name: 1,
               category: 1,
               durationDays: 1,
+              packageType: 1,
+              bundleCode: 1,
+              bundleNameSnapshot: 1,
+              paidDurationDaysSnapshot: 1,
+              freeAdditionalDaysSnapshot: 1,
+              originalPriceSnapshot: 1,
+              savingsSnapshot: 1,
+              launchOfferApplied: 1,
               price: 1,
               currency: 1,
               taxName: 1,
@@ -870,8 +1141,19 @@ export const getAdvertisementsService = async (query) => {
               createdAt: 1,
               createdByUser: 1,
               createdByAdmin: 1,
+              viewCount: 1,
+              clickCount: 1,
+              callClickCount: 1,
+              whatsappClickCount: 1,
+              redirectClickCount: 1,
               details: {
                 businessName: "$details.businessName",
+                businessCategoryCode: "$details.businessCategoryCode",
+                businessCategoryLabelSnapshot: "$details.businessCategoryLabelSnapshot",
+                countryIso: "$details.countryIso",
+                countryNameSnapshot: "$details.countryNameSnapshot",
+                callPhone: "$details.callPhone",
+                whatsappPhone: "$details.whatsappPhone",
               },
             },
           },
@@ -1001,6 +1283,15 @@ export const getUserAdvertisementsService = async ({
               redirectTo: 1,
               creatives: 1,
               durationDays: 1,
+              packageType: 1,
+              bundleCode: 1,
+              bundleNameSnapshot: 1,
+              bundleItemsSnapshot: 1,
+              paidDurationDaysSnapshot: 1,
+              freeAdditionalDaysSnapshot: 1,
+              originalPriceSnapshot: 1,
+              savingsSnapshot: 1,
+              launchOfferApplied: 1,
               price: 1,
               currency: 1,
               taxName: 1,
@@ -1015,10 +1306,19 @@ export const getUserAdvertisementsService = async ({
               endsAt: 1,
               viewCount: 1,
               clickCount: 1,
+              callClickCount: 1,
+              whatsappClickCount: 1,
+              redirectClickCount: 1,
               rejectionReason: 1,
               rejectionRemark: 1,
               details: {
                 businessName: "$details.businessName",
+                businessCategoryCode: "$details.businessCategoryCode",
+                businessCategoryLabelSnapshot: "$details.businessCategoryLabelSnapshot",
+                countryIso: "$details.countryIso",
+                countryNameSnapshot: "$details.countryNameSnapshot",
+                callPhone: "$details.callPhone",
+                whatsappPhone: "$details.whatsappPhone",
                 tagline: "$details.tagline",
                 phones: "$details.phones",
                 website: "$details.website",
@@ -1092,6 +1392,10 @@ export const getDealerAdvertisementSummaryService = async ({ userId }) => {
       pendingCampaigns: ads.filter((ad) => ad.status === "PENDING").length,
       draftCampaigns: ads.filter((ad) => ad.status === "DRAFT").length,
       totalViews: ads.reduce((sum, ad) => sum + Number(ad.viewCount || 0), 0),
+      totalClicks: ads.reduce((sum, ad) => sum + Number(ad.clickCount || 0), 0),
+      totalCallClicks: ads.reduce((sum, ad) => sum + Number(ad.callClickCount || 0), 0),
+      totalWhatsappClicks: ads.reduce((sum, ad) => sum + Number(ad.whatsappClickCount || 0), 0),
+      totalRedirectClicks: ads.reduce((sum, ad) => sum + Number(ad.redirectClickCount || 0), 0),
       totalSpent: ads
         .filter((ad) => ad.status !== "DRAFT")
         .reduce((sum, ad) => sum + Number(ad.totalAmount || ad.price || 0), 0),
@@ -1181,6 +1485,58 @@ export const incrementAdvertisementViewService = async (advertisementId) => {
   };
 };
 
+export const incrementAdvertisementClickService = async ({
+  advertisementId,
+  action,
+}) => {
+  const normalizedAction = String(action || "").trim().toUpperCase();
+  const actionCountFieldMap = {
+    CALL: "callClickCount",
+    WHATSAPP: "whatsappClickCount",
+    REDIRECT: "redirectClickCount",
+  };
+  const actionCountField = actionCountFieldMap[normalizedAction];
+
+  if (!actionCountField) {
+    throw ApiError(400, "Advertisement click action is invalid");
+  }
+
+  const advertisement = await Advertisement.findOneAndUpdate(
+    {
+      _id: advertisementId,
+      isDeleted: false,
+      status: "ACTIVE",
+    },
+    {
+      $inc: {
+        clickCount: 1,
+        [actionCountField]: 1,
+      },
+    },
+    {
+      new: true,
+    },
+  ).lean();
+
+  if (!advertisement) {
+    throw ApiError(404, "Active advertisement not found");
+  }
+
+  const viewCount = Number(advertisement.viewCount || 0);
+  const clickCount = Number(advertisement.clickCount || 0);
+
+  return {
+    id: advertisement._id,
+    action: normalizedAction,
+    viewCount,
+    clickCount,
+    callClickCount: advertisement.callClickCount,
+    whatsappClickCount: advertisement.whatsappClickCount,
+    redirectClickCount: advertisement.redirectClickCount,
+    ctr: viewCount > 0 ? Number(((clickCount / viewCount) * 100).toFixed(2)) : 0,
+  };
+};
+
 export const updateAdvertisementService = async (
   advertisementId,
   payload,
@@ -1237,13 +1593,7 @@ export const updateAdvertisementService = async (
   }
 
   if (payload.details !== undefined) {
-    advertisement.details = {
-      businessName: payload.details?.businessName || "",
-      tagline: payload.details?.tagline || "",
-      phones: payload.details?.phones || [],
-      website: payload.details?.website || "",
-      email: payload.details?.email || "",
-    };
+    advertisement.details = normalizeAdvertisementDetails(payload.details);
   }
 
   if (payload.creatives) {

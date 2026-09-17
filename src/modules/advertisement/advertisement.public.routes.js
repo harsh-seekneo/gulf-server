@@ -9,12 +9,14 @@ import {
   getPublicAdvertisements,
   getUserAdvertisementById,
   getUserAdvertisements,
+  incrementAdvertisementClick,
   incrementAdvertisementView,
   saveAdvertisementDraft,
   submitAdvertisementDraft,
 } from "./advertisement.controller.js";
 import {
   advertisementIdParamSchema,
+  advertisementClickSchema,
   createAdvertisementSchema,
   publicAdvertisementListQuerySchema,
   saveAdvertisementDraftSchema,
@@ -93,6 +95,13 @@ router.post(
   "/:advertisementId/view",
   validateRequest(advertisementIdParamSchema, "params"),
   incrementAdvertisementView,
+);
+
+router.post(
+  "/:advertisementId/click",
+  validateRequest(advertisementIdParamSchema, "params"),
+  validateRequest(advertisementClickSchema, "body"),
+  incrementAdvertisementClick,
 );
 
 export default router;

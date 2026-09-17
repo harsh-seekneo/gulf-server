@@ -292,6 +292,46 @@ const buildUserSubscriptionPayload = ({
   status: "ACTIVE",
 });
 
+const normalizeObjectIdStrings = (values = []) =>
+  Array.from(
+    new Set(
+      (Array.isArray(values) ? values : [])
+        .map((value) => String(value || "").trim())
+        .filter((value) => mongoose.Types.ObjectId.isValid(value)),
+    ),
+  );
+
+const attachBulkDraftsToSubscription = async ({
+  userId,
+  planId,
+  subscriptionId,
+  draftListingIds = [],
+  session = null,
+}) => {
+  const normalizedDraftIds = normalizeObjectIdStrings(draftListingIds);
+
+  if (!normalizedDraftIds.length) {
+    return { matchedCount: 0, modifiedCount: 0 };
+  }
+
+  return VehicleListing.updateMany(
+    {
+      _id: { $in: normalizedDraftIds },
+      owner: userId,
+      subscriptionUsed: planId,
+      isBulkListing: true,
+      status: "DRAFT",
+      isDeleted: false,
+    },
+    {
+      $set: {
+        subscriptionUsed: subscriptionId,
+      },
+    },
+    { session },
+  );
+};
+
 const buildListingPlanPurchasePayload = ({
   userId,
   listingId,
@@ -1206,6 +1246,14 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
       { session },
     );
 
+    await attachBulkDraftsToSubscription({
+      userId: lockedIntent.user,
+      planId: resolvedPlan._id,
+      subscriptionId: subscription._id,
+      draftListingIds: lockedIntent.metadata?.bulkDraftListingIds,
+      session,
+    });
+
     if (resolvedBundledAddOnPlans.length) {
       await UserSubscription.create(
         resolvedBundledAddOnPlans.map((addOnPlan) =>
@@ -1708,7 +1756,11 @@ export const initiateAdvertisementPaymentService = async ({
           metadata: {
             advertisementId: advertisement.advertisementId,
             category: advertisement.category,
+            packageType: advertisement.packageType,
+            bundleCode: advertisement.bundleCode,
             durationDays: advertisement.durationDays,
+            paidDurationDays: advertisement.paidDurationDaysSnapshot,
+            freeAdditionalDays: advertisement.freeAdditionalDaysSnapshot,
             walletSourceAllocations: walletHold?.sourceAllocations || [],
           },
         },
@@ -1936,6 +1988,7 @@ export const initiateUserSubscriptionPaymentService = async ({
   listingId = null,
   useWalletBalance = false,
   addOnPlanIds = [],
+  bulkDraftListingIds = [],
 }) => {
   const plan = await SubscriptionPlan.findById(planId);
 
@@ -2089,6 +2142,15 @@ export const initiateUserSubscriptionPaymentService = async ({
         ],
         { session },
       );
+
+      await attachBulkDraftsToSubscription({
+        userId,
+        planId: resolvedPlan._id,
+        subscriptionId: subscription._id,
+        draftListingIds: bulkDraftListingIds,
+        session,
+      });
+
       await session.commitTransaction();
 
       dispatchPaymentNotification(
@@ -2125,6 +2187,7 @@ export const initiateUserSubscriptionPaymentService = async ({
       coreAmount: corePrice,
       addOnPlanIds: resolvedBundledAddOnPlans.map((addOnPlan) => String(addOnPlan._id)),
       addOnAmount,
+      bulkDraftListingIds: normalizeObjectIdStrings(bulkDraftListingIds),
     },
     currency: resolvedPlan.currency,
     user,

@@ -22,6 +22,14 @@ export const purchasePlanSchema = Joi.object({
       }),
     )
     .default([]),
+  bulkDraftListingIds: Joi.array()
+    .items(
+      Joi.string().hex().length(24).messages({
+        "string.hex": "Invalid bulk draft listing id",
+        "string.length": "Invalid bulk draft listing id",
+      }),
+    )
+    .default([]),
 });
 
 export const checkActiveSubscriptionQuerySchema = Joi.object({

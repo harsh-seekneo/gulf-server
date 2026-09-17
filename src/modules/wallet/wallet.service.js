@@ -1068,6 +1068,7 @@ export const holdWalletForPaymentService = async ({
   userId,
   amount,
   currency = getWalletCurrency(),
+  requireRefundSourceAllocation = false,
   session = null,
 }) => {
   const holdAmount = roundMoney(amount);
@@ -1085,12 +1086,14 @@ export const holdWalletForPaymentService = async ({
     throw ApiError(400, "Insufficient wallet balance");
   }
 
-  const sourceAllocations = await allocateWalletRefundSourcesForHold({
-    userId,
-    amount: holdAmount,
-    currency: walletCurrency,
-    session,
-  });
+  const sourceAllocations = requireRefundSourceAllocation
+    ? await allocateWalletRefundSourcesForHold({
+        userId,
+        amount: holdAmount,
+        currency: walletCurrency,
+        session,
+      })
+    : [];
 
   wallet.balance = roundMoney(wallet.balance - holdAmount);
   wallet.holdBalance = roundMoney(wallet.holdBalance + holdAmount);

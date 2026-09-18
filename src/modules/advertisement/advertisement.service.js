@@ -22,6 +22,7 @@ import {
   getAdvertisementCountryName,
   getAdvertisementCountryPhoneLength,
 } from "./advertisementBusiness.constants.js";
+import { getDealerProfileMasterOptionsService } from "../catalog/dealerProfileMaster.service.js";
 import ApiError from "../../utils/ApiError.js";
 import { deleteFile } from "../../utils/storage.service.js";
 import { getNextSequence } from "../../shared/counter/counter.service.js";
@@ -40,6 +41,12 @@ import { translateDocuments } from "../translation/translation.service.js";
 const escapeRegex = (value = "") => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 };
+
+const parseCsv = (value = "") =>
+  String(value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 
 const createPaginationResponse = ({ items, page, limit, totalItems }) => {
   const totalPages = Math.ceil(totalItems / limit);
@@ -615,8 +622,8 @@ const normalizeAdvertisementDetails = (details = {}, options = {}) => {
     businessName: String(details.businessName || "").trim(),
     businessCategoryCode,
     businessCategoryLabelSnapshot:
-      getAdvertisementBusinessCategoryLabel(businessCategoryCode) ||
-      String(details.businessCategoryLabelSnapshot || "").trim(),
+      String(details.businessCategoryLabelSnapshot || "").trim() ||
+      getAdvertisementBusinessCategoryLabel(businessCategoryCode),
     countryIso,
     countryNameSnapshot:
       getAdvertisementCountryName(countryIso) ||
@@ -627,6 +634,35 @@ const normalizeAdvertisementDetails = (details = {}, options = {}) => {
     phones: legacyPhones,
     website: String(details.website || "").trim(),
     email: String(details.email || "").trim(),
+  };
+};
+
+const normalizeAdvertisementDetailsWithMaster = async (details = {}, options = {}) => {
+  const normalizedDetails = normalizeAdvertisementDetails(details, options);
+  const businessCategoryCode = normalizedDetails.businessCategoryCode;
+
+  if (!businessCategoryCode) {
+    return normalizedDetails;
+  }
+
+  const businessCategories = await getDealerProfileMasterOptionsService({
+    key: "businessCategory",
+    isActive: true,
+  });
+  const businessCategory = businessCategories.find(
+    (option) => String(option.value) === businessCategoryCode,
+  );
+
+  if (!businessCategory) {
+    throw ApiError(400, "Invalid business category");
+  }
+
+  return {
+    ...normalizedDetails,
+    businessCategoryLabelSnapshot:
+      businessCategory.label ||
+      getAdvertisementBusinessCategoryLabel(businessCategoryCode) ||
+      normalizedDetails.businessCategoryLabelSnapshot,
   };
 };
 
@@ -766,6 +802,9 @@ export const createAdvertisementService = async (payload) => {
   const accountCountryIso = isAdminCreated
     ? payload.details?.countryIso || ""
     : await getAdvertisementAccountCountryIso(payload.createdByUser);
+  payload.details = await normalizeAdvertisementDetailsWithMaster(payload.details, {
+    accountCountryIso,
+  });
   const dealerPlanBenefit =
     !isAdminCreated && payload.createdByUser && payload.packageType !== "BUNDLE"
       ? await getAvailableDealerPlanBenefit({
@@ -834,7 +873,7 @@ export const createAdvertisementService = async (payload) => {
           currency: priceSnapshot.currency || "BHD",
           ...totals,
           creatives: payload.creatives,
-          details: normalizeAdvertisementDetails(payload.details, { accountCountryIso }),
+          details: payload.details,
           status: isAdminCreated ? "ACTIVE" : dealerPlanBenefit ? "PENDING" : "DRAFT",
           paymentStatus: isAdminCreated || dealerPlanBenefit ? "PAID" : "PENDING",
           paymentMethod: isAdminCreated
@@ -905,6 +944,11 @@ export const saveAdvertisementDraftService = async ({
 
     oldCreatives = advertisement.creatives?.toObject?.() || advertisement.creatives;
     replacedDevices = Object.keys(payload.creatives || {});
+    if (payload.details !== undefined) {
+      payload.details = await normalizeAdvertisementDetailsWithMaster(payload.details, {
+        accountCountryIso,
+      });
+    }
     applyAdvertisementPayload(advertisement, payload, { accountCountryIso });
   } else {
     advertisement = new Advertisement({
@@ -919,6 +963,11 @@ export const saveAdvertisementDraftService = async ({
       createdByUser: userId,
     });
 
+    if (payload.details !== undefined) {
+      payload.details = await normalizeAdvertisementDetailsWithMaster(payload.details, {
+        accountCountryIso,
+      });
+    }
     applyAdvertisementPayload(advertisement, payload, { accountCountryIso });
   }
 
@@ -957,6 +1006,11 @@ export const submitAdvertisementDraftService = async ({
 
     const accountCountryIso = await getAdvertisementAccountCountryIso(userId);
 
+    if (payload.details !== undefined) {
+      payload.details = await normalizeAdvertisementDetailsWithMaster(payload.details, {
+        accountCountryIso,
+      });
+    }
     applyAdvertisementPayload(advertisement, payload, { accountCountryIso });
     validateAdvertisementReadyForSubmission(advertisement, { accountCountryIso });
 
@@ -1178,6 +1232,7 @@ export const getPublicAdvertisementsService = async (query = {}, language = "en"
   const limit = Number(query.limit || 10);
   const skip = (page - 1) * limit;
   const now = new Date();
+  const countryIso = String(query.countryIso || query.country || "").trim().toUpperCase();
 
   const filter = {
     isDeleted: false,
@@ -1198,16 +1253,77 @@ export const getPublicAdvertisementsService = async (query = {}, language = "en"
     ],
   };
 
-  if (query.category) {
-    filter.category = query.category;
+  const categoryValues = parseCsv(query.category);
+  if (categoryValues.length === 1) {
+    filter.category = categoryValues[0];
+  } else if (categoryValues.length > 1) {
+    filter.category = { $in: categoryValues };
+  }
+
+  const businessCategoryValues = parseCsv(query.businessCategoryCode);
+  if (businessCategoryValues.length === 1) {
+    filter["details.businessCategoryCode"] = businessCategoryValues[0];
+  } else if (businessCategoryValues.length > 1) {
+    filter["details.businessCategoryCode"] = { $in: businessCategoryValues };
+  }
+
+  if (query.search) {
+    const searchRegex = {
+      $regex: escapeRegex(String(query.search).trim()),
+      $options: "i",
+    };
+
+    filter.$or = [
+      { name: searchRegex },
+      { advertisementId: searchRegex },
+      { "details.businessName": searchRegex },
+      { "details.businessCategoryLabelSnapshot": searchRegex },
+      { "details.tagline": searchRegex },
+      { "details.countryNameSnapshot": searchRegex },
+    ];
   }
 
   const itemStages = query.random
     ? [{ $sample: { size: limit } }]
     : [{ $sort: { createdAt: -1 } }, { $skip: skip }, { $limit: limit }];
+  const countryMatchStages = countryIso
+    ? [
+        {
+          $lookup: {
+            from: User.collection.name,
+            localField: "createdByUser",
+            foreignField: "_id",
+            as: "createdByUserCountry",
+            pipeline: [{ $project: { countryIso: 1 } }],
+          },
+        },
+        { $unwind: { path: "$createdByUserCountry", preserveNullAndEmptyArrays: true } },
+        {
+          $match: {
+            $or: [
+              { "details.countryIso": countryIso },
+              {
+                $and: [
+                  {
+                    $or: [
+                      { "details.countryIso": { $exists: false } },
+                      { "details.countryIso": null },
+                      { "details.countryIso": "" },
+                    ],
+                  },
+                  { "createdByUserCountry.countryIso": countryIso },
+                ],
+              },
+            ],
+          },
+        },
+        { $project: { createdByUserCountry: 0 } },
+      ]
+    : [];
 
   const [result = {}] = await Advertisement.aggregate([
     { $match: filter },
+    ...countryMatchStages,
     {
       $facet: {
         metadata: [{ $count: "total" }],
@@ -1593,7 +1709,7 @@ export const updateAdvertisementService = async (
   }
 
   if (payload.details !== undefined) {
-    advertisement.details = normalizeAdvertisementDetails(payload.details);
+    advertisement.details = await normalizeAdvertisementDetailsWithMaster(payload.details);
   }
 
   if (payload.creatives) {

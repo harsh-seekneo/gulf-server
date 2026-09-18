@@ -3192,6 +3192,7 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
   const limit = Math.min(Math.max(Number(query.limit) || 4, 1), 48);
   const skip = (page - 1) * limit;
   const search = query.q?.trim();
+  const businessCategoryValues = parseCsv(query.businessCategory);
   const featuredOnly =
     query.featuredOnly === true || String(query.featuredOnly || "").toLowerCase() === "true";
   const selectedCountryFilter = getSelectedCountryFilter(query);
@@ -3251,6 +3252,12 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
       { "location.city": searchRegex },
       { "location.country": searchRegex },
     ];
+  }
+
+  if (businessCategoryValues.length === 1) {
+    dealerMatch["business.category"] = businessCategoryValues[0];
+  } else if (businessCategoryValues.length > 1) {
+    dealerMatch["business.category"] = { $in: businessCategoryValues };
   }
 
   const pipeline = [

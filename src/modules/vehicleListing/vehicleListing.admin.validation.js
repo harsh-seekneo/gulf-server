@@ -151,6 +151,8 @@ export const createListingByAdminSchema = Joi.object({
     transmission: Joi.string().trim().allow("", null),
     engineCapacity: Joi.string().trim().allow("", null),
     mileage: Joi.number().min(0).allow(null),
+    mileageNotApplicable: Joi.boolean(),
+    caravanTypeOther: Joi.string().trim().max(100).allow("", null),
     exteriorColor: Joi.string().trim().allow("", null),
     interiorColor: Joi.string().trim().allow("", null),
     vinNumber: Joi.string().trim().uppercase().length(17).allow("", null),

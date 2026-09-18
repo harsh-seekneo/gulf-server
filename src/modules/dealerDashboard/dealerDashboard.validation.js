@@ -120,10 +120,12 @@ export const step4Schema = Joi.object({
     "any.only": "Invalid transmission type",
   }),
   engineCapacity: Joi.string().trim().max(20).allow("", null),
-  mileage: Joi.number().integer().min(0).max(2000000).messages({
+  mileage: Joi.number().integer().min(0).max(2000000).allow(null).messages({
     "number.min": "Mileage cannot be negative",
     "number.max": "Mileage value seems too high",
   }),
+  mileageNotApplicable: Joi.boolean(),
+  caravanTypeOther: Joi.string().trim().max(100).allow("", null),
   exteriorColor: Joi.string().trim().allow("", null),
   interiorColor: Joi.string().trim().allow("", null),
   vinNumber: Joi.string().trim().uppercase().length(17).allow("", null).messages({

@@ -226,10 +226,12 @@ export const step4Schema = Joi.object({
   fuelType: Joi.string().trim().allow("", null),
   transmission: Joi.string().trim().allow("", null),
   engineCapacity: Joi.string().trim().max(20).allow("", null),
-  mileage: Joi.number().integer().min(0).max(2000000).messages({
+  mileage: Joi.number().integer().min(0).max(2000000).allow(null).messages({
     "number.min": "Mileage cannot be negative",
     "number.max": "Mileage value seems too high",
   }),
+  mileageNotApplicable: Joi.boolean(),
+  caravanTypeOther: Joi.string().trim().max(100).allow("", null),
   exteriorColor: Joi.string().trim().allow("", null),
   interiorColor: Joi.string().trim().allow("", null),
   vinNumber: Joi.string().trim().uppercase().length(17).allow("", null).messages({
@@ -440,6 +442,7 @@ export const featuredDealersQuerySchema = Joi.object({
   city: Joi.string().trim().max(120).allow("").default(""),
   lang: Joi.string().valid("en", "ar").optional(),
   featuredOnly: Joi.boolean().truthy("true").falsy("false").default(false),
+  businessCategory: Joi.string().trim().max(1000).allow("").default(""),
   country: Joi.string().trim().max(120).allow("").default(""),
   selectedCountry: Joi.string().trim().max(120).allow("").default(""),
   countryName: Joi.string().trim().max(120).allow("").default(""),

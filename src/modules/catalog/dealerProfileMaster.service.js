@@ -1,4 +1,5 @@
 import ApiError from "../../utils/ApiError.js";
+import { ADVERTISEMENT_BUSINESS_CATEGORIES } from "../advertisement/advertisementBusiness.constants.js";
 import DealerProfileMaster from "./models/dealerProfileMaster.model.js";
 
 const defaultDealerProfileMasters = [
@@ -6,18 +7,7 @@ const defaultDealerProfileMasters = [
     key: "businessCategory",
     label: "Business Category",
     isRequired: true,
-    options: [
-      "Showroom",
-      "Dealership",
-      "Rental Company",
-      "Garage",
-      "Accessory Dealer",
-      "Spare Parts Dealer",
-      "Service Provider",
-      "Commercial Vehicle Dealer",
-      "Heavy Equipment Dealer",
-      "Insurance",
-    ],
+    options: ADVERTISEMENT_BUSINESS_CATEGORIES,
   },
   {
     key: "businessType",
@@ -73,9 +63,9 @@ const buildDefaultMasterPayload = (master) => ({
   ...master,
   isActive: true,
   options: normalizeOptions(
-    master.options.map((label) => ({
-      label,
-      value: label,
+    master.options.map((option) => ({
+      label: option.label || option,
+      value: option.code || option.value || option.label || option,
       isActive: true,
     })),
   ),

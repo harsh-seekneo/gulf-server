@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 import mongoose from "mongoose";
 
 import connectDB from "../config/database.js";
+import { ADVERTISEMENT_BUSINESS_CATEGORIES } from "../modules/advertisement/advertisementBusiness.constants.js";
 import DealerProfileMaster from "../modules/catalog/models/dealerProfileMaster.model.js";
 
 dotenv.config();
@@ -13,18 +14,7 @@ const masters = [
     key: "businessCategory",
     label: "Business Category",
     isRequired: true,
-    options: [
-      "Showroom",
-      "Dealership",
-      "Rental Company",
-      "Garage",
-      "Accessory Dealer",
-      "Spare Parts Dealer",
-      "Service Provider",
-      "Commercial Vehicle Dealer",
-      "Heavy Equipment Dealer",
-      "Insurance",
-    ],
+    options: ADVERTISEMENT_BUSINESS_CATEGORIES,
   },
   {
     key: "businessType",
@@ -39,9 +29,9 @@ const masters = [
 ];
 
 const toOptions = (options) =>
-  options.map((label) => ({
-    label,
-    value: label,
+  options.map((option) => ({
+    label: option.label || option,
+    value: option.code || option.value || option.label || option,
     isActive: true,
   }));
 

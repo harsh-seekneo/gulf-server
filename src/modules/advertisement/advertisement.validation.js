@@ -8,7 +8,6 @@ import {
   ADVERTISEMENT_BUNDLE_CODES,
 } from "../advertisementPromotion/advertisementPromotion.defaults.js";
 import {
-  ADVERTISEMENT_BUSINESS_CATEGORY_CODES,
   ADVERTISEMENT_GCC_COUNTRY_ISOS,
 } from "./advertisementBusiness.constants.js";
 
@@ -28,6 +27,23 @@ const packageTypeSchema = Joi.string()
   .valid("INDIVIDUAL", "BUNDLE")
   .default("INDIVIDUAL");
 
+const csvAdvertisementCategoriesSchema = Joi.string()
+  .trim()
+  .allow("", null)
+  .custom((value, helpers) => {
+    if (!value) return value;
+
+    const categories = String(value)
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const hasInvalidCategory = categories.some(
+      (category) => !ADVERTISEMENT_CATEGORIES.includes(category),
+    );
+
+    return hasInvalidCategory ? helpers.error("any.only") : value;
+  }, "advertisement category csv validation");
+
 // `details` arrives as a JSON string over multipart/form-data, so parse
 // it first, then validate its shape. Falls back to {} when not sent.
 const advertisementDetailsSchema = Joi.alternatives()
@@ -36,7 +52,6 @@ const advertisementDetailsSchema = Joi.alternatives()
       businessName: Joi.string().trim().max(120).allow("", null).default(""),
       businessCategoryCode: Joi.string()
         .trim()
-        .valid(...ADVERTISEMENT_BUSINESS_CATEGORY_CODES)
         .allow("", null)
         .default(""),
       businessCategoryLabelSnapshot: Joi.string().trim().max(120).allow("", null).default(""),
@@ -104,9 +119,11 @@ export const publicAdvertisementListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(20).default(10),
   lang: Joi.string().valid("en", "ar").optional(),
-  category: Joi.string()
-    .valid(...ADVERTISEMENT_CATEGORIES)
-    .allow("", null),
+  category: csvAdvertisementCategoriesSchema,
+  countryIso: Joi.string().trim().uppercase().length(2).allow("", null),
+  country: Joi.string().trim().uppercase().length(2).allow("", null),
+  search: Joi.string().trim().max(120).allow("", null).default(""),
+  businessCategoryCode: Joi.string().trim().max(1000).allow("", null).default(""),
   random: Joi.boolean().truthy("true").falsy("false").default(false),
   status: Joi.any().forbidden().messages({
     "any.unknown": "Public advertisements always use ACTIVE status",

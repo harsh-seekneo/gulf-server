@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 
 import ApiError from "../../utils/ApiError.js";
 import Advertisement from "../advertisement/advertisement.model.js";
+import { ensureBundleAdvertisementSlotsService } from "../advertisement/advertisement.service.js";
 import Dealer from "../dealer/dealer.model.js";
 import { generateDealerApplicationId } from "../dealer/dealerApplicationId.service.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
@@ -587,12 +588,13 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
           userId: lockedIntent.user,
           amount: lockedIntent.walletAmount,
           type: "PAYMENT",
-          referenceModel: "Advertisement",
-          referenceId: advertisement._id,
+          referenceModel: "PaymentIntent",
+          referenceId: lockedIntent._id,
           description: `Advertisement payment for ${advertisement.advertisementId}`,
           metadata: {
             paymentIntent: lockedIntent.publicId,
             tapChargeId: charge.id,
+            advertisementObjectId: String(advertisement._id),
             advertisementId: advertisement.advertisementId,
             totalAmount: lockedIntent.amount,
             walletAmountUsed: lockedIntent.walletAmount,
@@ -606,8 +608,11 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
         lockedIntent.walletTransaction = walletPayment?.transaction?._id || null;
       }
 
+      const isBundleParentAdvertisement =
+        advertisement.packageType === "BUNDLE" && !advertisement.bundleParentAdvertisement;
+
       advertisement.paymentStatus = "PAID";
-      advertisement.status = "PENDING";
+      advertisement.status = isBundleParentAdvertisement ? "DRAFT" : "PENDING";
       advertisement.paymentMethod =
         lockedIntent.walletAmount > 0 && lockedIntent.onlineAmount > 0
           ? "MIXED"
@@ -634,6 +639,19 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
       lockedIntent.failureReason = "";
 
       await advertisement.save({ session });
+
+      let notificationAdvertisement = advertisement;
+
+      if (isBundleParentAdvertisement) {
+        const bundleSlots = await ensureBundleAdvertisementSlotsService({
+          parentAdvertisement: advertisement,
+          session,
+          submitFirstSlot: false,
+        });
+        notificationAdvertisement =
+          bundleSlots.find((slot) => slot.status === "PENDING") || bundleSlots[0] || advertisement;
+      }
+
       await lockedIntent.save({ session });
       await session.commitTransaction();
 
@@ -643,9 +661,9 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
             userId: lockedIntent.user,
             status: "SUCCESSFUL",
             purpose: lockedIntent.purpose,
-            targetId: advertisement._id,
+            targetId: notificationAdvertisement._id,
             amount: lockedIntent.amount,
-            link: `/profile/advertisements/${advertisement._id}`,
+            link: `/profile/advertisements/${notificationAdvertisement._id}`,
           }),
         "notification:payments:advertisement-success"
       );
@@ -653,7 +671,7 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
       dispatchPaymentNotification(
         () =>
           sendAdvertisementSubmittedNotification({
-            advertisementId: advertisement._id,
+            advertisementId: notificationAdvertisement._id,
           }),
         "notification:advertisements:submitted"
       );
@@ -720,11 +738,12 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
       userId: paymentIntent.user,
       amount: paymentIntent.walletAmount,
       type: "PAYMENT",
-      referenceModel: "Advertisement",
-      referenceId: advertisement._id,
+      referenceModel: "PaymentIntent",
+      referenceId: paymentIntent._id,
       description: `Advertisement payment for ${advertisement.advertisementId}`,
       metadata: {
         paymentIntent: paymentIntent.publicId,
+        advertisementObjectId: String(advertisement._id),
         advertisementId: advertisement.advertisementId,
         totalAmount: paymentIntent.amount,
         walletSourceAllocations:
@@ -733,8 +752,11 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
       session,
     });
 
+    const isBundleParentAdvertisement =
+      advertisement.packageType === "BUNDLE" && !advertisement.bundleParentAdvertisement;
+
     advertisement.paymentStatus = "PAID";
-    advertisement.status = "PENDING";
+    advertisement.status = isBundleParentAdvertisement ? "DRAFT" : "PENDING";
     advertisement.paymentMethod = "WALLET";
     advertisement.walletAmountUsed = paymentIntent.walletAmount;
     advertisement.onlineAmountPaid = 0;
@@ -752,6 +774,19 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
     paymentIntent.paidAt = advertisement.paidAt;
 
     await advertisement.save({ session });
+
+    let notificationAdvertisement = advertisement;
+
+    if (isBundleParentAdvertisement) {
+      const bundleSlots = await ensureBundleAdvertisementSlotsService({
+        parentAdvertisement: advertisement,
+        session,
+        submitFirstSlot: false,
+      });
+      notificationAdvertisement =
+        bundleSlots.find((slot) => slot.status === "PENDING") || bundleSlots[0] || advertisement;
+    }
+
     await paymentIntent.save({ session });
     await session.commitTransaction();
 
@@ -761,9 +796,9 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
           userId: paymentIntent.user,
           status: "SUCCESSFUL",
           purpose: paymentIntent.purpose,
-          targetId: advertisement._id,
+          targetId: notificationAdvertisement._id,
           amount: paymentIntent.amount,
-          link: `/profile/advertisements/${advertisement._id}`,
+          link: `/profile/advertisements/${notificationAdvertisement._id}`,
         }),
       "notification:payments:wallet-advertisement-success"
     );
@@ -771,7 +806,7 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
     dispatchPaymentNotification(
       () =>
         sendAdvertisementSubmittedNotification({
-          advertisementId: advertisement._id,
+          advertisementId: notificationAdvertisement._id,
         }),
       "notification:advertisements:wallet-submitted"
     );
@@ -1700,8 +1735,13 @@ export const initiateAdvertisementPaymentService = async ({
 
   const normalizedMethod = normalizePaymentMethod(paymentMethod);
   const amount = roundMoney(advertisement.totalAmount);
+  const isRejectedResubmissionPayment = Boolean(
+    advertisement.rejectionReason ||
+      advertisement.rejectionRemark ||
+      advertisement.reviewHistory?.some?.((item) => item.status === "REJECTED"),
+  );
   const wallet =
-    normalizedMethod === "WALLET" || useWalletBalance
+    normalizedMethod === "WALLET" || useWalletBalance || isRejectedResubmissionPayment
       ? await getOrCreateWalletService(userId)
       : null;
   const walletAmount = wallet
@@ -1761,6 +1801,7 @@ export const initiateAdvertisementPaymentService = async ({
             durationDays: advertisement.durationDays,
             paidDurationDays: advertisement.paidDurationDaysSnapshot,
             freeAdditionalDays: advertisement.freeAdditionalDaysSnapshot,
+            isRejectedResubmissionPayment,
             walletSourceAllocations: walletHold?.sourceAllocations || [],
           },
         },
@@ -1991,6 +2032,10 @@ export const initiateUserSubscriptionPaymentService = async ({
   bulkDraftListingIds = [],
 }) => {
   const plan = await SubscriptionPlan.findById(planId);
+
+  if (!plan) {
+    throw ApiError(404, "Subscription plan not found");
+  }
 
   if (isIndividualListingPlan(plan)) {
     if (!listingId || !mongoose.Types.ObjectId.isValid(listingId)) {

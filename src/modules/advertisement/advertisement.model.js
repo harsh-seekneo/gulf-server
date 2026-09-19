@@ -98,6 +98,40 @@ const advertisementDetailsSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const reviewHistorySchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: ["APPROVED", "REJECTED"],
+      required: true,
+    },
+
+    reason: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    remark: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    reviewedAt: {
+      type: Date,
+      default: Date.now,
+    },
+
+    reviewedByAdmin: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
+  },
+  { _id: false },
+);
+
 const advertisementSchema = new mongoose.Schema(
   {
     advertisementId: {
@@ -184,6 +218,73 @@ const advertisementSchema = new mongoose.Schema(
         },
       ],
       default: [],
+    },
+
+    bundleSlotDrafts: {
+      type: [
+        {
+          slotIndex: {
+            type: Number,
+            min: 1,
+            required: true,
+          },
+          category: {
+            type: String,
+            enum: ADVERTISEMENT_CATEGORIES,
+            required: true,
+          },
+          name: {
+            type: String,
+            trim: true,
+            maxlength: 120,
+            default: "",
+          },
+          redirectTo: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          details: {
+            type: advertisementDetailsSchema,
+            default: () => ({}),
+          },
+          creatives: {
+            desktop: { type: imageSchema, default: null },
+            tablet: { type: imageSchema, default: null },
+            mobile: { type: imageSchema, default: null },
+          },
+          isComplete: {
+            type: Boolean,
+            default: false,
+          },
+        },
+      ],
+      default: [],
+    },
+
+    bundleParentAdvertisement: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Advertisement",
+      default: null,
+      index: true,
+    },
+
+    bundleSlotIndex: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    bundleSlotTotal: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    bundleSlotLabel: {
+      type: String,
+      trim: true,
+      default: "",
     },
 
     paidDurationDaysSnapshot: {
@@ -373,6 +474,11 @@ const advertisementSchema = new mongoose.Schema(
       default: null,
     },
 
+    reviewHistory: {
+      type: [reviewHistorySchema],
+      default: [],
+    },
+
     viewCount: {
       type: Number,
       min: 0,
@@ -443,6 +549,7 @@ const advertisementSchema = new mongoose.Schema(
 );
 
 advertisementSchema.index({ category: 1, status: 1, isDeleted: 1 });
+advertisementSchema.index({ bundleParentAdvertisement: 1, bundleSlotIndex: 1 });
 advertisementSchema.index({ createdAt: -1 });
 
 const Advertisement = mongoose.model("Advertisement", advertisementSchema);

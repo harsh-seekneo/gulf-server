@@ -17,6 +17,7 @@ import {
   incrementAdvertisementViewService,
   rejectAdvertisementService,
   endUserAdvertisementService,
+  renewAdvertisementService,
   saveAdvertisementDraftService,
   submitAdvertisementDraftService,
   updateAdvertisementService,
@@ -25,12 +26,25 @@ import { initiateAdvertisementPaymentService } from "../payment/payment.service.
 
 const creativeDevices = ["desktop", "tablet", "mobile"];
 
+const getFilesByField = (files = {}) => {
+  if (Array.isArray(files)) {
+    return files.reduce((acc, file) => {
+      acc[file.fieldname] = acc[file.fieldname] || [];
+      acc[file.fieldname].push(file);
+      return acc;
+    }, {});
+  }
+
+  return files || {};
+};
+
 const uploadCreatives = async (files = {}, isRequired = false) => {
+  const filesByField = getFilesByField(files);
   const creatives = {};
 
   try {
     for (const device of creativeDevices) {
-      const file = files[device]?.[0];
+      const file = filesByField[device]?.[0];
 
       if (!file) {
         if (isRequired) {
@@ -53,6 +67,41 @@ const uploadCreatives = async (files = {}, isRequired = false) => {
   }
 };
 
+const uploadBundleSlotCreatives = async (files = {}) => {
+  const filesByField = getFilesByField(files);
+  const slotCreatives = {};
+
+  try {
+    for (const [fieldName, fieldFiles] of Object.entries(filesByField)) {
+      const match = /^bundleSlot_(\d+)_(desktop|tablet|mobile)$/.exec(fieldName);
+      if (!match) continue;
+
+      const [, index, device] = match;
+      const file = fieldFiles?.[0];
+      if (!file) continue;
+
+      slotCreatives[index] = slotCreatives[index] || {};
+      slotCreatives[index][device] = await uploadFile({
+        file,
+        folder: `advertisements/${device}`,
+      });
+    }
+
+    return slotCreatives;
+  } catch (error) {
+    await Promise.all(
+      Object.values(slotCreatives).map((creatives) => cleanupCreatives(creatives)),
+    );
+    throw error;
+  }
+};
+
+const mergeBundleSlotCreatives = (bundleSlots = [], slotCreatives = {}) =>
+  bundleSlots.map((slot, index) => ({
+    ...slot,
+    creatives: slotCreatives[index] || {},
+  }));
+
 const cleanupCreatives = async (creatives = {}) => {
   await Promise.all(
     Object.values(creatives).map(async (creative) => {
@@ -70,7 +119,9 @@ const cleanupCreatives = async (creatives = {}) => {
 };
 
 export const createAdvertisement = asyncHandler(async (req, res) => {
-  const creatives = await uploadCreatives(req.files, true);
+  const isBundlePackage = req.validated.body.packageType === "BUNDLE";
+  const creatives = await uploadCreatives(req.files, !isBundlePackage);
+  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files);
 
   let advertisement;
 
@@ -78,11 +129,20 @@ export const createAdvertisement = asyncHandler(async (req, res) => {
     advertisement = await createAdvertisementService({
       ...req.validated.body,
       creatives,
+      bundleSlots: mergeBundleSlotCreatives(
+        req.validated.body.bundleSlots,
+        bundleSlotCreatives,
+      ),
       createdByAdmin: req.auth?.adminId,
       createdByUser: req.auth?.userId,
     });
   } catch (error) {
     await cleanupCreatives(creatives);
+    await Promise.all(
+      Object.values(bundleSlotCreatives).map((slotCreatives) =>
+        cleanupCreatives(slotCreatives),
+      ),
+    );
     throw error;
   }
 
@@ -116,6 +176,7 @@ export const getAdvertisements = asyncHandler(async (req, res) => {
 
 export const saveAdvertisementDraft = asyncHandler(async (req, res) => {
   const creatives = await uploadCreatives(req.files, false);
+  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files);
 
   let advertisement;
 
@@ -126,10 +187,19 @@ export const saveAdvertisementDraft = asyncHandler(async (req, res) => {
       payload: {
         ...req.validated.body,
         creatives: Object.keys(creatives).length ? creatives : undefined,
+        bundleSlots: mergeBundleSlotCreatives(
+          req.validated.body.bundleSlots,
+          bundleSlotCreatives,
+        ),
       },
     });
   } catch (error) {
     await cleanupCreatives(creatives);
+    await Promise.all(
+      Object.values(bundleSlotCreatives).map((slotCreatives) =>
+        cleanupCreatives(slotCreatives),
+      ),
+    );
     throw error;
   }
 
@@ -143,6 +213,7 @@ export const saveAdvertisementDraft = asyncHandler(async (req, res) => {
 
 export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
   const creatives = await uploadCreatives(req.files, false);
+  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files);
 
   let advertisement;
 
@@ -153,10 +224,19 @@ export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
       payload: {
         ...req.validated.body,
         creatives: Object.keys(creatives).length ? creatives : undefined,
+        bundleSlots: mergeBundleSlotCreatives(
+          req.validated.body.bundleSlots,
+          bundleSlotCreatives,
+        ),
       },
     });
   } catch (error) {
     await cleanupCreatives(creatives);
+    await Promise.all(
+      Object.values(bundleSlotCreatives).map((slotCreatives) =>
+        cleanupCreatives(slotCreatives),
+      ),
+    );
     throw error;
   }
 
@@ -175,6 +255,43 @@ export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
     200,
     payment ? { advertisement, payment } : { advertisement },
     "Advertisement submitted successfully",
+  );
+});
+
+export const renewAdvertisement = asyncHandler(async (req, res) => {
+  const uploadedCreatives = await uploadCreatives(req.files, false);
+
+  let advertisement;
+
+  try {
+    advertisement = await renewAdvertisementService({
+      advertisementId: req.validated.params.advertisementId,
+      userId: req.auth?.userId,
+      payload: {
+        ...req.validated.body,
+        creatives: uploadedCreatives,
+      },
+    });
+  } catch (error) {
+    await cleanupCreatives(uploadedCreatives);
+    throw error;
+  }
+
+  const payment =
+    advertisement.paymentStatus === "PAID"
+      ? null
+      : await initiateAdvertisementPaymentService({
+          advertisementId: advertisement._id,
+          userId: req.auth.userId,
+          paymentMethod: req.validated.body.paymentMethod,
+          useWalletBalance: req.validated.body.useWalletBalance,
+        });
+
+  return ApiResponse(
+    res,
+    201,
+    payment ? { advertisement, payment } : { advertisement },
+    "Advertisement renewal created successfully",
   );
 });
 

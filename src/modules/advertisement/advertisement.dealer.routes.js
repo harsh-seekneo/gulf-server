@@ -18,11 +18,7 @@ import {
 } from "./advertisement.controller.js";
 
 const router = Router();
-const creativeUpload = upload.fields([
-  { name: "desktop", maxCount: 1 },
-  { name: "tablet", maxCount: 1 },
-  { name: "mobile", maxCount: 1 },
-]);
+const creativeUpload = upload.any();
 
 router.use(authenticateUser);
 

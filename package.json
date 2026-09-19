@@ -14,6 +14,8 @@
     "migrate:country-pricing": "node src/scripts/migrateCountryPricing.js --apply",
     "migrate:listing-promotions:dry": "node src/scripts/resyncListingAddOnPromotions.js",
     "migrate:listing-promotions": "node src/scripts/resyncListingAddOnPromotions.js --apply",
+    "backfill:advertisement-bundle-slots:dry": "node src/scripts/backfillAdvertisementBundleSlots.js",
+    "backfill:advertisement-bundle-slots": "node src/scripts/backfillAdvertisementBundleSlots.js --apply",
     "seed:admin": "node src/scripts/seedAdmin.js",
     "seed:subscriptions": "node src/scripts/seedSubscriptionPlans.js",
     "seed:advertisement-promotions": "node src/scripts/seedAdvertisementPromotions.js",

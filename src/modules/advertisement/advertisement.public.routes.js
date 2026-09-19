@@ -11,6 +11,7 @@ import {
   getUserAdvertisements,
   incrementAdvertisementClick,
   incrementAdvertisementView,
+  renewAdvertisement,
   saveAdvertisementDraft,
   submitAdvertisementDraft,
 } from "./advertisement.controller.js";
@@ -24,11 +25,7 @@ import {
 } from "./advertisement.validation.js";
 
 const router = Router();
-const creativeUpload = upload.fields([
-  { name: "desktop", maxCount: 1 },
-  { name: "tablet", maxCount: 1 },
-  { name: "mobile", maxCount: 1 },
-]);
+const creativeUpload = upload.any();
 
 router.get(
   "/",
@@ -82,6 +79,15 @@ router.post(
   creativeUpload,
   validateRequest(createAdvertisementSchema, "body"),
   submitAdvertisementDraft,
+);
+
+router.post(
+  "/my/:advertisementId/renew",
+  authenticateUser,
+  validateRequest(advertisementIdParamSchema, "params"),
+  creativeUpload,
+  validateRequest(createAdvertisementSchema, "body"),
+  renewAdvertisement,
 );
 
 router.patch(

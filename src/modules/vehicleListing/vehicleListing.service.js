@@ -13,6 +13,7 @@ import ApiError from "../../utils/ApiError.js";
 import {
   buildListingSlug,
   buildSellerSlug,
+  extractObjectIdFromSlug,
 } from "../../utils/seoSlug.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
@@ -2567,12 +2568,16 @@ export const getPublicSellerProfileService = async ({
   language = "en",
 }) => {
   const isPlatformSeller = String(sellerId).toLowerCase() === "gulfincart";
-  const sellerObjectId = isPlatformSeller ? null : new mongoose.Types.ObjectId(sellerId);
+  const normalizedSellerId = isPlatformSeller ? sellerId : extractObjectIdFromSlug(sellerId);
+  let sellerObjectId =
+    !isPlatformSeller && mongoose.Types.ObjectId.isValid(normalizedSellerId)
+      ? new mongoose.Types.ObjectId(normalizedSellerId)
+      : null;
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 8;
   const skip = (page - 1) * limit;
 
-  const seller = isPlatformSeller
+  let seller = isPlatformSeller
     ? {
         _id: "gulfincart",
         fullName: "GulfInCart",
@@ -2599,11 +2604,33 @@ export const getPublicSellerProfileService = async ({
         )
         .lean();
 
+  let publicDealer = null;
+
+  if (!isPlatformSeller && !seller) {
+    publicDealer = await Dealer.findOne({
+      _id: sellerObjectId,
+      status: "APPROVED",
+      isPublished: true,
+    }).lean();
+
+    if (publicDealer?.user) {
+      sellerObjectId = publicDealer.user;
+      seller = await User.findOne({
+        _id: sellerObjectId,
+        isActive: true,
+      })
+        .select(
+          "fullName email phone countryCode accountType dealerProfile profileImage locationCity currentCity currentCountryIso countryIso createdAt",
+        )
+        .lean();
+    }
+  }
+
   if (!seller) {
     throw ApiError(404, "Seller not found");
   }
 
-  const publicDealer = !isPlatformSeller
+  publicDealer = publicDealer || (!isPlatformSeller
     ? await Dealer.findOne({
         user: sellerObjectId,
         status: "APPROVED",
@@ -2611,7 +2638,7 @@ export const getPublicSellerProfileService = async ({
       })
         .sort({ updatedAt: -1, createdAt: -1 })
         .lean()
-    : null;
+    : null);
 
   if (!isPlatformSeller && !publicDealer) {
     throw ApiError(404, "Dealer profile not found");

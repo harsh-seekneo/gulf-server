@@ -439,6 +439,7 @@ export const getBusinessPagePlans = async (countryIso) => {
     {
       $match: {
         category: "BUSINESS_PAGE",
+        isAddOn: { $ne: true },
         status: "ACTIVE",
       },
     },

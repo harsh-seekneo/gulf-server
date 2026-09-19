@@ -899,15 +899,18 @@ export const creditAdvertisementRefundService = async ({
     paymentIntent,
     session,
   });
+  const refundReferenceModel = paymentIntent?._id ? "PaymentIntent" : "Advertisement";
+  const refundReferenceId = paymentIntent?._id || advertisement._id;
   const creditResult = await creditWalletService({
     userId: advertisement.createdByUser,
     amount: advertisement.totalAmount,
     currency: paymentIntent?.currency || getWalletCurrency(),
     type: "ADVERTISEMENT_REFUND",
-    referenceModel: "Advertisement",
-    referenceId: advertisement._id,
+    referenceModel: refundReferenceModel,
+    referenceId: refundReferenceId,
     description: `Refund for rejected advertisement ${advertisement.advertisementId}`,
     metadata: {
+      advertisementObjectId: String(advertisement._id),
       advertisementId: advertisement.advertisementId,
       category: advertisement.category,
       price: advertisement.price,

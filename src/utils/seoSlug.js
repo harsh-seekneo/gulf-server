@@ -55,7 +55,7 @@ export const buildListingPath = (listing = {}) => {
 };
 
 export const buildSellerSlug = (seller = {}) => {
-  const id = String(seller.id || seller.sellerId || seller._id || "").trim();
+  const id = String(seller.sellerId || seller.id || seller._id || "").trim();
   if (!id) return "";
   if (id.toLowerCase() === "gulfincart") return "gulfincart";
 

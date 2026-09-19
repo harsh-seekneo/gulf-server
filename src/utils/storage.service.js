@@ -7,6 +7,7 @@ import {
   CompleteMultipartUploadCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
+  CopyObjectCommand,
   PutObjectCommand,
   UploadPartCommand,
   S3Client,
@@ -157,6 +158,51 @@ export const uploadFile = async ({
 
   return {
     url: `${baseUrl}/${key}`,
+    key,
+  };
+};
+
+export const copyStoredFile = async ({
+  source,
+  folder,
+}) => {
+  if (!source?.key || !source?.url) {
+    throw ApiError(400, "Source file is required");
+  }
+
+  const extension = getFileExtension(source.key);
+  const uniqueName = `${Date.now()}-${crypto.randomUUID()}.${extension}`;
+  const normalizedFolder = folder
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "");
+  const key = `${normalizedFolder}/${uniqueName}`;
+
+  if (!hasS3Config()) {
+    const sourcePath = path.resolve(process.cwd(), "public", source.key);
+    const targetDirectory = path.resolve(process.cwd(), "public", normalizedFolder);
+    const targetPath = path.join(targetDirectory, uniqueName);
+
+    await fs.mkdir(targetDirectory, { recursive: true });
+    await fs.copyFile(sourcePath, targetPath);
+
+    return {
+      url: `/${key}`,
+      key,
+    };
+  }
+
+  const bucketName = getBucketName();
+  await createS3Client().send(
+    new CopyObjectCommand({
+      Bucket: bucketName,
+      CopySource: `${bucketName}/${encodeURIComponent(source.key).replace(/%2F/g, "/")}`,
+      Key: key,
+      CacheControl: "public, max-age=31536000, immutable",
+    })
+  );
+
+  return {
+    url: `${getPublicBaseUrl()}/${key}`,
     key,
   };
 };

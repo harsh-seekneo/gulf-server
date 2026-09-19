@@ -54,7 +54,8 @@ export const isIndividualListingPlanCategory = (category) =>
   INDIVIDUAL_LISTING_CATEGORIES.includes(category);
 
 export const isIndividualListingPlan = (plan) =>
-  !plan?.isAddOn &&
+  Boolean(plan) &&
+  !plan.isAddOn &&
   (plan.planType === "INDIVIDUAL_LISTING" ||
     isIndividualListingPlanCategory(plan.category));
 

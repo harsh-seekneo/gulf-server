@@ -83,6 +83,41 @@ const advertisementDetailsSchema = Joi.alternatives()
   )
   .default({});
 
+const bundleSlotSchema = Joi.object({
+  slotIndex: Joi.number().integer().min(1).required(),
+  category: Joi.string().valid(...ADVERTISEMENT_CATEGORIES).required(),
+  name: Joi.string().trim().max(120).allow("", null).default(""),
+  redirectTo: Joi.string()
+    .trim()
+    .max(2048)
+    .allow("", null)
+    .default(""),
+  details: advertisementDetailsSchema,
+  isComplete: Joi.boolean().truthy("true").falsy("false").default(false),
+});
+
+const bundleSlotsSchema = Joi.alternatives()
+  .try(
+    Joi.array().items(bundleSlotSchema).default([]),
+    Joi.string()
+      .allow("", null)
+      .custom((value, helpers) => {
+        if (!value) return [];
+
+        try {
+          const parsed = JSON.parse(value);
+          const { error, value: validated } = Joi.array()
+            .items(bundleSlotSchema)
+            .validate(parsed, { stripUnknown: true });
+
+          return error ? helpers.error("any.invalid") : validated;
+        } catch {
+          return helpers.error("any.invalid");
+        }
+      }, "bundle slots JSON parse"),
+  )
+  .default([]);
+
 export const advertisementIdParamSchema = Joi.object({
   advertisementId: mongoId.required(),
 });
@@ -183,6 +218,7 @@ export const createAdvertisementSchema = Joi.object({
   useDealerPlanBenefit: useDealerPlanBenefitSchema,
 
   details: advertisementDetailsSchema,
+  bundleSlots: bundleSlotsSchema,
 });
 
 export const saveAdvertisementDraftSchema = Joi.object({
@@ -212,6 +248,7 @@ export const saveAdvertisementDraftSchema = Joi.object({
   currentStep: Joi.number().integer().min(1).max(6).default(1),
 
   details: advertisementDetailsSchema,
+  bundleSlots: bundleSlotsSchema,
 });
 
 export const updateAdvertisementSchema = Joi.object({

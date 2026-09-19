@@ -24,7 +24,7 @@ import {
 } from "./advertisementBusiness.constants.js";
 import { getDealerProfileMasterOptionsService } from "../catalog/dealerProfileMaster.service.js";
 import ApiError from "../../utils/ApiError.js";
-import { deleteFile } from "../../utils/storage.service.js";
+import { copyStoredFile, deleteFile } from "../../utils/storage.service.js";
 import { getNextSequence } from "../../shared/counter/counter.service.js";
 import { creditAdvertisementRefundService } from "../wallet/wallet.service.js";
 import {
@@ -82,6 +82,10 @@ const attachCategoryLabel = (advertisement, language = "en") => {
   return {
     ...advertisement,
     categoryLabel: labels[advertisement.category],
+    isBundleParent:
+      advertisement.packageType === "BUNDLE" &&
+      !advertisement.bundleParentAdvertisement,
+    isBundleSlot: Boolean(advertisement.bundleParentAdvertisement),
   };
 };
 
@@ -516,6 +520,234 @@ const generateAdvertisementId = async () => {
   return `${ADVERTISEMENT_ID_PREFIX}-${String(sequence).padStart(ADVERTISEMENT_ID_LENGTH, "0")}`;
 };
 
+const getBundleSlotName = ({ parent, item, slotIndex }) => {
+  const baseName = parent.name?.trim() || parent.bundleNameSnapshot || "Promotion Bundle";
+  return `${baseName} - ${item.categoryLabel || ADVERTISEMENT_CATEGORY_LABELS[item.category] || "Advertisement"} ${slotIndex}`;
+};
+
+const buildBundleSlotItems = (bundleItems = []) => {
+  const slots = [];
+
+  bundleItems.forEach((item) => {
+    const quantity = Math.max(1, Number(item.quantity || 1));
+
+    for (let index = 1; index <= quantity; index += 1) {
+      slots.push({
+        ...item,
+        slotInCategory: index,
+      });
+    }
+  });
+
+  return slots;
+};
+
+const hasCompleteCreatives = (creatives = {}) =>
+  ["desktop", "tablet", "mobile"].every((device) => creatives?.[device]?.url);
+
+const isBundleSlotDraftComplete = (slot = {}) =>
+  Boolean(
+    slot.name?.trim() &&
+      slot.details?.businessName &&
+      slot.details?.businessCategoryCode &&
+      slot.details?.countryIso &&
+      slot.details?.callPhone &&
+      slot.details?.whatsappPhone &&
+      hasCompleteCreatives(slot.creatives),
+  );
+
+const normalizeBundleSlotDrafts = async ({
+  payloadSlots = [],
+  slotItems = [],
+  accountCountryIso = "",
+}) => {
+  if (!slotItems.length) return [];
+
+  const slotsByIndex = new Map(
+    (payloadSlots || []).map((slot) => [Number(slot.slotIndex || 0), slot]),
+  );
+
+  return Promise.all(
+    slotItems.map(async (item, index) => {
+      const slotIndex = index + 1;
+      const payloadSlot = slotsByIndex.get(slotIndex) || {};
+      const details = await normalizeAdvertisementDetailsWithMaster(
+        payloadSlot.details || {},
+        { accountCountryIso },
+      );
+      const slot = {
+        slotIndex,
+        category: item.category,
+        name: payloadSlot.name?.trim?.() || "",
+        redirectTo: payloadSlot.redirectTo?.trim?.() || "",
+        details,
+        creatives: payloadSlot.creatives || {},
+        isComplete: false,
+      };
+
+      slot.isComplete = Boolean(payloadSlot.isComplete) && isBundleSlotDraftComplete(slot);
+      return slot;
+    }),
+  );
+};
+
+const mergeBundleSlotDrafts = async ({
+  advertisement,
+  payloadSlots = [],
+  accountCountryIso = "",
+}) => {
+  const slotItems = buildBundleSlotItems(advertisement.bundleItemsSnapshot || []);
+  const existingByIndex = new Map(
+    (advertisement.bundleSlotDrafts || []).map((slot) => [
+      Number(slot.slotIndex || 0),
+      slot.toObject?.() || slot,
+    ]),
+  );
+  const payloadByIndex = new Map(
+    (payloadSlots || []).map((slot) => [Number(slot.slotIndex || 0), slot]),
+  );
+
+  const mergedSlots = slotItems.map((item, index) => {
+    const slotIndex = index + 1;
+    const existing = existingByIndex.get(slotIndex) || {};
+    const payloadSlot = payloadByIndex.get(slotIndex);
+
+    if (!payloadSlot) {
+      return existing.slotIndex
+        ? existing
+        : {
+            slotIndex,
+            category: item.category,
+            name: "",
+            redirectTo: "",
+            details: {},
+            creatives: {},
+            isComplete: false,
+          };
+    }
+
+    return {
+      slotIndex,
+      category: item.category,
+      name: payloadSlot.name?.trim?.() || "",
+      redirectTo: payloadSlot.redirectTo?.trim?.() || "",
+      details: payloadSlot.details || {},
+      creatives: {
+        desktop: payloadSlot.creatives?.desktop || existing.creatives?.desktop || null,
+        tablet: payloadSlot.creatives?.tablet || existing.creatives?.tablet || null,
+        mobile: payloadSlot.creatives?.mobile || existing.creatives?.mobile || null,
+      },
+      isComplete: Boolean(payloadSlot.isComplete),
+    };
+  });
+
+  return normalizeBundleSlotDrafts({
+    payloadSlots: mergedSlots,
+    slotItems,
+    accountCountryIso,
+  });
+};
+
+export const ensureBundleAdvertisementSlotsService = async ({
+  parentAdvertisement,
+  session = null,
+  submitFirstSlot = false,
+}) => {
+  if (
+    !parentAdvertisement ||
+    parentAdvertisement.packageType !== "BUNDLE" ||
+    parentAdvertisement.bundleParentAdvertisement
+  ) {
+    return [];
+  }
+
+  const existingSlots = await Advertisement.find({
+    bundleParentAdvertisement: parentAdvertisement._id,
+    isDeleted: false,
+  }).session(session);
+
+  const slotItems = buildBundleSlotItems(parentAdvertisement.bundleItemsSnapshot || []);
+
+  if (existingSlots.length >= slotItems.length) {
+    return existingSlots;
+  }
+
+  const existingIndexes = new Set(
+    existingSlots.map((slot) => Number(slot.bundleSlotIndex || 0)),
+  );
+  const slotsToCreate = [];
+
+  for (let index = 0; index < slotItems.length; index += 1) {
+    const slotIndex = index + 1;
+    if (existingIndexes.has(slotIndex)) continue;
+
+    const item = slotItems[index];
+    const slotDraft = (parentAdvertisement.bundleSlotDrafts || []).find(
+      (draft) => Number(draft.slotIndex || 0) === slotIndex,
+    );
+    const slotDraftObject = slotDraft?.toObject?.() || slotDraft || {};
+    const isSubmittedSlot = Boolean(slotDraftObject.isComplete) || (submitFirstSlot && slotIndex === 1);
+    const advertisementId = await generateAdvertisementId();
+
+    slotsToCreate.push({
+      advertisementId,
+      name: isSubmittedSlot
+        ? slotDraftObject.name ||
+          parentAdvertisement.name ||
+          getBundleSlotName({ parent: parentAdvertisement, item, slotIndex })
+        : "",
+      category: item.category,
+      redirectTo: isSubmittedSlot
+        ? slotDraftObject.redirectTo || parentAdvertisement.redirectTo || ""
+        : "",
+      durationDays: parentAdvertisement.paidDurationDaysSnapshot || parentAdvertisement.durationDays,
+      packageType: "INDIVIDUAL",
+      bundleCode: parentAdvertisement.bundleCode,
+      bundleNameSnapshot: parentAdvertisement.bundleNameSnapshot,
+      bundleItemsSnapshot: [],
+      bundleParentAdvertisement: parentAdvertisement._id,
+      bundleSlotIndex: slotIndex,
+      bundleSlotTotal: slotItems.length,
+      bundleSlotLabel: item.categoryLabel || ADVERTISEMENT_CATEGORY_LABELS[item.category] || "",
+      paidDurationDaysSnapshot:
+        parentAdvertisement.paidDurationDaysSnapshot || parentAdvertisement.durationDays || 0,
+      freeAdditionalDaysSnapshot: 0,
+      launchOfferApplied: false,
+      originalPriceSnapshot: 0,
+      savingsSnapshot: 0,
+      price: 0,
+      currency: parentAdvertisement.currency,
+      taxName: parentAdvertisement.taxName,
+      vatRate: 0,
+      vatAmount: 0,
+      totalAmount: 0,
+      creatives: isSubmittedSlot ? slotDraftObject.creatives || parentAdvertisement.creatives : {},
+      details: isSubmittedSlot ? slotDraftObject.details || parentAdvertisement.details : parentAdvertisement.details,
+      status: isSubmittedSlot ? "PENDING" : "DRAFT",
+      paymentStatus: "PAID",
+      paymentMethod: parentAdvertisement.paymentMethod,
+      walletAmountUsed: 0,
+      onlineAmountPaid: 0,
+      paymentReference: `BUNDLE:${parentAdvertisement.advertisementId}`,
+      paymentIntent: parentAdvertisement.paymentIntent,
+      walletTransaction: parentAdvertisement.walletTransaction,
+      paidAt: parentAdvertisement.paidAt || new Date(),
+      currentStep: isSubmittedSlot ? 6 : 2,
+      startsAt: null,
+      endsAt: null,
+      createdByUser: parentAdvertisement.createdByUser,
+    });
+  }
+
+  if (!slotsToCreate.length) {
+    return existingSlots;
+  }
+
+  const createdSlots = await Advertisement.insertMany(slotsToCreate, { session });
+
+  return [...existingSlots, ...createdSlots];
+};
+
 const getAdvertisementEndDate = ({ startsAt, durationDays }) => {
   const endsAt = new Date(startsAt);
   endsAt.setDate(endsAt.getDate() + durationDays);
@@ -740,11 +972,28 @@ const applyAdvertisementPayload = (advertisement, payload, options = {}) => {
   }
 };
 
+const lockBundleSlotPayload = (advertisement, payload = {}) => {
+  if (!advertisement.bundleParentAdvertisement) return payload;
+
+  return {
+    ...payload,
+    packageType: "INDIVIDUAL",
+    bundleCode: advertisement.bundleCode,
+    category: advertisement.category,
+    durationDays: advertisement.durationDays,
+    useDealerPlanBenefit: false,
+  };
+};
+
 const validateAdvertisementReadyForSubmission = (advertisement, options = {}) => {
   if (advertisement.packageType === "BUNDLE") {
     if (!advertisement.bundleCode) {
       throw ApiError(400, "Advertisement bundle is required");
     }
+    if (!advertisement.name?.trim()) {
+      throw ApiError(400, "Advertisement name is required");
+    }
+    return;
   } else if (!advertisement.category) {
     throw ApiError(400, "Advertisement placement is required");
   }
@@ -797,6 +1046,31 @@ const validateAdvertisementReadyForSubmission = (advertisement, options = {}) =>
   advertisement.details = details;
 };
 
+const resetAdvertisementReviewForResubmission = (advertisement) => {
+  advertisement.reviewedAt = null;
+  advertisement.reviewedByAdmin = null;
+};
+
+const cloneAdvertisementCreatives = async (sourceCreatives = {}, overrides = {}) => {
+  const creatives = {};
+
+  for (const device of ["desktop", "tablet", "mobile"]) {
+    if (overrides[device]) {
+      creatives[device] = overrides[device];
+      continue;
+    }
+
+    if (sourceCreatives?.[device]?.key) {
+      creatives[device] = await copyStoredFile({
+        source: sourceCreatives[device],
+        folder: `advertisements/${device}`,
+      });
+    }
+  }
+
+  return creatives;
+};
+
 export const createAdvertisementService = async (payload) => {
   const isAdminCreated = Boolean(payload.createdByAdmin);
   const accountCountryIso = isAdminCreated
@@ -823,6 +1097,13 @@ export const createAdvertisementService = async (payload) => {
     isAdminCreated,
     dealerPlanBenefit,
   });
+  const bundleSlotDrafts = packageSnapshot.packageType === "BUNDLE"
+    ? await normalizeBundleSlotDrafts({
+        payloadSlots: payload.bundleSlots,
+        slotItems: buildBundleSlotItems(packageSnapshot.bundleItemsSnapshot || []),
+        accountCountryIso,
+      })
+    : [];
 
   if (!isAdminCreated) {
     validateAdvertisementReadyForSubmission({
@@ -864,6 +1145,7 @@ export const createAdvertisementService = async (payload) => {
           bundleCode: packageSnapshot.bundleCode,
           bundleNameSnapshot: packageSnapshot.bundleNameSnapshot,
           bundleItemsSnapshot: packageSnapshot.bundleItemsSnapshot,
+          bundleSlotDrafts,
           paidDurationDaysSnapshot: packageSnapshot.paidDurationDaysSnapshot,
           freeAdditionalDaysSnapshot: packageSnapshot.freeAdditionalDaysSnapshot,
           originalPriceSnapshot: packageSnapshot.originalPriceSnapshot,
@@ -934,7 +1216,7 @@ export const saveAdvertisementDraftService = async ({
     advertisement = await Advertisement.findOne({
       _id: advertisementId,
       createdByUser: userId,
-      status: "DRAFT",
+      status: { $in: ["DRAFT", "REJECTED"] },
       isDeleted: false,
     });
 
@@ -944,6 +1226,7 @@ export const saveAdvertisementDraftService = async ({
 
     oldCreatives = advertisement.creatives?.toObject?.() || advertisement.creatives;
     replacedDevices = Object.keys(payload.creatives || {});
+    payload = lockBundleSlotPayload(advertisement, payload);
     if (payload.details !== undefined) {
       payload.details = await normalizeAdvertisementDetailsWithMaster(payload.details, {
         accountCountryIso,
@@ -971,6 +1254,29 @@ export const saveAdvertisementDraftService = async ({
     applyAdvertisementPayload(advertisement, payload, { accountCountryIso });
   }
 
+  if (advertisement.packageType === "BUNDLE" && advertisement.bundleCode) {
+    const packageSnapshot = await resolveAdvertisementPackageForPayload({
+      payload: {
+        packageType: advertisement.packageType,
+        bundleCode: advertisement.bundleCode,
+        category: advertisement.category,
+        durationDays: advertisement.durationDays,
+      },
+      userId,
+    });
+
+    advertisement.category = packageSnapshot.category;
+    advertisement.durationDays = packageSnapshot.durationDays;
+    advertisement.paidDurationDaysSnapshot = packageSnapshot.paidDurationDaysSnapshot;
+    advertisement.bundleNameSnapshot = packageSnapshot.bundleNameSnapshot;
+    advertisement.bundleItemsSnapshot = packageSnapshot.bundleItemsSnapshot;
+    advertisement.bundleSlotDrafts = await mergeBundleSlotDrafts({
+      advertisement,
+      payloadSlots: payload.bundleSlots,
+      accountCountryIso,
+    });
+  }
+
   await advertisement.save();
 
   if (oldCreatives && replacedDevices.length) {
@@ -993,7 +1299,7 @@ export const submitAdvertisementDraftService = async ({
     const advertisement = await Advertisement.findOne({
       _id: advertisementId,
       createdByUser: userId,
-      status: "DRAFT",
+      status: { $in: ["DRAFT", "REJECTED"] },
       isDeleted: false,
     }).session(session);
 
@@ -1006,6 +1312,7 @@ export const submitAdvertisementDraftService = async ({
 
     const accountCountryIso = await getAdvertisementAccountCountryIso(userId);
 
+    payload = lockBundleSlotPayload(advertisement, payload);
     if (payload.details !== undefined) {
       payload.details = await normalizeAdvertisementDetailsWithMaster(payload.details, {
         accountCountryIso,
@@ -1013,6 +1320,32 @@ export const submitAdvertisementDraftService = async ({
     }
     applyAdvertisementPayload(advertisement, payload, { accountCountryIso });
     validateAdvertisementReadyForSubmission(advertisement, { accountCountryIso });
+
+    if (advertisement.bundleParentAdvertisement) {
+      advertisement.status = "PENDING";
+      advertisement.paymentStatus = "PAID";
+      advertisement.paymentMethod = advertisement.paymentMethod || "CARD";
+      advertisement.paidAt = advertisement.paidAt || new Date();
+      advertisement.currentStep = 6;
+      resetAdvertisementReviewForResubmission(advertisement);
+      advertisement.price = 0;
+      advertisement.vatRate = 0;
+      advertisement.vatAmount = 0;
+      advertisement.totalAmount = 0;
+      advertisement.walletAmountUsed = 0;
+      advertisement.onlineAmountPaid = 0;
+      advertisement.startsAt = null;
+      advertisement.endsAt = null;
+
+      await advertisement.save({ session });
+      await session.commitTransaction();
+
+      if (replacedDevices.length) {
+        await deleteCreativeFiles(oldCreatives, replacedDevices);
+      }
+
+      return attachCategoryLabel(advertisement.toObject());
+    }
 
     const dealerPlanBenefit = await getAvailableDealerPlanBenefit({
       userId,
@@ -1029,6 +1362,7 @@ export const submitAdvertisementDraftService = async ({
 
     if (usableDealerPlanBenefit) {
       applyDealerPlanBenefitPayment(advertisement, usableDealerPlanBenefit);
+      resetAdvertisementReviewForResubmission(advertisement);
     } else {
       const packageSnapshot = await resolveAdvertisementPackageForPayload({
         payload: {
@@ -1046,6 +1380,11 @@ export const submitAdvertisementDraftService = async ({
       advertisement.bundleCode = packageSnapshot.bundleCode;
       advertisement.bundleNameSnapshot = packageSnapshot.bundleNameSnapshot;
       advertisement.bundleItemsSnapshot = packageSnapshot.bundleItemsSnapshot;
+      advertisement.bundleSlotDrafts = await mergeBundleSlotDrafts({
+        advertisement,
+        payloadSlots: payload.bundleSlots,
+        accountCountryIso,
+      });
       advertisement.paidDurationDaysSnapshot = packageSnapshot.paidDurationDaysSnapshot;
       advertisement.freeAdditionalDaysSnapshot = packageSnapshot.freeAdditionalDaysSnapshot;
       advertisement.originalPriceSnapshot = packageSnapshot.originalPriceSnapshot;
@@ -1067,6 +1406,7 @@ export const submitAdvertisementDraftService = async ({
       advertisement.paidAt = null;
       advertisement.startsAt = null;
       advertisement.endsAt = null;
+      resetAdvertisementReviewForResubmission(advertisement);
     }
 
     advertisement.currentStep = 6;
@@ -1178,6 +1518,10 @@ export const getAdvertisementsService = async (query) => {
               packageType: 1,
               bundleCode: 1,
               bundleNameSnapshot: 1,
+              bundleParentAdvertisement: 1,
+              bundleSlotIndex: 1,
+              bundleSlotTotal: 1,
+              bundleSlotLabel: 1,
               paidDurationDaysSnapshot: 1,
               freeAdditionalDaysSnapshot: 1,
               originalPriceSnapshot: 1,
@@ -1192,6 +1536,9 @@ export const getAdvertisementsService = async (query) => {
               status: 1,
               paymentStatus: 1,
               paymentMethod: 1,
+              rejectionReason: 1,
+              rejectionRemark: 1,
+              reviewHistory: 1,
               createdAt: 1,
               createdByUser: 1,
               createdByAdmin: 1,
@@ -1349,6 +1696,49 @@ export const getPublicAdvertisementsService = async (query = {}, language = "en"
   });
 };
 
+export const renewAdvertisementService = async ({
+  advertisementId,
+  userId,
+  payload,
+}) => {
+  const sourceAdvertisement = await Advertisement.findOne({
+    _id: advertisementId,
+    createdByUser: userId,
+    status: "EXPIRED",
+    isDeleted: false,
+  });
+
+  if (!sourceAdvertisement) {
+    throw ApiError(404, "Expired advertisement not found");
+  }
+
+  let creatives = {};
+
+  try {
+    creatives = await cloneAdvertisementCreatives(
+      sourceAdvertisement.creatives?.toObject?.() || sourceAdvertisement.creatives,
+      payload.creatives || {},
+    );
+
+    return await createAdvertisementService({
+      packageType: payload.packageType || sourceAdvertisement.packageType,
+      bundleCode: payload.bundleCode ?? sourceAdvertisement.bundleCode,
+      category: payload.category || sourceAdvertisement.category,
+      durationDays: payload.durationDays || sourceAdvertisement.durationDays,
+      name: payload.name ?? sourceAdvertisement.name,
+      redirectTo: payload.redirectTo ?? sourceAdvertisement.redirectTo,
+      details: payload.details ?? sourceAdvertisement.details,
+      paymentMethod: payload.paymentMethod,
+      useWalletBalance: payload.useWalletBalance,
+      creatives,
+      createdByUser: userId,
+    });
+  } catch (error) {
+    await deleteCreativeFiles(creatives);
+    throw error;
+  }
+};
+
 export const getUserAdvertisementsService = async ({
   userId,
   query = {},
@@ -1361,6 +1751,13 @@ export const getUserAdvertisementsService = async ({
   const filter = {
     createdByUser: new mongoose.Types.ObjectId(userId),
     isDeleted: false,
+    $nor: [
+      {
+        packageType: "BUNDLE",
+        paymentStatus: "PAID",
+        bundleParentAdvertisement: null,
+      },
+    ],
   };
 
   if (query.status) {
@@ -1403,6 +1800,11 @@ export const getUserAdvertisementsService = async ({
               bundleCode: 1,
               bundleNameSnapshot: 1,
               bundleItemsSnapshot: 1,
+              bundleSlotDrafts: 1,
+              bundleParentAdvertisement: 1,
+              bundleSlotIndex: 1,
+              bundleSlotTotal: 1,
+              bundleSlotLabel: 1,
               paidDurationDaysSnapshot: 1,
               freeAdditionalDaysSnapshot: 1,
               originalPriceSnapshot: 1,
@@ -1760,6 +2162,12 @@ export const approveAdvertisementService = async ({
   advertisement.paymentStatus = "PAID";
   advertisement.reviewedAt = new Date();
   advertisement.reviewedByAdmin = adminId;
+  advertisement.reviewHistory = advertisement.reviewHistory || [];
+  advertisement.reviewHistory.push({
+    status: "APPROVED",
+    reviewedAt: advertisement.reviewedAt,
+    reviewedByAdmin: adminId,
+  });
   advertisement.rejectionReason = null;
   advertisement.rejectionRemark = null;
   advertisement.startsAt = new Date();
@@ -1803,6 +2211,14 @@ export const rejectAdvertisementService = async ({
     advertisement.reviewedByAdmin = adminId;
     advertisement.rejectionReason = rejectionReason || null;
     advertisement.rejectionRemark = rejectionRemark || null;
+    advertisement.reviewHistory = advertisement.reviewHistory || [];
+    advertisement.reviewHistory.push({
+      status: "REJECTED",
+      reason: rejectionReason || "",
+      remark: rejectionRemark || "",
+      reviewedAt: advertisement.reviewedAt,
+      reviewedByAdmin: adminId,
+    });
 
     let walletRefund = null;
 

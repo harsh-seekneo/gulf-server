@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 
-import UserSubscription from "../userSubscription/userSubscription.model.js";
+import UserSubscription, {
+  USER_SUBSCRIPTION_SOURCES,
+} from "../userSubscription/userSubscription.model.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import Category from "../catalog/models/category.model.js";
@@ -17,7 +19,10 @@ import {
 } from "../../utils/seoSlug.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
-import VehicleListing, { ViewLog } from "./vehicleListing.model.js";
+import VehicleListing, {
+  LISTING_SOURCES,
+  ViewLog,
+} from "./vehicleListing.model.js";
 import ListingReport from "./listingReport.model.js";
 import { translateDocument, translateDocuments } from "../translation/translation.service.js";
 import {
@@ -343,6 +348,10 @@ const ownerWithApprovedDealerExpression = {
   ],
 };
 
+const isDealerBusinessListingExpression = (path = "$listingSource") => ({
+  $eq: [path, LISTING_SOURCES.DEALER_BUSINESS],
+});
+
 const publicSellerNameExpression = {
   $switch: {
     branches: [
@@ -351,7 +360,7 @@ const publicSellerNameExpression = {
         then: "GulfInCart",
       },
       {
-        case: hasApprovedDealerExpression(),
+        case: isDealerBusinessListingExpression(),
         then: firstNonEmptyExpression(
           "$owner.dealerProfile.businessName",
           "$vehicleInfo.companyName",
@@ -377,7 +386,7 @@ const recentViewedSellerNameExpression = {
         then: "GulfInCart",
       },
       {
-        case: hasApprovedDealerExpression({ $first: "$publicDealerDetails._id" }),
+        case: isDealerBusinessListingExpression("$listing.listingSource"),
         then: firstNonEmptyExpression(
           { $first: "$owner.dealerProfile.businessName" },
           "$listing.vehicleInfo.companyName",
@@ -400,6 +409,7 @@ const publicListingCardProject = {
   id: { $toString: "$_id" },
   translations: 1,
   listingId: 1,
+  listingSource: 1,
   status: 1,
   isActive: 1,
   isSold: { $toBool: "$isSold" },
@@ -509,7 +519,7 @@ const publicListingCardProject = {
     $cond: [
       "$createdByAdmin",
       "admin",
-      { $cond: [hasApprovedDealerExpression(), "dealer", "owner"] },
+      { $cond: [isDealerBusinessListingExpression(), "dealer", "owner"] },
     ],
   },
   sellerId: {
@@ -1333,8 +1343,8 @@ export const mapPublicListing = (listing) => {
     Boolean(expiresAt && Number.isFinite(expiresAt.getTime()) && expiresAt <= new Date());
   const isSold = Boolean(listing.isSold);
   const unavailableReason = isSold ? "sold" : isExpired ? "expired" : "";
-  const hasApprovedDealer = Boolean(owner.dealerProfile?.dealer || owner.publicDealerId);
-  const sellerType = listing.createdByAdmin ? "admin" : hasApprovedDealer ? "dealer" : "owner";
+  const isDealerBusinessListing = listing.listingSource === LISTING_SOURCES.DEALER_BUSINESS;
+  const sellerType = listing.createdByAdmin ? "admin" : isDealerBusinessListing ? "dealer" : "owner";
   const dealerProfile = owner.dealerProfile || {};
   const sellerDisplayName =
     sellerType === "admin"
@@ -1350,6 +1360,7 @@ export const mapPublicListing = (listing) => {
   return {
     id: String(listing._id),
     listingId: listing.listingId,
+    listingSource: listing.listingSource || "",
     status: listing.status,
     isActive: Boolean(listing.isActive),
     isSold,
@@ -1786,7 +1797,7 @@ const mapCompareVehicle = (listing) => {
       id: owner._id ? String(owner._id) : null,
       name: sellerDisplayName,
       type: summary.sellerType,
-      isVerified: Boolean(dealerProfile.dealer || owner.publicDealerId),
+      isVerified: summary.sellerType === "dealer",
     },
     quickSpecs: {
       year: vehicleInfo.manufacturingYear,
@@ -2151,18 +2162,15 @@ export const searchPublicListingsService = async (query, userId = null, language
     const sellerOr = [];
 
     if (sellerValues.includes("dealer")) {
-      sellerOr.push({ "owner.publicDealerId": { $exists: true, $ne: null } });
+      sellerOr.push({ listingSource: LISTING_SOURCES.DEALER_BUSINESS });
       sellerOr.push({ createdByAdmin: true });
     }
 
     if (sellerValues.includes("owner")) {
       sellerOr.push({
         createdByAdmin: { $ne: true },
+        listingSource: { $ne: LISTING_SOURCES.DEALER_BUSINESS },
         "owner._id": { $exists: true, $ne: null },
-        $or: [
-          { "owner.publicDealerId": null },
-          { "owner.publicDealerId": { $exists: false } },
-        ],
       });
     }
 
@@ -2574,7 +2582,7 @@ export const getPublicSellerProfileService = async ({
       ? new mongoose.Types.ObjectId(normalizedSellerId)
       : null;
   const page = Number(query.page) || 1;
-  const limit = Number(query.limit) || 8;
+  const limit = Number(query.limit) ;
   const skip = (page - 1) * limit;
 
   let seller = isPlatformSeller
@@ -2818,7 +2826,6 @@ export const getPublicSellerProfileService = async ({
   const sellerLocation = [
     dealerLocation.address,
     sellerCity,
-    dealerLocation.state,
     sellerCountry,
   ]
     .filter(Boolean)
@@ -2835,6 +2842,8 @@ export const getPublicSellerProfileService = async ({
         ? { url: publicDealer.branding.logoUrl }
         : seller.profileImage || null,
       coverImage: publicDealer?.branding?.coverBannerUrl || "",
+      showroomGallery: publicDealer?.branding?.showroomGallery || [],
+      showroomTourVideo: publicDealer?.branding?.showroomTourVideo || null,
       phone: dealerBusiness.phone || seller.phone || "",
       whatsapp: dealerBusiness.whatsapp || "",
       email: dealerBusiness.email || seller.email || "",
@@ -2940,6 +2949,7 @@ export const createDraftListingService = async (userId) => {
     listingId,
     status: "DRAFT",
     currentStep: 1,
+    listingSource: LISTING_SOURCES.USER_INDIVIDUAL,
   });
 
   return listing;
@@ -3177,7 +3187,7 @@ export const getRecentViewedListingsService = async (userId, query = {}, languag
             "admin",
             {
               $cond: [
-                hasApprovedDealerExpression({ $first: "$publicDealerDetails._id" }),
+                isDealerBusinessListingExpression("$listing.listingSource"),
                 "dealer",
                 "owner",
               ],
@@ -3546,6 +3556,16 @@ export const getMyListingsService = async (userId, query) => {
     isDeleted: false,
   };
 
+  if (query.listingSource) {
+    matchStage.listingSource = query.listingSource;
+  } else if (query.sellerType === "dealer") {
+    matchStage.listingSource = LISTING_SOURCES.DEALER_BUSINESS;
+  } else if (query.sellerType === "individual") {
+    matchStage.listingSource = {
+      $in: [LISTING_SOURCES.USER_INDIVIDUAL, LISTING_SOURCES.USER_BULK],
+    };
+  }
+
   if (query.status === "SOLD") {
     matchStage.status = "PUBLISHED";
     matchStage.isSold = true;
@@ -3629,6 +3649,11 @@ export const getMyListingsService = async (userId, query) => {
           {
             $project: {
               listingId: 1,
+              listingSource: 1,
+              source: 1,
+              sourceName: 1,
+              importSource: 1,
+              createdByAdmin: 1,
               status: 1,
               isActive: 1,
               isSold: 1,
@@ -3901,11 +3926,11 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
     const seller = await User.findById(userId).select(
       "fullName dealerProfile.businessName dealerProfile.dealer",
     );
+    const isDealerSeller = listing.listingSource === LISTING_SOURCES.DEALER_BUSINESS;
     const profileSellerName =
-      seller?.dealerProfile?.businessName || seller?.fullName || "";
-    const isDealerSeller = Boolean(
-      seller?.dealerProfile?.dealer || seller?.dealerProfile?.businessName,
-    );
+      isDealerSeller
+        ? seller?.dealerProfile?.businessName || seller?.fullName || ""
+        : seller?.fullName || "";
 
     if (profileSellerName) {
       data.sellerName = profileSellerName;
@@ -4136,6 +4161,7 @@ export const saveListingPlanStepService = async (
   if (existingPaidPurchase) {
     listing.subscriptionUsed = null;
     listing.listingPlanPurchase = existingPaidPurchase._id;
+    listing.listingSource = LISTING_SOURCES.USER_INDIVIDUAL;
     listing.planLimitsSnapshot = buildPaidPurchaseSnapshot(existingPaidPurchase);
     syncListingPromotions(listing);
 
@@ -4231,6 +4257,7 @@ export const saveListingPlanStepService = async (
 
     listing.subscriptionUsed = null;
     listing.listingPlanPurchase = purchase._id;
+    listing.listingSource = LISTING_SOURCES.USER_INDIVIDUAL;
     listing.planLimitsSnapshot = {
       planId: purchase.plan?._id || purchase.plan || null,
       planNameSnapshot: purchase.planNameSnapshot,
@@ -4340,6 +4367,7 @@ export const saveListingPlanStepService = async (
 
     listing.subscriptionUsed = subscription._id;
     listing.listingPlanPurchase = null;
+    listing.listingSource = LISTING_SOURCES.USER_INDIVIDUAL;
     listing.planLimitsSnapshot = buildSubscriptionSnapshot(subscription);
     listing.addOns = addOnDocs;
   } else {
@@ -4400,6 +4428,7 @@ export const saveListingPlanStepService = async (
 
     listing.subscriptionUsed = null;
     listing.listingPlanPurchase = null;
+    listing.listingSource = LISTING_SOURCES.USER_INDIVIDUAL;
     listing.planLimitsSnapshot = buildPlanSnapshot(resolvedSelectedPlan);
     listing.addOns = addOnDocs;
   }
@@ -4687,6 +4716,7 @@ export const submitListingService = async (listingId, userId) => {
       if (existingPaidPurchase) {
         listing.subscriptionUsed = null;
         listing.listingPlanPurchase = existingPaidPurchase._id;
+        listing.listingSource = LISTING_SOURCES.USER_INDIVIDUAL;
         listing.planLimitsSnapshot = {
           planId: existingPaidPurchase.plan || null,
           planNameSnapshot: existingPaidPurchase.planNameSnapshot,
@@ -4822,6 +4852,7 @@ export const submitListingService = async (listingId, userId) => {
 
       listing.listingPlanPurchase = freePurchase._id;
       listing.subscriptionUsed = null;
+      listing.listingSource = LISTING_SOURCES.USER_INDIVIDUAL;
     } else {
       throw ApiError(400, "A plan must be selected");
     }
@@ -5132,6 +5163,26 @@ export const toggleListingSoldService = async (listingId, userId) => {
 |--------------------------------------------------------------------------
 */
 
+const getBulkListingSourceContext = async (userId, subscriptionId, subscription = null) => {
+  const dealer = await Dealer.findOne({
+    user: userId,
+    status: "APPROVED",
+    "business.businessSubscriptionRef": subscriptionId,
+  }).select("_id subscription business.businessSubscriptionRef");
+
+  const isDealerBusiness =
+    Boolean(dealer) ||
+    subscription?.subscriptionSource === USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS;
+
+  return {
+    listingSource: isDealerBusiness
+      ? LISTING_SOURCES.DEALER_BUSINESS
+      : LISTING_SOURCES.USER_BULK,
+    dealerId: dealer?._id || subscription?.dealer || null,
+    dealerSubscriptionId: dealer?.subscription || subscription?.dealerSubscription || null,
+  };
+};
+
 const getBulkQuotaInfo = async (userId, subscriptionId) => {
   let subscription = await UserSubscription.findOne({
     _id: subscriptionId,
@@ -5153,12 +5204,14 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
     }
   }
 
+  const sourceContext = await getBulkListingSourceContext(userId, subscriptionId, subscription);
   const isExpired = subscription?.expiresAt && new Date(subscription.expiresAt) <= new Date();
 
   const reservedCount = await VehicleListing.countDocuments({
     owner: userId,
     subscriptionUsed: subscriptionId,
     isBulkListing: true,
+    listingSource: sourceContext.listingSource,
     status: { $in: ["DRAFT", "PENDING_REVIEW"] },
     isDeleted: false,
   });
@@ -5189,11 +5242,19 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
     remaining,
     activatedAt: subscription?.activatedAt || null,
     expiresAt: subscription?.expiresAt || null,
+    ...sourceContext,
   };
 };
 
 export const createBulkDraftListingService = async (userId, subscriptionId) => {
-  const { subscription, pendingPlan, remaining } = await getBulkQuotaInfo(userId, subscriptionId);
+  const {
+    subscription,
+    pendingPlan,
+    remaining,
+    listingSource,
+    dealerId,
+    dealerSubscriptionId,
+  } = await getBulkQuotaInfo(userId, subscriptionId);
   const planSource = subscription || pendingPlan;
 
   if (remaining !== null && remaining <= 0) {
@@ -5216,6 +5277,9 @@ export const createBulkDraftListingService = async (userId, subscriptionId) => {
     status: "DRAFT",
     currentStep: 4,
     isBulkListing: true,
+    listingSource,
+    dealer: dealerId,
+    dealerSubscriptionUsed: dealerSubscriptionId,
     subscriptionUsed: subscription?._id || pendingPlan._id,
     planLimitsSnapshot: {
       planId: subscription?.plan || pendingPlan._id,
@@ -5240,6 +5304,7 @@ export const getBulkSessionListingsService = async (userId, subscriptionId) => {
         owner: new mongoose.Types.ObjectId(userId),
         subscriptionUsed: new mongoose.Types.ObjectId(subscriptionId),
         isBulkListing: true,
+        listingSource: quotaInfo.listingSource,
         status: "DRAFT",
         isDeleted: false,
       },
@@ -5305,6 +5370,9 @@ export const getBulkSessionListingsService = async (userId, subscriptionId) => {
         status: 1,
         isActive: 1,
         isBulkListing: 1,
+        listingSource: 1,
+        dealer: 1,
+        dealerSubscriptionUsed: 1,
         currentStep: 1,
         subscriptionUsed: 1,
         rejectionReason: 1,
@@ -5346,10 +5414,12 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
       throw ApiError(400, "Selected bulk package has expired");
     }
 
+    const sourceContext = await getBulkListingSourceContext(userId, subscriptionId, subscription);
     const drafts = await VehicleListing.find({
       owner: userId,
       subscriptionUsed: subscription._id,
       isBulkListing: true,
+      listingSource: sourceContext.listingSource,
       status: "DRAFT",
       isDeleted: false,
     }).session(session);
@@ -5363,6 +5433,7 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
       owner: userId,
       subscriptionUsed: subscription._id,
       isBulkListing: true,
+      listingSource: sourceContext.listingSource,
       status: "PENDING_REVIEW",
       isDeleted: false,
     }).session(session);
@@ -5394,6 +5465,9 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
 
       draft.status = "PENDING_REVIEW";
       draft.subscriptionUsed = subscription._id;
+      draft.listingSource = sourceContext.listingSource;
+      draft.dealer = sourceContext.dealerId;
+      draft.dealerSubscriptionUsed = sourceContext.dealerSubscriptionId;
       draft.submittedAt = new Date();
       draft.currentStep = 11;
       syncListingPromotions(draft);
@@ -5514,11 +5588,13 @@ export const submitSingleBulkListingService = async (listingId, userId) => {
       throw ApiError(400, "Your bulk package has expired");
     }
 
+    const sourceContext = await getBulkListingSourceContext(userId, subscription._id, subscription);
     const maxListings = subscription.activeListingCountSnapshot;
     const pendingCount = await VehicleListing.countDocuments({
       owner: userId,
       subscriptionUsed: subscription._id,
       isBulkListing: true,
+      listingSource: sourceContext.listingSource,
       status: "PENDING_REVIEW",
       isDeleted: false,
     }).session(session);
@@ -5532,6 +5608,9 @@ export const submitSingleBulkListingService = async (listingId, userId) => {
     }
 
     listing.status = "PENDING_REVIEW";
+    listing.listingSource = sourceContext.listingSource;
+    listing.dealer = sourceContext.dealerId;
+    listing.dealerSubscriptionUsed = sourceContext.dealerSubscriptionId;
     listing.submittedAt = new Date();
     listing.currentStep = 11;
     syncListingPromotions(listing);

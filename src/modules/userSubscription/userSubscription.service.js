@@ -6,12 +6,15 @@ import {
   sendListingLimitReachedNotification,
 } from "../notifications/notification.service.js";
 import { initiateUserSubscriptionPaymentService } from "../payment/payment.service.js";
-import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import VehicleListing, { LISTING_SOURCES } from "../vehicleListing/vehicleListing.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import User from "../user/user.model.js";
+import Dealer from "../dealer/dealer.model.js";
 import { translateDocument, translateDocuments } from "../translation/translation.service.js";
-import UserSubscription from "./userSubscription.model.js";
+import UserSubscription, {
+  USER_SUBSCRIPTION_SOURCES,
+} from "./userSubscription.model.js";
 import {
   isIndividualListingPlan,
   resolvePlanForCountry,
@@ -40,11 +43,23 @@ const hasRemainingSubscriptionQuota = (subscription, reservedCount = 0) => {
   );
 };
 
+const getDealerBusinessSubscriptionIds = async (userId) => {
+  const dealers = await Dealer.find({
+    user: userId,
+    "business.businessSubscriptionRef": { $ne: null },
+  }).select("business.businessSubscriptionRef");
+
+  return dealers
+    .map((dealer) => dealer.business?.businessSubscriptionRef)
+    .filter(Boolean);
+};
+
 const countBulkReservedListings = (userId, subscriptionId) =>
   VehicleListing.countDocuments({
     owner: userId,
     subscriptionUsed: subscriptionId,
     isBulkListing: true,
+    listingSource: LISTING_SOURCES.USER_BULK,
     status: { $in: ["DRAFT", "PENDING_REVIEW"] },
     isDeleted: false,
   });
@@ -55,6 +70,7 @@ const getBulkQuotaSnapshot = async (userId, subscription) => {
       owner: userId,
       subscriptionUsed: subscription._id,
       isBulkListing: true,
+      listingSource: LISTING_SOURCES.USER_BULK,
       status: "DRAFT",
       isDeleted: false,
     }),
@@ -62,6 +78,7 @@ const getBulkQuotaSnapshot = async (userId, subscription) => {
       owner: userId,
       subscriptionUsed: subscription._id,
       isBulkListing: true,
+      listingSource: LISTING_SOURCES.USER_BULK,
       status: "PENDING_REVIEW",
       isDeleted: false,
     }),
@@ -115,6 +132,9 @@ export const getMySubscriptionsService = async (userId, language = "en") => {
       {
         $project: {
           plan: 1,
+          subscriptionSource: 1,
+          dealer: 1,
+          dealerSubscription: 1,
           planNameSnapshot: 1,
           category: 1,
           status: 1,
@@ -157,10 +177,18 @@ export const getMySubscriptionsService = async (userId, language = "en") => {
 
 export const getUsableSubscriptionService = async (userId, category, language = "en") => {
   try {
+    const dealerBusinessSubscriptionIds =
+      category === "BULK_LISTING" ? await getDealerBusinessSubscriptionIds(userId) : [];
     const candidates = await UserSubscription.find({
       user: userId,
       category,
       status: "ACTIVE",
+      ...(category === "BULK_LISTING"
+        ? {
+            _id: { $nin: dealerBusinessSubscriptionIds },
+            subscriptionSource: { $ne: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS },
+          }
+        : {}),
     }).sort({ purchasedAt: 1 });
 
     let usable = null;
@@ -262,12 +290,20 @@ export const consumeListingSlotService = async (userId, subscriptionId) => {
 
 export const getUsableSubscriptionsListService = async (userId, category, language = "en") => {
   try {
+    const dealerBusinessSubscriptionIds =
+      category === "BULK_LISTING" ? await getDealerBusinessSubscriptionIds(userId) : [];
     const candidates = await UserSubscription.aggregate([
       {
         $match: {
           user: new mongoose.Types.ObjectId(userId),
           category,
           status: "ACTIVE",
+          ...(category === "BULK_LISTING"
+            ? {
+                _id: { $nin: dealerBusinessSubscriptionIds },
+                subscriptionSource: { $ne: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS },
+              }
+            : {}),
         },
       },
       { $sort: { purchasedAt: 1 } },

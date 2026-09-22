@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-import VehicleListing from "./vehicleListing.model.js";
+import VehicleListing, { LISTING_SOURCES } from "./vehicleListing.model.js";
 import ListingReport from "./listingReport.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
@@ -188,6 +188,9 @@ const activateBulkPackageForApprovedListing = async (listing, approvedAt) => {
   }
 
   await subscription.save();
+  if (!listing.listingSource) {
+    listing.listingSource = LISTING_SOURCES.USER_BULK;
+  }
   return subscription;
 };
 
@@ -1054,6 +1057,7 @@ export const createListingByAdminService = async (adminId, payload) => {
 
     createdByAdmin: true,
     createdByAdminId: adminId,
+    listingSource: LISTING_SOURCES.ADMIN,
 
     owner: null,
 

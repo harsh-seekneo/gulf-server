@@ -20,6 +20,15 @@ const hoursDaySchema = new mongoose.Schema(
   }
 );
 
+const mediaAssetSchema = new mongoose.Schema(
+  {
+    url: { type: String, default: "" },
+    key: { type: String, default: "" },
+    fileName: { type: String, default: "" },
+  },
+  { _id: false }
+);
+
 const dealerSchema = new mongoose.Schema(
   {
     // Logged in User
@@ -173,6 +182,14 @@ const dealerSchema = new mongoose.Schema(
       coverBannerKey: {
         type: String,
         default: "",
+      },
+      showroomGallery: {
+        type: [mediaAssetSchema],
+        default: [],
+      },
+      showroomTourVideo: {
+        type: mediaAssetSchema,
+        default: null,
       },
     },
 

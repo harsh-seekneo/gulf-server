@@ -10,7 +10,9 @@ import DealerSubscription from "../dealerSubscription/dealerSubscription.model.j
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import User from "../user/user.model.js";
-import UserSubscription from "../userSubscription/userSubscription.model.js";
+import UserSubscription, {
+  USER_SUBSCRIPTION_SOURCES,
+} from "../userSubscription/userSubscription.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import {
   captureWalletPaymentHoldService,
@@ -1471,6 +1473,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
 
     const previousBusinessPurchaseCount = await DealerSubscription.countDocuments({
       dealer: dealer._id,
+      isAddOn: { $ne: true },
     }).session(session);
     const immediateActivation = wasApprovedDealer;
     const activationWindow = immediateActivation
@@ -1558,6 +1561,8 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       user: lockedIntent.user,
       plan: dealer.selectedPlan.plan,
       category: "BULK_LISTING",
+      subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+      dealer: dealer._id,
       status: "ACTIVE",
       $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
     }).session(session);
@@ -1574,6 +1579,9 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
               walletTransaction: walletPayment?.transaction || null,
             }),
             category: "BULK_LISTING",
+            subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+            dealer: dealer._id,
+            dealerSubscription: subscription._id,
             activatedAt: activationWindow.startDate,
             expiresAt: activationWindow.endDate,
             validityDaysSnapshot: dealer.selectedPlan.durationDays,

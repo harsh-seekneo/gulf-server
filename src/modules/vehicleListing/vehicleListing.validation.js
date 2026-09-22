@@ -363,6 +363,13 @@ export const listQuerySchema = Joi.object({
     "EXPIRED",
     "SOLD"
   ),
+  listingSource: Joi.string().valid(
+    "USER_INDIVIDUAL",
+    "USER_BULK",
+    "DEALER_BUSINESS",
+    "ADMIN"
+  ),
+  sellerType: Joi.string().valid("all", "individual", "dealer").default("all"),
   search: Joi.string().trim().allow(""),
 });
 

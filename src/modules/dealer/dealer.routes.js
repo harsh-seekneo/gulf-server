@@ -126,6 +126,15 @@ router.patch(
   upload.single("coverBanner"),
   dealerController.updateCoverBanner
 );
+router.post(
+  "/profile/showroom-gallery",
+  upload.array("showroomGallery", 12),
+  dealerController.uploadShowroomGallery
+);
+router.post("/profile/tour-video/multipart/start", dealerController.startTourVideoMultipartUpload);
+router.post("/profile/tour-video/multipart/part-url", dealerController.getTourVideoMultipartPartUrl);
+router.post("/profile/tour-video/multipart/complete", dealerController.completeTourVideoMultipartUpload);
+router.post("/profile/tour-video/multipart/abort", dealerController.abortTourVideoMultipartUpload);
 router.get(
   "/status",
   dealerController.getStatus

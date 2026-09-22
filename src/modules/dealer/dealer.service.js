@@ -11,8 +11,17 @@ import ApiError from "../../utils/ApiError.js";
 import User from "../user/user.model.js"; // add this import at the top
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import Lead from "../leads/lead.model.js";
-import { replaceFile } from "../../utils/fileStorage.js";
-import UserSubscription from "../userSubscription/userSubscription.model.js";
+import { deleteFile, replaceFile, uploadFile } from "../../utils/fileStorage.js";
+import {
+  abortMultipartUpload,
+  buildStoragePublicUrl,
+  completeMultipartUpload,
+  createMultipartUpload,
+  getMultipartPartUploadUrl,
+} from "../../utils/storage.service.js";
+import UserSubscription, {
+  USER_SUBSCRIPTION_SOURCES,
+} from "../userSubscription/userSubscription.model.js";
 import { initiateDealerSubscriptionPaymentService } from "../payment/payment.service.js";
 import {
   addOfferDays,
@@ -26,6 +35,37 @@ import {
 
 const TRADE_LICENSE_DOCUMENT_NAME = "Trade License Certificate";
 const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
+const DEALER_SHOWROOM_GALLERY_FOLDER = "dealer-showroom-gallery";
+const DEALER_TOUR_VIDEO_FOLDER = "dealer-profile/tour-videos";
+const DEALER_TOUR_VIDEO_MAX_BYTES = 200 * 1024 * 1024;
+const DEALER_TOUR_VIDEO_PART_SIZE = 8 * 1024 * 1024;
+const ALLOWED_TOUR_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
+
+const getMediaExtension = (fileName = "") => {
+  const extension = String(fileName).split(".").pop()?.toLowerCase();
+  return extension || "mp4";
+};
+
+const buildDealerTourVideoKey = (dealer, fileName) =>
+  `${DEALER_TOUR_VIDEO_FOLDER}/${dealer._id}/${Date.now()}-${dealer._id}.${getMediaExtension(
+    fileName
+  )}`;
+
+const validateDealerTourVideo = ({ contentType, fileSize }) => {
+  if (!ALLOWED_TOUR_VIDEO_TYPES.includes(contentType)) {
+    throw new ApiError(400, "Only MP4, MOV or WEBM videos are allowed");
+  }
+
+  if (!fileSize || Number(fileSize) > DEALER_TOUR_VIDEO_MAX_BYTES) {
+    throw new ApiError(400, "Showroom tour video must be 200MB or smaller");
+  }
+};
+
+const assertDealerTourVideoKey = (dealer, key) => {
+  if (!key || !String(key).startsWith(`${DEALER_TOUR_VIDEO_FOLDER}/${dealer._id}/`)) {
+    throw new ApiError(400, "Invalid video upload key");
+  }
+};
 
 const diffDays = (startDate, endDate) =>
   Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
@@ -77,6 +117,7 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
   const previousPurchaseCount = await DealerSubscription.countDocuments({
     dealer: dealer._id,
     _id: { $ne: subscription._id },
+    isAddOn: { $ne: true },
   });
 
   const activationWindow = getBusinessPlanActivationWindow({
@@ -780,6 +821,8 @@ export const processPayment = async (
     user: userId,
     plan: dealer.selectedPlan.plan,
     category: "BULK_LISTING",
+    subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+    dealer: dealer._id,
     status: "ACTIVE",
   });
 
@@ -788,6 +831,9 @@ export const processPayment = async (
       user: userId,
       plan: planDoc._id,
       category: "BULK_LISTING",
+      subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+      dealer: dealer._id,
+      dealerSubscription: subscription._id,
       isAddOn: false,
       planNameSnapshot: planDoc.planName,
       listingDurationSnapshot: planDoc.listingDuration,
@@ -1309,6 +1355,12 @@ export const getProfile = async (userId) => {
     coverBannerUrl:
       dealer.branding?.coverBannerUrl || "",
 
+    showroomGallery:
+      dealer.branding?.showroomGallery || [],
+
+    showroomTourVideo:
+      dealer.branding?.showroomTourVideo || null,
+
     documents:
       (dealer.documents || []).map((document) => ({
         _id: document._id,
@@ -1589,4 +1641,151 @@ export const updateCoverBanner = async (userId, file) => {
   await dealer.save();
 
   return getProfile(userId);
+};
+
+export const uploadShowroomGallery = async (userId, files = []) => {
+  const dealer = await Dealer.findOne({ user: userId });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
+  if (!files.length) {
+    throw new ApiError(400, "At least one showroom image is required");
+  }
+
+  const uploadedImages = await Promise.all(
+    files.map(async (file) => {
+      const uploaded = await uploadFile({
+        file,
+        folder: `${DEALER_SHOWROOM_GALLERY_FOLDER}/${dealer._id}`,
+      });
+
+      return {
+        url: uploaded.url,
+        key: uploaded.key,
+        fileName: file.originalname,
+      };
+    })
+  );
+
+  dealer.branding = dealer.branding || {};
+  dealer.branding.showroomGallery = [
+    ...(dealer.branding.showroomGallery || []),
+    ...uploadedImages,
+  ];
+
+  await dealer.save();
+
+  return getProfile(userId);
+};
+
+export const startTourVideoMultipartUpload = async (
+  userId,
+  { fileName, contentType, fileSize }
+) => {
+  const dealer = await Dealer.findOne({ user: userId });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
+  validateDealerTourVideo({ contentType, fileSize });
+
+  const upload = await createMultipartUpload({
+    key: buildDealerTourVideoKey(dealer, fileName),
+    contentType,
+  });
+
+  return {
+    ...upload,
+    partSize: DEALER_TOUR_VIDEO_PART_SIZE,
+    expiresIn: 900,
+  };
+};
+
+export const getTourVideoMultipartPartUrl = async (
+  userId,
+  { key, uploadId, partNumber }
+) => {
+  const dealer = await Dealer.findOne({ user: userId });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
+  assertDealerTourVideoKey(dealer, key);
+
+  const uploadUrl = await getMultipartPartUploadUrl({
+    key,
+    uploadId,
+    partNumber,
+    expiresIn: 900,
+  });
+
+  return {
+    uploadUrl,
+    expiresIn: 900,
+  };
+};
+
+export const completeTourVideoMultipartUpload = async (
+  userId,
+  { key, uploadId, parts, fileName, contentType, fileSize }
+) => {
+  const dealer = await Dealer.findOne({ user: userId });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
+  assertDealerTourVideoKey(dealer, key);
+  validateDealerTourVideo({ contentType, fileSize });
+
+  if (!Array.isArray(parts) || !parts.length) {
+    throw new ApiError(400, "Uploaded video parts are required");
+  }
+
+  const uploadedVideo = await completeMultipartUpload({
+    key,
+    uploadId,
+    parts: parts.map((part) => ({
+      eTag: part.eTag || part.ETag,
+      partNumber: part.partNumber || part.PartNumber,
+    })),
+  });
+
+  if (dealer.branding?.showroomTourVideo?.key && dealer.branding.showroomTourVideo.key !== key) {
+    await deleteFile(dealer.branding.showroomTourVideo.key).catch((error) => {
+      console.error("[completeTourVideoMultipartUpload: old video cleanup]", error);
+    });
+  }
+
+  dealer.branding = dealer.branding || {};
+  dealer.branding.showroomTourVideo = {
+    url: uploadedVideo.url || buildStoragePublicUrl(uploadedVideo.key),
+    key: uploadedVideo.key,
+    fileName,
+  };
+
+  await dealer.save();
+
+  return getProfile(userId);
+};
+
+export const abortTourVideoMultipartUpload = async (userId, { key, uploadId }) => {
+  const dealer = await Dealer.findOne({ user: userId });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
+  assertDealerTourVideoKey(dealer, key);
+
+  await abortMultipartUpload({
+    key,
+    uploadId,
+  });
+
+  return { key };
 };

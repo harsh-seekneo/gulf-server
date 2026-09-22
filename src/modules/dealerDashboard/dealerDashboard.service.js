@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import { ViewLog } from "../vehicleListing/vehicleListing.model.js";
 import { getListingDaysMeta } from "../vehicleListing/vehicleListing.service.js";
@@ -6,6 +7,11 @@ import { buildDealerSubscriptionDisplayMeta } from "../dealerSubscription/dealer
 import Dealer from "../dealer/dealer.model.js";
 import Lead from "../leads/lead.model.js";
 import { countDealerLeadsService } from "../leads/lead.service.js";
+import UserSubscription from "../userSubscription/userSubscription.model.js";
+import Advertisement from "../advertisement/advertisement.model.js";
+import {
+  ADVERTISEMENT_CATEGORY_LABELS,
+} from "../advertisementSubscription/advertisementSubscription.constants.js";
 
 const WEEKDAY_FORMAT = { weekday: "short" };
 
@@ -35,21 +41,118 @@ const getSubscriptionStatus = async (dealer) => {
 
   const dealerSubscription = await DealerSubscription.findOne({
     dealer: dealer._id,
+    isAddOn: { $ne: true },
     status: "ACTIVE",
-  });
+  }).populate("plan");
 
   if (!dealerSubscription?.endDate) {
     return { daysRemaining: null, daysLabel: "N/A" };
   }
 
   const displayMeta = buildDealerSubscriptionDisplayMeta(dealerSubscription);
+  const businessSubscription = dealer.business?.businessSubscriptionRef
+    ? await UserSubscription.findById(dealer.business.businessSubscriptionRef).lean()
+    : null;
+  const listingLimit =
+    businessSubscription?.activeListingCountSnapshot ??
+    dealerSubscription.plan?.activeListingCount ??
+    dealerSubscription.plan?.listingLimit ??
+    null;
+  const advertisementLimitsByPlacement = {
+    HOME_PAGE_BANNER:
+      dealerSubscription.homepageBannerSnapshot ?? dealerSubscription.plan?.homepageBanner ?? null,
+    LISTING_BANNER:
+      dealerSubscription.listingBannerSnapshot ?? dealerSubscription.plan?.listingBanner ?? null,
+    LARGE_CATEGORY_BANNER:
+      dealerSubscription.largeAdsSpaceSnapshot ?? dealerSubscription.plan?.largeAdsSpace ?? null,
+    SMALL_ADVERTISEMENT_SPACE:
+      dealerSubscription.smallAdsSpaceSnapshot ?? dealerSubscription.plan?.smallAdsSpace ?? null,
+  };
+  const advertisementLimit = Object.values(advertisementLimitsByPlacement).reduce(
+    (sum, value) => sum + Number(value || 0),
+    0
+  );
 
   return {
+    _id: dealerSubscription._id,
+    planNameSnapshot: dealerSubscription.planNameSnapshot,
+    status: dealerSubscription.status,
+    startDate: dealerSubscription.startDate,
+    endDate: dealerSubscription.endDate,
+    amount: dealerSubscription.amount,
+    currency: dealerSubscription.currency,
     daysRemaining: displayMeta.daysRemaining,
     daysLabel: displayMeta.daysLabel,
     daysTotal: displayMeta.daysTotal,
     daysUsed: displayMeta.daysUsed,
     offerReason: displayMeta.offerReason,
+    limits: {
+      listings: listingLimit,
+      advertisements: advertisementLimit || null,
+      advertisementsByPlacement: advertisementLimitsByPlacement,
+    },
+  };
+};
+
+const buildAdPlacementUsage = (usedByPlacement = {}, limitsByPlacement = {}) =>
+  Object.entries(ADVERTISEMENT_CATEGORY_LABELS).map(([category, label]) => ({
+    category,
+    label,
+    used: Number(usedByPlacement[category] || 0),
+    limit: limitsByPlacement?.[category] ?? null,
+  }));
+
+const getFeaturedDealerStatus = async (dealer) => {
+  if (!dealer) {
+    return {
+      purchased: false,
+      active: false,
+      status: "NONE",
+      daysRemaining: null,
+      daysLabel: "Not purchased",
+    };
+  }
+
+  const featuredDealerSubscription = await DealerSubscription.findOne({
+    dealer: dealer._id,
+    isAddOn: true,
+    promotionTypeSnapshot: "FEATURED_DEALER",
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  if (!featuredDealerSubscription) {
+    return {
+      purchased: false,
+      active: false,
+      status: "NONE",
+      daysRemaining: null,
+      daysLabel: "Not purchased",
+    };
+  }
+
+  const now = new Date();
+  const hasEndDate = Boolean(featuredDealerSubscription.endDate);
+  const isActive =
+    featuredDealerSubscription.status === "ACTIVE" &&
+    (!hasEndDate || new Date(featuredDealerSubscription.endDate) > now);
+  const displayMeta = buildDealerSubscriptionDisplayMeta(featuredDealerSubscription);
+
+  return {
+    _id: featuredDealerSubscription._id,
+    planNameSnapshot:
+      featuredDealerSubscription.planNameSnapshot || "Featured Dealer",
+    purchased: true,
+    active: isActive,
+    status: isActive ? "ACTIVE" : featuredDealerSubscription.status || "INACTIVE",
+    startDate: featuredDealerSubscription.startDate,
+    endDate: featuredDealerSubscription.endDate,
+    amount: featuredDealerSubscription.amount,
+    currency: featuredDealerSubscription.currency,
+    daysRemaining: isActive ? displayMeta.daysRemaining : 0,
+    daysLabel: isActive ? displayMeta.daysLabel : "Expired",
+    daysTotal: displayMeta.daysTotal,
+    daysUsed: displayMeta.daysUsed,
   };
 };
 
@@ -188,6 +291,9 @@ export const getDealerDashboardSummary = async (userId) => {
   // this dealer's profile — if the user has no Dealer record yet, every
   // dealer-specific number returns 0 / empty instead of guessing.
   const dealer = await Dealer.findOne({ user: userId });
+  const userObjectId = mongoose.Types.ObjectId.isValid(userId)
+    ? new mongoose.Types.ObjectId(userId)
+    : userId;
 
   if (!dealer) {
     return {
@@ -195,14 +301,34 @@ export const getDealerDashboardSummary = async (userId) => {
         activeListings: 0,
         totalViews: 0,
         leadsReceived: 0,
+        totalListingsUsed: 0,
+        advertisementsUsed: 0,
+        advertisementPlacements: buildAdPlacementUsage(),
       },
       subscription: { daysRemaining: null, daysLabel: "N/A" },
+      featuredDealer: {
+        purchased: false,
+        active: false,
+        status: "NONE",
+        daysRemaining: null,
+        daysLabel: "Not purchased",
+      },
       weeklyViews: buildEmptyWeeklyViews(),
       topVehicles: [],
     };
   }
 
-  const [activeListings, viewResult, topVehicles, subscription, weeklyViews, leadsReceived] =
+  const [
+    activeListings,
+    totalListingsUsed,
+    advertisementsUsedByPlacement,
+    viewResult,
+    topVehicles,
+    subscription,
+    featuredDealer,
+    weeklyViews,
+    leadsReceived,
+  ] =
     await Promise.all([
       // Matches the same "counts as active" definition getMyListingsService
       // uses for its PUBLISHED filter (no separate isActive requirement) so
@@ -214,6 +340,23 @@ export const getDealerDashboardSummary = async (userId) => {
         isSold: { $ne: true },
       }),
 
+      VehicleListing.countDocuments({
+        owner: userId,
+        isDeleted: false,
+        status: { $ne: "DRAFT" },
+      }),
+
+      Advertisement.aggregate([
+        {
+          $match: {
+            isDeleted: false,
+            $or: [{ createdByUser: userObjectId }, { dealerSubscription: dealer.subscription }],
+            status: { $ne: "DRAFT" },
+          },
+        },
+        { $group: { _id: "$category", count: { $sum: 1 } } },
+      ]),
+
       VehicleListing.aggregate([
         { $match: { owner: userId, isDeleted: false } },
         { $group: { _id: null, totalViews: { $sum: "$viewCount" } } },
@@ -222,19 +365,35 @@ export const getDealerDashboardSummary = async (userId) => {
       getTopVehicles(userId),
 
       getSubscriptionStatus(dealer),
+      getFeaturedDealerStatus(dealer),
       getWeeklyViews(dealer),
       countDealerLeadsService(userId),
     ]);
 
   const totalViews = viewResult.length ? viewResult[0].totalViews : 0;
+  const adUsedByPlacement = Object.fromEntries(
+    advertisementsUsedByPlacement.map((item) => [item._id, item.count])
+  );
+  const advertisementPlacements = buildAdPlacementUsage(
+    adUsedByPlacement,
+    subscription?.limits?.advertisementsByPlacement
+  );
+  const advertisementsUsed = advertisementPlacements.reduce(
+    (sum, item) => sum + Number(item.used || 0),
+    0
+  );
 
   return {
     stats: {
       activeListings,
       totalViews,
       leadsReceived,
+      totalListingsUsed,
+      advertisementsUsed,
+      advertisementPlacements,
     },
     subscription,
+    featuredDealer,
     weeklyViews,
     topVehicles,
   };

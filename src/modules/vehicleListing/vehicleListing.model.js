@@ -2,6 +2,13 @@ import mongoose from "mongoose";
 
 const { Schema, model } = mongoose;
 
+export const LISTING_SOURCES = Object.freeze({
+  USER_INDIVIDUAL: "USER_INDIVIDUAL",
+  USER_BULK: "USER_BULK",
+  DEALER_BUSINESS: "DEALER_BUSINESS",
+  ADMIN: "ADMIN",
+});
+
 const imageSchema = new Schema(
   { url: { type: String, default: null }, key: { type: String, default: null } },
   { _id: false }
@@ -318,6 +325,26 @@ const vehicleListingSchema = new Schema(
       default: false,
     },
 
+    listingSource: {
+      type: String,
+      enum: Object.values(LISTING_SOURCES),
+      default: LISTING_SOURCES.USER_INDIVIDUAL,
+      index: true,
+    },
+
+    dealer: {
+      type: Schema.Types.ObjectId,
+      ref: "Dealer",
+      default: null,
+      index: true,
+    },
+
+    dealerSubscriptionUsed: {
+      type: Schema.Types.ObjectId,
+      ref: "DealerSubscription",
+      default: null,
+    },
+
     listingId: { type: String, unique: true, required: true },
 
     status: {
@@ -455,6 +482,7 @@ const vehicleListingSchema = new Schema(
 );
 
 vehicleListingSchema.index({ owner: 1, status: 1 });
+vehicleListingSchema.index({ owner: 1, listingSource: 1, status: 1 });
 vehicleListingSchema.index({ "location.country": 1, status: 1, isDeleted: 1, createdAt: -1 });
 vehicleListingSchema.index({
   status: 1,

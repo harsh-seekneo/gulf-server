@@ -462,3 +462,53 @@ export const updateCoverBanner = asyncHandler(async (req, res) => {
     "Cover banner updated successfully"
   );
 });
+
+export const uploadShowroomGallery = asyncHandler(async (req, res) => {
+  const profile = await dealerService.uploadShowroomGallery(
+    req.user._id,
+    req.files || []
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    profile,
+    "Showroom gallery updated successfully"
+  );
+});
+
+export const startTourVideoMultipartUpload = asyncHandler(async (req, res) => {
+  const upload = await dealerService.startTourVideoMultipartUpload(
+    req.user._id,
+    req.body
+  );
+
+  return ApiResponse(res, 200, upload, "Video upload started successfully");
+});
+
+export const getTourVideoMultipartPartUrl = asyncHandler(async (req, res) => {
+  const part = await dealerService.getTourVideoMultipartPartUrl(
+    req.user._id,
+    req.body
+  );
+
+  return ApiResponse(res, 200, part, "Video part upload URL generated successfully");
+});
+
+export const completeTourVideoMultipartUpload = asyncHandler(async (req, res) => {
+  const profile = await dealerService.completeTourVideoMultipartUpload(
+    req.user._id,
+    req.body
+  );
+
+  return ApiResponse(res, 200, profile, "Showroom tour video uploaded successfully");
+});
+
+export const abortTourVideoMultipartUpload = asyncHandler(async (req, res) => {
+  const result = await dealerService.abortTourVideoMultipartUpload(
+    req.user._id,
+    req.body
+  );
+
+  return ApiResponse(res, 200, result, "Video upload aborted successfully");
+});

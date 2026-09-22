@@ -1,11 +1,36 @@
 import mongoose from "mongoose";
 
+export const USER_SUBSCRIPTION_SOURCES = Object.freeze({
+  USER_PURCHASE: "USER_PURCHASE",
+  DEALER_BUSINESS: "DEALER_BUSINESS",
+});
+
 const userSubscriptionSchema = new mongoose.Schema(
   {
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
+    },
+
+    subscriptionSource: {
+      type: String,
+      enum: Object.values(USER_SUBSCRIPTION_SOURCES),
+      default: USER_SUBSCRIPTION_SOURCES.USER_PURCHASE,
+      index: true,
+    },
+
+    dealer: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Dealer",
+      default: null,
+      index: true,
+    },
+
+    dealerSubscription: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "DealerSubscription",
+      default: null,
     },
 
     plan: {
@@ -192,7 +217,7 @@ const userSubscriptionSchema = new mongoose.Schema(
 );
 
 // FIFO lookup: oldest active, non-exhausted plan for a category first.
-userSubscriptionSchema.index({ user: 1, category: 1, status: 1, purchasedAt: 1 });
+userSubscriptionSchema.index({ user: 1, category: 1, status: 1, subscriptionSource: 1, purchasedAt: 1 });
 
 const UserSubscription = mongoose.model(
   "UserSubscription",

@@ -406,6 +406,7 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
   const previousPurchaseCount = await DealerSubscription.countDocuments({
     dealer: dealer._id,
     _id: { $ne: subscription._id },
+    isAddOn: { $ne: true },
   });
 
   const activationWindow = getBusinessPlanActivationWindow({
@@ -570,7 +571,7 @@ export const updateReviewStatus = async (
 
   dealer.isPublished =
     status === "APPROVED";
-
+    dealer.documents.status= status;
 
 
   await dealer.save();

@@ -7,7 +7,11 @@ import { PaymentIntent } from "../payment/payment.model.js";
 import User from "../user/user.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
-import { WalletTransaction } from "../wallet/wallet.model.js";
+import {
+  WalletTransaction,
+  WalletRefundSource,
+  WalletWithdrawalRequest,
+} from "../wallet/wallet.model.js";
 import { getNormalizedAdminCountry } from "../../utils/adminCountryFilter.js";
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -20,6 +24,11 @@ const COUNTRY_LABELS = {
   OM: "Oman",
 };
 const SUCCESSFUL_PAYMENT_STATUSES = ["CAPTURED"];
+const REVENUE_WITHDRAWAL_STATUSES = [
+  "COMPLETED",
+  "PARTIALLY_COMPLETED",
+  "PAID",
+];
 const DEFAULT_ANALYTICS_TIMEZONE = { name: "Asia/Bahrain", offsetMinutes: 180 };
 const ANALYTICS_TIMEZONES = {
   AE: { name: "Asia/Dubai", offsetMinutes: 240 },
@@ -84,6 +93,38 @@ const getCurrencyBreakdown = (rows = [], valueKey = "total") =>
 
 const getTotalFromBreakdown = (breakdown = []) =>
   toMoney(breakdown.reduce((sum, row) => sum + Number(row.amount || 0), 0));
+
+const getNetCurrencyBreakdown = (revenueRows = [], withdrawalRows = []) => {
+  const currencyMap = new Map();
+
+  revenueRows.forEach((row) => {
+    const currency = normalizeCurrency(row._id?.currency || row._id);
+    currencyMap.set(
+      currency,
+      toMoney((currencyMap.get(currency) || 0) + Number(row.total || 0)),
+    );
+  });
+
+  withdrawalRows.forEach((row) => {
+    const currency = normalizeCurrency(row._id?.currency || row._id);
+    currencyMap.set(
+      currency,
+      toMoney((currencyMap.get(currency) || 0) - Number(row.total || 0)),
+    );
+  });
+
+  return [...currencyMap.entries()]
+    .map(([currency, amount]) => ({
+      currency,
+      amount: toMoney(Math.max(0, amount)),
+    }))
+    .filter((row) => row.amount > 0)
+    .sort((a, b) => a.currency.localeCompare(b.currency));
+};
+
+const getWithdrawalCompletedDateExpression = () => ({
+  $ifNull: ["$paidAt", "$updatedAt"],
+});
 
 const getAnalyticsTimezone = (country) => {
   const normalizedCountry = getCountry(country);
@@ -238,6 +279,87 @@ const revenueByPurposePipeline = ({ from, to, country, timezone }) => [
   },
 ];
 
+const withdrawalsByCurrencyPipeline = ({ from = null, to = null, country }) => [
+  {
+    $addFields: {
+      __completedAt: getWithdrawalCompletedDateExpression(),
+    },
+  },
+  {
+    $match: {
+      status: { $in: REVENUE_WITHDRAWAL_STATUSES },
+      ...(from && to ? { __completedAt: { $gte: from, $lte: to } } : {}),
+    },
+  },
+  ...withUserCountryStages(country),
+  { $unwind: "$refundItems" },
+  {
+    $match: {
+      "refundItems.status": "SUCCEEDED",
+      "refundItems.amount": { $gt: 0 },
+    },
+  },
+  {
+    $group: {
+      _id: "$refundItems.currency",
+      total: { $sum: "$refundItems.amount" },
+    },
+  },
+];
+
+const withdrawalsByMonthPipeline = ({ from, to, country, timezone }) => [
+  {
+    $addFields: {
+      __completedAt: getWithdrawalCompletedDateExpression(),
+    },
+  },
+  {
+    $match: {
+      status: { $in: REVENUE_WITHDRAWAL_STATUSES },
+      __completedAt: { $gte: from, $lte: to },
+    },
+  },
+  ...withUserCountryStages(country),
+  { $unwind: "$refundItems" },
+  {
+    $match: {
+      "refundItems.status": "SUCCEEDED",
+      "refundItems.amount": { $gt: 0 },
+    },
+  },
+  {
+    $lookup: {
+      from: WalletRefundSource.collection.name,
+      localField: "refundItems.source",
+      foreignField: "_id",
+      as: "__refundSource",
+      pipeline: [{ $project: { paymentIntent: 1 } }],
+    },
+  },
+  { $unwind: { path: "$__refundSource", preserveNullAndEmptyArrays: true } },
+  {
+    $lookup: {
+      from: PaymentIntent.collection.name,
+      localField: "__refundSource.paymentIntent",
+      foreignField: "_id",
+      as: "__paymentIntent",
+      pipeline: [{ $project: { purpose: 1 } }],
+    },
+  },
+  { $unwind: { path: "$__paymentIntent", preserveNullAndEmptyArrays: true } },
+  {
+    $group: {
+      _id: {
+        year: { $year: { date: "$__completedAt", timezone: timezone.name } },
+        month: { $month: { date: "$__completedAt", timezone: timezone.name } },
+        currency: "$refundItems.currency",
+        purpose: "$__paymentIntent.purpose",
+      },
+      amount: { $sum: "$refundItems.amount" },
+    },
+  },
+];
+
 const mergeMonthlyRevenue = (buckets, groupedRows = []) => {
   const map = new Map(
     buckets.map((bucket) => [
@@ -294,6 +416,108 @@ const mergeMonthlyRevenue = (buckets, groupedRows = []) => {
     return {
       ...item,
       currency: currencyBreakdown.length === 1 ? currencyBreakdown[0].currency : null,
+      currencyBreakdown,
+    };
+  });
+};
+
+const subtractMonthlyWithdrawals = (monthlyRows = [], withdrawalRows = []) => {
+  const withdrawalMap = new Map();
+
+  withdrawalRows.forEach((row) => {
+    const key = `${row._id.year}-${row._id.month}`;
+    const currency = normalizeCurrency(row._id.currency);
+    const amount = toMoney(row.amount);
+    const purpose = String(row._id.purpose || "");
+    const current = withdrawalMap.get(key) || {
+      total: 0,
+      currencyMap: new Map(),
+    };
+    const currencyItem =
+      current.currencyMap.get(currency) || {
+        adRevenue: 0,
+        subRevenue: 0,
+        total: 0,
+      };
+
+    current.total = toMoney(current.total + amount);
+    currencyItem.total = toMoney(currencyItem.total + amount);
+
+    if (purpose.includes("ADVERTISEMENT")) {
+      currencyItem.adRevenue = toMoney(currencyItem.adRevenue + amount);
+    } else {
+      currencyItem.subRevenue = toMoney(currencyItem.subRevenue + amount);
+    }
+
+    current.currencyMap.set(currency, currencyItem);
+    withdrawalMap.set(key, current);
+  });
+
+  return monthlyRows.map((row) => {
+    const withdrawal = withdrawalMap.get(`${row.year}-${row.month}`);
+
+    if (!withdrawal) return row;
+
+    const currencyMap = new Map(
+      (row.currencyBreakdown || []).map((item) => [
+        normalizeCurrency(item.currency),
+        {
+          ...item,
+          adRevenue: Number(item.adRevenue || 0),
+          subRevenue: Number(item.subRevenue || 0),
+          total: Number(item.total || 0),
+        },
+      ]),
+    );
+
+    withdrawal.currencyMap.forEach((withdrawalItem, currency) => {
+      const item =
+        currencyMap.get(currency) || {
+          currency,
+          adRevenue: 0,
+          subRevenue: 0,
+          total: 0,
+        };
+
+      item.adRevenue = toMoney(
+        Math.max(0, item.adRevenue - withdrawalItem.adRevenue),
+      );
+      item.subRevenue = toMoney(
+        Math.max(0, item.subRevenue - withdrawalItem.subRevenue),
+      );
+      item.total = toMoney(Math.max(0, item.total - withdrawalItem.total));
+      currencyMap.set(currency, item);
+    });
+
+    const currencyBreakdown = [...currencyMap.values()]
+      .filter((item) => Number(item.total || 0) > 0)
+      .sort((a, b) => a.currency.localeCompare(b.currency));
+    const total = toMoney(Math.max(0, Number(row.total || 0) - withdrawal.total));
+
+    return {
+      ...row,
+      adRevenue: toMoney(
+        Math.max(
+          0,
+          Number(row.adRevenue || 0) -
+            [...withdrawal.currencyMap.values()].reduce(
+              (sum, item) => sum + Number(item.adRevenue || 0),
+              0,
+            ),
+        ),
+      ),
+      subRevenue: toMoney(
+        Math.max(
+          0,
+          Number(row.subRevenue || 0) -
+            [...withdrawal.currencyMap.values()].reduce(
+              (sum, item) => sum + Number(item.subRevenue || 0),
+              0,
+            ),
+        ),
+      ),
+      total,
+      currency: currencyBreakdown.length === 1 ? currencyBreakdown[0].currency : row.currency,
       currencyBreakdown,
     };
   });
@@ -556,6 +780,8 @@ const buildRecentActivities = async ({
 };
 
 export const getAdminAnalyticsOverviewService = async (query = {}) => {
+  const timezone = getAnalyticsTimezone(query.country);
+  const { from, to } = parseRange(query, timezone);
   const activityLimit = clampActivityLimit(query.limit);
   const [
     users,
@@ -564,6 +790,7 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
     advertisements,
     subscriptions,
     revenue,
+    withdrawals,
   ] = await Promise.all([
     User.aggregate([
       {
@@ -597,7 +824,12 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
     PaymentIntent.aggregate([
-      { $match: { status: { $in: SUCCESSFUL_PAYMENT_STATUSES } } },
+      {
+        $match: {
+          status: { $in: SUCCESSFUL_PAYMENT_STATUSES },
+          paidAt: { $gte: from, $lte: to },
+        },
+      },
       ...withUserCountryStages(query.country),
       {
         $group: {
@@ -607,6 +839,9 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
         },
       },
     ]),
+    WalletWithdrawalRequest.aggregate(
+      withdrawalsByCurrencyPipeline({ from, to, country: query.country }),
+    ),
   ]);
   const recentActivities = await buildRecentActivities({
     limit: activityLimit,
@@ -619,15 +854,17 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
   const adMap = Object.fromEntries(advertisements.map((row) => [row._id, row.count]));
   const subMap = Object.fromEntries(subscriptions.map((row) => [row._id, row.count]));
   const currency = getAnalyticsCurrency(query.country);
-  const totalRevenueByCurrency = getCurrencyBreakdown(revenue);
+  const totalRevenueByCurrency = getNetCurrencyBreakdown(revenue, withdrawals);
   const totalRevenue = getTotalFromBreakdown(totalRevenueByCurrency);
 
   return {
     currency,
     isMultiCurrency: !currency,
     kpis: {
-      totalCustomers: compactNumber(userMap.BUYER + userMap.USER),
-      totalVendors: compactNumber(userMap.DEALER + userMap.VENDOR),
+      totalCustomers: compactNumber(userMap.BUYER || 0),
+      totalVendors: compactNumber(
+        (userMap.INDIVIDUAL_SELLER || 0) + (userMap.DEALER || 0),
+      ),
       totalDealers: compactNumber(dealerMap.APPROVED),
       activeListings: compactNumber(listingMap.PUBLISHED),
       pendingListings: compactNumber(listingMap.PENDING_REVIEW),
@@ -648,8 +885,11 @@ export const getAdminAnalyticsRevenueService = async (query = {}) => {
   const todayParts = getDatePartsForTimezone(new Date(), timezone);
   const todayStart = makeTimezoneDate(todayParts, timezone);
 
-  const [monthlyGrouped, totals, refunded] = await Promise.all([
+  const [monthlyGrouped, withdrawalMonthlyGrouped, totals, withdrawalTotals, refunded] = await Promise.all([
     PaymentIntent.aggregate(revenueByPurposePipeline({ from, to, country: query.country, timezone })),
+    WalletWithdrawalRequest.aggregate(
+      withdrawalsByMonthPipeline({ from, to, country: query.country, timezone }),
+    ),
     PaymentIntent.aggregate([
       { $match: { status: { $in: SUCCESSFUL_PAYMENT_STATUSES }, paidAt: { $gte: from, $lte: to } } },
       ...withUserCountryStages(query.country),
@@ -672,6 +912,44 @@ export const getAdminAnalyticsRevenueService = async (query = {}) => {
         },
       },
     ]),
+    WalletWithdrawalRequest.aggregate([
+      {
+        $addFields: {
+          __completedAt: getWithdrawalCompletedDateExpression(),
+        },
+      },
+      {
+        $match: {
+          status: { $in: REVENUE_WITHDRAWAL_STATUSES },
+          __completedAt: { $gte: from, $lte: to },
+        },
+      },
+      ...withUserCountryStages(query.country),
+      { $unwind: "$refundItems" },
+      {
+        $match: {
+          "refundItems.status": "SUCCEEDED",
+          "refundItems.amount": { $gt: 0 },
+        },
+      },
+      {
+        $group: {
+          _id: "$refundItems.currency",
+          total: { $sum: "$refundItems.amount" },
+          todaysTotal: {
+            $sum: {
+              $cond: [
+                {
+                  $gte: ["$__completedAt", todayStart],
+                },
+                "$refundItems.amount",
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]),
     PaymentIntent.aggregate([
       { $match: { status: { $in: ["REFUNDED", "CANCELLED"] }, updatedAt: { $gte: from, $lte: to } } },
       ...withUserCountryStages(query.country),
@@ -679,12 +957,21 @@ export const getAdminAnalyticsRevenueService = async (query = {}) => {
     ]),
   ]);
 
-  const monthly = mergeMonthlyRevenue(buckets, monthlyGrouped).map((row) => ({
+  const monthly = subtractMonthlyWithdrawals(
+    mergeMonthlyRevenue(buckets, monthlyGrouped),
+    withdrawalMonthlyGrouped,
+  ).map((row) => ({
     ...row,
     currency: row.currency || currency,
   }));
-  const totalRevenueByCurrency = getCurrencyBreakdown(totals, "totalRevenue");
-  const todaysRevenueByCurrency = getCurrencyBreakdown(totals, "todaysRevenue");
+  const totalRevenueByCurrency = getNetCurrencyBreakdown(
+    totals.map((row) => ({ _id: row._id, total: row.totalRevenue })),
+    withdrawalTotals.map((row) => ({ _id: row._id, total: row.total })),
+  );
+  const todaysRevenueByCurrency = getNetCurrencyBreakdown(
+    totals.map((row) => ({ _id: row._id, total: row.todaysRevenue })),
+    withdrawalTotals.map((row) => ({ _id: row._id, total: row.todaysTotal })),
+  );
   const refundedAmountsByCurrency = getCurrencyBreakdown(refunded);
   const currentMonth = monthly.find(
     (item) => item.year === todayParts.year && item.month === todayParts.month + 1,
@@ -758,6 +1045,7 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
 
   const [
     revenueGrouped,
+    withdrawalRevenueGrouped,
     dealers,
     leads,
     categories,
@@ -768,6 +1056,9 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
     listingFeedbacks,
   ] = await Promise.all([
     PaymentIntent.aggregate(revenueByPurposePipeline({ from, to, country: query.country, timezone })),
+    WalletWithdrawalRequest.aggregate(
+      withdrawalsByMonthPipeline({ from, to, country: query.country, timezone }),
+    ),
     Dealer.aggregate([
       {
         $match: addLocationCountryMatch(
@@ -874,7 +1165,10 @@ export const getAdminAnalyticsReportsService = async (query = {}) => {
     ]),
   ]);
 
-  const monthlyRevenue = mergeMonthlyRevenue(buckets, revenueGrouped).map((row) => ({
+  const monthlyRevenue = subtractMonthlyWithdrawals(
+    mergeMonthlyRevenue(buckets, revenueGrouped),
+    withdrawalRevenueGrouped,
+  ).map((row) => ({
     ...row,
     currency: row.currency || currency,
   }));

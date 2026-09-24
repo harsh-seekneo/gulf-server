@@ -53,6 +53,11 @@ router.get(
   dealerController.getPlans
 );
 
+router.get(
+  "/renewal-review",
+  dealerController.getRenewalReview
+);
+
 
 router.get(
   "/addon-plans",
@@ -106,6 +111,11 @@ router.patch(
   "/profile",
   validateRequest(dealerProfileUpdateSchema),
   dealerController.updateProfile
+);
+
+router.delete(
+  "/profile",
+  dealerController.deleteProfile
 );
 // Current Subscription
 router.get(

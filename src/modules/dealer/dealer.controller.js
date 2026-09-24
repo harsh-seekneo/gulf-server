@@ -166,6 +166,20 @@ export const getAddOnPlans = asyncHandler(async (req, res) => {
 
 });
 
+export const getRenewalReview = asyncHandler(async (req, res) => {
+  const review = await dealerService.getRenewalReview(
+    req.user._id,
+    req.query.planId
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    review,
+    "Renewal review fetched"
+  );
+});
+
 
 
 /*
@@ -180,6 +194,9 @@ export const submitPlan = asyncHandler(async(req,res)=>{
     planId,
     durationDays,
     addOnPlanIds = [],
+    renewalMode = false,
+    selectedListingIds = [],
+    selectedAdvertisementIdsByType = {},
   } = req.body;
 
 
@@ -219,7 +236,12 @@ export const submitPlan = asyncHandler(async(req,res)=>{
       req.user._id,
       planId,
       durationDays,
-      addOnPlanIds
+      addOnPlanIds,
+      {
+        renewalMode,
+        selectedListingIds,
+        selectedAdvertisementIdsByType,
+      }
     );
 
 
@@ -281,6 +303,20 @@ export const resubmit = asyncHandler(async (req, res) => {
   );
 });
 
+export const deleteProfile = asyncHandler(async (req, res) => {
+  const result = await dealerService.deleteMyDealerProfile({
+    userId: req.user._id,
+    reason: req.body?.reason || "",
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Dealer profile deleted successfully"
+  );
+});
+
 export const checkDealerProfile = asyncHandler(
   async (req, res) => {
 
@@ -288,6 +324,7 @@ export const checkDealerProfile = asyncHandler(
 
     const dealer = await Dealer.findOne({
       user: userId,
+      isDeleted: { $ne: true },
       status: { $ne: "DRAFT" },
     });
 
@@ -329,7 +366,8 @@ try {
 
 
 const dealer = await Dealer.findOne({
- user:req.user._id
+ user:req.user._id,
+ isDeleted: { $ne: true },
 });
 
 

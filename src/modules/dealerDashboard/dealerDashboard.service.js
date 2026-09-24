@@ -290,7 +290,7 @@ export const getDealerDashboardSummary = async (userId) => {
   // Active listings, total views, and the weekly chart are all scoped to
   // this dealer's profile — if the user has no Dealer record yet, every
   // dealer-specific number returns 0 / empty instead of guessing.
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
   const userObjectId = mongoose.Types.ObjectId.isValid(userId)
     ? new mongoose.Types.ObjectId(userId)
     : userId;
@@ -403,6 +403,6 @@ export const getDealerDashboardSummary = async (userId) => {
 // dropdown option. Kept separate from getDealerDashboardSummary (rather
 // than always computed alongside it) since it's only needed on demand.
 export const getDealerDashboardMonthlyViews = async (userId) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
   return getMonthlyViews(dealer);
 };

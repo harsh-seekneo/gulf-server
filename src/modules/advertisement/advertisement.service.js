@@ -360,7 +360,7 @@ const getAvailableDealerPlanBenefit = async ({
   }
 
   const dealer = await withOptionalSession(
-    Dealer.findOne({ user: userId, status: "APPROVED" }).select("_id subscription"),
+    Dealer.findOne({ user: userId, status: "APPROVED", isDeleted: { $ne: true } }).select("_id subscription"),
     session,
   );
 
@@ -426,7 +426,7 @@ const getAvailableDealerPlanBenefit = async ({
 };
 
 const getDealerPlanAdBenefits = async ({ userId }) => {
-  const dealer = await Dealer.findOne({ user: userId, status: "APPROVED" }).select(
+  const dealer = await Dealer.findOne({ user: userId, status: "APPROVED", isDeleted: { $ne: true } }).select(
     "_id subscription",
   );
 

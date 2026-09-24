@@ -1,4 +1,5 @@
 // [SERVER] /Users/personal/Desktop/Gulf-server/gulf-server/src/modules/dealer/dealer.service.js
+import mongoose from "mongoose";
 import Dealer from "./dealer.model.js";
 import {
   notifySafely,
@@ -9,9 +10,14 @@ import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import ApiError from "../../utils/ApiError.js";
 import User from "../user/user.model.js"; // add this import at the top
-import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import VehicleListing, {
+  LISTING_SOURCES,
+  ViewLog,
+} from "../vehicleListing/vehicleListing.model.js";
 import Lead from "../leads/lead.model.js";
 import { deleteFile, replaceFile, uploadFile } from "../../utils/fileStorage.js";
+import Advertisement from "../advertisement/advertisement.model.js";
+import SavedVehicle from "../savedVehicle/savedVehicle.model.js";
 import {
   abortMultipartUpload,
   buildStoragePublicUrl,
@@ -40,6 +46,68 @@ const DEALER_TOUR_VIDEO_FOLDER = "dealer-profile/tour-videos";
 const DEALER_TOUR_VIDEO_MAX_BYTES = 200 * 1024 * 1024;
 const DEALER_TOUR_VIDEO_PART_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TOUR_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
+const RENEWAL_LISTING_STATUSES = ["PUBLISHED", "PENDING_REVIEW"];
+const RENEWAL_AD_STATUSES = ["PENDING", "APPROVED", "ACTIVE"];
+const PLAN_AD_BENEFITS = {
+  HOME_PAGE_BANNER: {
+    planField: "homepageBanner",
+    subscriptionField: "homepageBannerSnapshot",
+    benefitType: "HOMEPAGE_BANNER",
+    label: "Homepage Banner",
+  },
+  LISTING_BANNER: {
+    planField: "listingBanner",
+    subscriptionField: "listingBannerSnapshot",
+    benefitType: "LISTING_BANNER",
+    label: "Listing Banner",
+  },
+  LARGE_CATEGORY_BANNER: {
+    planField: "largeAdsSpace",
+    subscriptionField: "largeAdsSpaceSnapshot",
+    benefitType: "LARGE_ADS_SPACE",
+    label: "Large Ad Space",
+  },
+  SMALL_ADVERTISEMENT_SPACE: {
+    planField: "smallAdsSpace",
+    subscriptionField: "smallAdsSpaceSnapshot",
+    benefitType: "SMALL_ADS_SPACE",
+    label: "Small Ad Space",
+  },
+};
+
+const pickListingFileKeys = (listing) => [
+  listing.media?.featuredImage?.key,
+  ...(listing.media?.images || []).map((item) => item?.key),
+  ...(listing.media?.secondaryImages || []).map((item) => item?.key),
+  listing.media?.video?.key,
+  listing.media?.brochure?.key,
+].filter(Boolean);
+
+const pickAdvertisementFileKeys = (advertisement) => [
+  advertisement.creatives?.desktop?.key,
+  advertisement.creatives?.tablet?.key,
+  advertisement.creatives?.mobile?.key,
+].filter(Boolean);
+
+const pickDealerFileKeys = (dealer) => [
+  dealer?.branding?.logoKey,
+  dealer?.branding?.coverBannerKey,
+  ...(dealer?.branding?.showroomGallery || []).map((item) => item?.key),
+  dealer?.branding?.showroomTourVideo?.key,
+  ...(dealer?.documents || []).map((document) => document?.key),
+].filter(Boolean);
+
+const deleteStoredFilesSafely = async (keys = []) => {
+  await Promise.all(
+    [...new Set(keys.filter(Boolean))].map(async (key) => {
+      try {
+        await deleteFile(key);
+      } catch (error) {
+        console.error("[deleteDealerProfile file cleanup]", error);
+      }
+    })
+  );
+};
 
 const getMediaExtension = (fileName = "") => {
   const extension = String(fileName).split(".").pop()?.toLowerCase();
@@ -299,6 +367,23 @@ const isApprovedDealer = (dealer) =>
 
 const normalizeOptionalObjectId = (value) => value || null;
 
+const normalizeObjectIdStrings = (values = []) =>
+  Array.from(
+    new Set(
+      (Array.isArray(values) ? values : [])
+        .map((value) => String(value || "").trim())
+        .filter((value) => mongoose.Types.ObjectId.isValid(value)),
+    ),
+  );
+
+const normalizeAdvertisementSelection = (selection = {}) =>
+  Object.fromEntries(
+    Object.keys(PLAN_AD_BENEFITS).map((category) => [
+      category,
+      normalizeObjectIdStrings(selection?.[category] || []),
+    ]),
+  );
+
 const normalizeSelectedPlanPayload = (selectedPlan) => {
   if (!selectedPlan || typeof selectedPlan !== "object") return selectedPlan;
 
@@ -340,6 +425,7 @@ export const getOrCreateDraft = async (userId) => {
 
   let dealer = await Dealer.findOne({
     user: userId,
+    isDeleted: { $ne: true },
   });
 
 
@@ -369,6 +455,7 @@ export const saveDraft = async (
 
   let dealer = await Dealer.findOne({
     user: userId,
+    isDeleted: { $ne: true },
   });
 
   if (!dealer) {
@@ -383,10 +470,13 @@ export const saveDraft = async (
 
 
   if (payload.business) {
+    const businessPayload = { ...payload.business };
+    delete businessPayload.businessType;
 
     dealer.business = {
       ...(dealer.business || {}),
-      ...payload.business
+      ...businessPayload,
+      businessType: "",
     };
 
   }
@@ -594,6 +684,245 @@ export const getFeaturedAddOnPlans = async (countryIso) => {
   return plans.map((plan) => resolvePlanForCountry(plan, countryIso));
 };
 
+const getActiveDealerSubscription = async (dealer, session = null) => {
+  if (!dealer?.subscription) {
+    return null;
+  }
+
+  const query = DealerSubscription.findOne({
+    _id: dealer.subscription,
+    dealer: dealer._id,
+    status: "ACTIVE",
+    $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
+  });
+
+  return session ? query.session(session) : query;
+};
+
+const getRenewableListingsQuery = ({ dealer, subscriptionId }) => ({
+  dealer: dealer._id,
+  owner: dealer.user,
+  listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+  dealerSubscriptionUsed: subscriptionId,
+  status: { $in: RENEWAL_LISTING_STATUSES },
+  isDeleted: false,
+});
+
+const getRenewableAdvertisementsQuery = ({ userId, subscriptionId }) => ({
+  createdByUser: userId,
+  dealerSubscription: subscriptionId,
+  paymentMethod: "DEALER_PLAN",
+  paymentStatus: "PAID",
+  status: { $in: RENEWAL_AD_STATUSES },
+  isDeleted: false,
+});
+
+const getPlanAdLimit = (plan, category) => {
+  const config = PLAN_AD_BENEFITS[category];
+  return Number(plan?.[config.planField] || 0);
+};
+
+const buildRenewalSummary = ({ plan, selectedListingIds, selectedAdvertisementIdsByType }) => {
+  const listingLimit = Number(plan.activeListingCount || 0);
+  const listingsContinuing = selectedListingIds.length;
+  const advertisementsContinuing = Object.fromEntries(
+    Object.entries(PLAN_AD_BENEFITS).map(([category, config]) => [
+      category,
+      {
+        label: config.label,
+        continuing: selectedAdvertisementIdsByType[category]?.length || 0,
+        available: Math.max(
+          getPlanAdLimit(plan, category) -
+            (selectedAdvertisementIdsByType[category]?.length || 0),
+          0,
+        ),
+        included: getPlanAdLimit(plan, category),
+      },
+    ]),
+  );
+
+  return {
+    newPackage: plan.planName,
+    listingsContinuing,
+    newListingSpacesAvailable: Math.max(listingLimit - listingsContinuing, 0),
+    listingAllowance: listingLimit,
+    advertisementsContinuing,
+  };
+};
+
+export const getRenewalReview = async (userId, planId) => {
+  if (!mongoose.Types.ObjectId.isValid(planId)) {
+    throw new ApiError(400, "Valid planId is required");
+  }
+
+  const dealer = await Dealer.findOne({
+    user: userId,
+    status: "APPROVED",
+    isDeleted: { $ne: true },
+  }).populate("subscription");
+
+  if (!dealer) {
+    throw new ApiError(404, "Approved dealer profile not found");
+  }
+
+  const currentSubscription = await getActiveDealerSubscription(dealer);
+
+  if (!currentSubscription) {
+    throw new ApiError(400, "No active dealer subscription is available for renewal");
+  }
+
+  const plan = await SubscriptionPlan.findById(planId);
+  const user = await User.findById(userId).select("countryIso countryCode");
+
+  if (!plan) {
+    throw new ApiError(404, "Plan not found");
+  }
+
+  const resolvedPlan = assertPlanCountryActiveForUser({ plan, user });
+
+  const [listings, advertisements] = await Promise.all([
+    VehicleListing.find(
+      getRenewableListingsQuery({
+        dealer,
+        subscriptionId: currentSubscription._id,
+      }),
+    )
+      .select("_id listingId vehicleInfo.title status media.featuredImage.url expiresAt")
+      .sort({ createdAt: -1 })
+      .lean(),
+    Advertisement.find(
+      getRenewableAdvertisementsQuery({
+        userId,
+        subscriptionId: currentSubscription._id,
+      }),
+    )
+      .select("_id advertisementId name category status startsAt endsAt planBenefitType")
+      .sort({ createdAt: -1 })
+      .lean(),
+  ]);
+
+  const advertisementsByType = Object.fromEntries(
+    Object.entries(PLAN_AD_BENEFITS).map(([category, config]) => [
+      category,
+      {
+        label: config.label,
+        included: getPlanAdLimit(resolvedPlan, category),
+        items: advertisements.filter((advertisement) => advertisement.category === category),
+      },
+    ]),
+  );
+
+  return {
+    currentPackage: currentSubscription.planNameSnapshot,
+    currentSubscription: {
+      _id: currentSubscription._id,
+      endDate: currentSubscription.endDate,
+    },
+    newPackage: {
+      _id: resolvedPlan._id,
+      planName: resolvedPlan.planName,
+      activeListingCount: Number(resolvedPlan.activeListingCount || 0),
+      homepageBanner: Number(resolvedPlan.homepageBanner || 0),
+      listingBanner: Number(resolvedPlan.listingBanner || 0),
+      largeAdsSpace: Number(resolvedPlan.largeAdsSpace || 0),
+      smallAdsSpace: Number(resolvedPlan.smallAdsSpace || 0),
+    },
+    listings,
+    advertisementsByType,
+  };
+};
+
+const assertRenewalSelection = async ({
+  dealer,
+  plan,
+  renewalMode,
+  selectedListingIds,
+  selectedAdvertisementIdsByType,
+}) => {
+  const activeSubscription = await getActiveDealerSubscription(dealer);
+  const isRenewal = Boolean(
+    renewalMode &&
+      String(dealer.status || "").toUpperCase() === "APPROVED" &&
+      activeSubscription?.endDate &&
+      new Date(activeSubscription.endDate) > new Date(),
+  );
+
+  const normalizedListingIds = normalizeObjectIdStrings(selectedListingIds);
+  const normalizedAdIdsByType = normalizeAdvertisementSelection(
+    selectedAdvertisementIdsByType,
+  );
+
+  if (!isRenewal) {
+    return {
+      isRenewal: false,
+      previousSubscription: null,
+      selectedListingIds: [],
+      selectedAdvertisementIdsByType: normalizeAdvertisementSelection({}),
+    };
+  }
+
+  const listingLimit = Number(plan.activeListingCount || 0);
+
+  if (normalizedListingIds.length > listingLimit) {
+    throw new ApiError(
+      400,
+      `Please select up to ${listingLimit} listings to continue with the new package`,
+    );
+  }
+
+  const validListingCount = normalizedListingIds.length
+    ? await VehicleListing.countDocuments({
+        ...getRenewableListingsQuery({
+          dealer,
+          subscriptionId: activeSubscription._id,
+        }),
+        _id: { $in: normalizedListingIds },
+      })
+    : 0;
+
+  if (validListingCount !== normalizedListingIds.length) {
+    throw new ApiError(400, "One or more selected listings cannot be renewed");
+  }
+
+  for (const [category, selectedIds] of Object.entries(normalizedAdIdsByType)) {
+    const adLimit = getPlanAdLimit(plan, category);
+
+    if (selectedIds.length > adLimit) {
+      throw new ApiError(
+        400,
+        `Please select up to ${adLimit} ${PLAN_AD_BENEFITS[category].label} advertisements`,
+      );
+    }
+
+    const validAdCount = selectedIds.length
+      ? await Advertisement.countDocuments({
+          ...getRenewableAdvertisementsQuery({
+            userId: dealer.user,
+            subscriptionId: activeSubscription._id,
+          }),
+          _id: { $in: selectedIds },
+          category,
+        })
+      : 0;
+
+    if (validAdCount !== selectedIds.length) {
+      throw new ApiError(400, "One or more selected advertisements cannot be renewed");
+    }
+  }
+
+  return {
+    isRenewal: true,
+    previousSubscription: activeSubscription._id,
+    selectedListingIds: normalizedListingIds,
+    selectedAdvertisementIdsByType: normalizedAdIdsByType,
+    summary: buildRenewalSummary({
+      plan,
+      selectedListingIds: normalizedListingIds,
+      selectedAdvertisementIdsByType: normalizedAdIdsByType,
+    }),
+  };
+};
+
 /*
 |--------------------------------------------------------------------------
 | Submit Plan
@@ -605,7 +934,8 @@ export const submitPlan = async (
   userId,
   planId,
   durationDays,
-  addOnPlanIds = []
+  addOnPlanIds = [],
+  renewalOptions = {},
 ) => {
 
   const plan = await SubscriptionPlan.findById(planId);
@@ -651,6 +981,7 @@ export const submitPlan = async (
   const dealer = await Dealer.findOne({
     _id: dealerId,
     user: userId,
+    isDeleted: { $ne: true },
   });
 
   if (!dealer) {
@@ -669,12 +1000,21 @@ export const submitPlan = async (
 
   assertTradeLicenseCertificate(dealer);
 
+  const renewalSelection = await assertRenewalSelection({
+    dealer,
+    plan: resolvedPlan,
+    renewalMode: renewalOptions.renewalMode,
+    selectedListingIds: renewalOptions.selectedListingIds,
+    selectedAdvertisementIdsByType: renewalOptions.selectedAdvertisementIdsByType,
+  });
+
   dealer.selectedPlan = {
     plan: plan._id,
     planNameSnapshot: plan.planName,
     durationDays: tier.durationDays,
     amount: selectedAmount,
   };
+  dealer.pendingRenewal = renewalSelection;
   dealer.selectedAddOns = resolvedAddOnPlans.map((addOnPlan) => {
     const addOnTier = addOnPlan.pricingTiers?.[0] || {};
 
@@ -702,6 +1042,7 @@ export const submitPlan = async (
       total: selectedAmount,
       durationDays: tier.durationDays,
     },
+    renewal: renewalSelection,
   };
 
 };
@@ -722,6 +1063,7 @@ export const processPayment = async (
   const dealer = await Dealer.findOne({
     _id: dealerId,
     user: userId,
+    isDeleted: { $ne: true },
   });
 
 
@@ -996,6 +1338,7 @@ export const processPayment = async (
 export const resubmitApplication = async (userId) => {
   const dealer = await Dealer.findOne({
     user: userId,
+    isDeleted: { $ne: true },
   });
 
   if (!dealer) {
@@ -1029,6 +1372,7 @@ export const resubmitApplication = async (userId) => {
 export const getStatus = async (userId) => {
   const dealer = await Dealer.findOne({
     user: userId,
+    isDeleted: { $ne: true },
   })
     .sort({
       createdAt: -1,
@@ -1208,6 +1552,7 @@ const formatWorkingHours = (hours) => {
 export const getProfile = async (userId) => {
   const dealer = await Dealer.findOne({
     user: userId,
+    isDeleted: { $ne: true },
   })
     .populate("user", "fullName email phone")
     .populate({
@@ -1260,9 +1605,6 @@ export const getProfile = async (userId) => {
 
     category:
       dealer.business?.category || "",
-
-    businessType:
-      dealer.business?.businessType || "",
 
     vehicleCategories:
       dealer.business?.vehicleCategories || [],
@@ -1396,7 +1738,7 @@ export const getProfile = async (userId) => {
 */
 
 export const updateProfile = async (userId, payload) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
   if (!dealer) {
     throw new ApiError(404, "Dealer profile not found");
@@ -1425,7 +1767,6 @@ export const updateProfile = async (userId, payload) => {
     ...(!isApprovedDealer(dealer) &&
       payload.phone !== undefined && { phone: payload.phone }),
     ...(payload.category !== undefined && { category: payload.category }),
-    ...(payload.businessType !== undefined && { businessType: payload.businessType }),
     ...(payload.vehicleCategories !== undefined && { vehicleCategories: payload.vehicleCategories }),
     ...(payload.vehicleBrands !== undefined && { vehicleBrands: payload.vehicleBrands }),
     ...(payload.description !== undefined && { description: payload.description }),
@@ -1502,6 +1843,7 @@ export const updateProfile = async (userId, payload) => {
 export const getSubscription = async (userId) => {
   const dealer = await Dealer.findOne({
     user: userId,
+    isDeleted: { $ne: true },
   }).populate({
     path: "subscription",
     populate: {
@@ -1602,7 +1944,7 @@ export const getSubscription = async (userId) => {
 };
 
 export const updateLogo = async (userId, file) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
   if (!dealer) {
     throw new ApiError(404, "Dealer not found");
@@ -1623,7 +1965,7 @@ export const updateLogo = async (userId, file) => {
 };
 
 export const updateCoverBanner = async (userId, file) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
   if (!dealer) {
     throw new ApiError(404, "Dealer not found");
@@ -1644,7 +1986,7 @@ export const updateCoverBanner = async (userId, file) => {
 };
 
 export const uploadShowroomGallery = async (userId, files = []) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
   if (!dealer) {
     throw new ApiError(404, "Dealer not found");
@@ -1684,7 +2026,7 @@ export const startTourVideoMultipartUpload = async (
   userId,
   { fileName, contentType, fileSize }
 ) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
   if (!dealer) {
     throw new ApiError(404, "Dealer not found");
@@ -1704,11 +2046,175 @@ export const startTourVideoMultipartUpload = async (
   };
 };
 
+export const deleteMyDealerProfile = async ({ userId, reason = "" }) => {
+  const session = await mongoose.startSession();
+  let fileKeysToDelete = [];
+
+  try {
+    session.startTransaction();
+
+    const dealer = await Dealer.findOne({
+      user: userId,
+      isDeleted: { $ne: true },
+    }).session(session);
+
+    if (!dealer) {
+      throw new ApiError(404, "Dealer profile not found");
+    }
+
+    const userObjectId = new mongoose.Types.ObjectId(userId);
+    const dealerId = dealer._id;
+    const listingFilter = {
+      dealer: dealerId,
+      listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+    };
+    const advertisementFilter = { createdByUser: userObjectId };
+
+    const [listings, advertisements] = await Promise.all([
+      VehicleListing.find(listingFilter).select("+isDeleted").session(session).lean(),
+      Advertisement.find(advertisementFilter).select("+isDeleted").session(session).lean(),
+    ]);
+
+    const listingIds = listings.map((listing) => listing._id);
+    const deletedAt = new Date();
+
+    fileKeysToDelete = [
+      ...listings.flatMap(pickListingFileKeys),
+      ...advertisements.flatMap(pickAdvertisementFileKeys),
+      ...pickDealerFileKeys(dealer),
+    ];
+
+    const snapshot = {
+      generatedAt: deletedAt,
+      dealer: {
+        id: String(dealer._id),
+        status: dealer.status,
+        isPublished: dealer.isPublished,
+        business: dealer.business,
+        branding: dealer.branding,
+        documents: dealer.documents,
+        location: dealer.location,
+        selectedPlan: dealer.selectedPlan,
+        subscription: dealer.subscription,
+        addOnSubscriptions: dealer.addOnSubscriptions,
+        createdAt: dealer.createdAt,
+        updatedAt: dealer.updatedAt,
+      },
+      listings: listings.map((listing) => ({
+        id: String(listing._id),
+        listingId: listing.listingId,
+        title: listing.vehicleInfo?.title || "",
+        status: listing.status,
+        createdAt: listing.createdAt,
+      })),
+      advertisements: advertisements.map((advertisement) => ({
+        id: String(advertisement._id),
+        advertisementId: advertisement.advertisementId,
+        name: advertisement.name,
+        status: advertisement.status,
+        createdAt: advertisement.createdAt,
+      })),
+    };
+
+    const [
+      listingCleanup,
+      advertisementCleanup,
+      savedVehicleCleanup,
+      leadCleanup,
+      viewLogCleanup,
+      dealerSubscriptionCleanup,
+    ] = await Promise.all([
+      VehicleListing.deleteMany(listingFilter).session(session),
+      Advertisement.deleteMany(advertisementFilter).session(session),
+      SavedVehicle.deleteMany({
+        ...(listingIds.length ? { listing: { $in: listingIds } } : { _id: null }),
+      }).session(session),
+      Lead.deleteMany({
+        $or: [
+          { dealerId },
+          ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      ViewLog.deleteMany({
+        $or: [
+          { dealerId },
+          ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      DealerSubscription.updateMany(
+        { dealer: dealerId, status: { $in: ["ACTIVE", "EXPIRED", "PENDING_ACTIVATION"] } },
+        { $set: { status: "CANCELLED" } },
+      ).session(session),
+    ]);
+
+    const cleanupSummary = {
+      listingsDeleted: listingCleanup.deletedCount || 0,
+      advertisementsDeleted: advertisementCleanup.deletedCount || 0,
+      savedVehiclesDeleted: savedVehicleCleanup.deletedCount || 0,
+      leadsDeleted: leadCleanup.deletedCount || 0,
+      viewLogsDeleted: viewLogCleanup.deletedCount || 0,
+      dealerSubscriptionsCancelled: dealerSubscriptionCleanup.modifiedCount || 0,
+      completedAt: deletedAt,
+    };
+
+    dealer.status = "BLOCKED";
+    dealer.isPublished = false;
+    dealer.isDeleted = true;
+    dealer.deletion = {
+      deletedAt,
+      reason,
+      snapshot,
+      cleanupSummary,
+    };
+    dealer.business = {
+      ...(dealer.business || {}),
+      email: "",
+      phone: "",
+      whatsapp: "",
+    };
+
+    const remainingPersonalListings = await VehicleListing.countDocuments({
+      owner: userObjectId,
+      listingSource: { $ne: LISTING_SOURCES.DEALER_BUSINESS },
+      isDeleted: false,
+      status: { $ne: "DRAFT" },
+    }).session(session);
+
+    await dealer.save({ session });
+    await User.findByIdAndUpdate(
+      userObjectId,
+      {
+        accountType: remainingPersonalListings > 0 ? "INDIVIDUAL_SELLER" : "BUYER",
+        dealerProfile: {
+          dealer: null,
+          businessName: "",
+          tradeLicenseDocumentUrl: "",
+        },
+      },
+      { session },
+    );
+
+    await session.commitTransaction();
+    await deleteStoredFilesSafely(fileKeysToDelete);
+
+    return {
+      deleted: true,
+      deletedAt,
+      cleanupSummary,
+    };
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
 export const getTourVideoMultipartPartUrl = async (
   userId,
   { key, uploadId, partNumber }
 ) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
   if (!dealer) {
     throw new ApiError(404, "Dealer not found");
@@ -1733,7 +2239,7 @@ export const completeTourVideoMultipartUpload = async (
   userId,
   { key, uploadId, parts, fileName, contentType, fileSize }
 ) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
   if (!dealer) {
     throw new ApiError(404, "Dealer not found");
@@ -1774,7 +2280,7 @@ export const completeTourVideoMultipartUpload = async (
 };
 
 export const abortTourVideoMultipartUpload = async (userId, { key, uploadId }) => {
-  const dealer = await Dealer.findOne({ user: userId });
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
   if (!dealer) {
     throw new ApiError(404, "Dealer not found");

@@ -57,6 +57,12 @@ const FAILED_TAP_STATUSES = new Set([
   "TIMEDOUT",
   "VOID",
 ]);
+const PLAN_AD_BENEFIT_TYPES = {
+  HOME_PAGE_BANNER: "HOMEPAGE_BANNER",
+  LISTING_BANNER: "LISTING_BANNER",
+  LARGE_CATEGORY_BANNER: "LARGE_ADS_SPACE",
+  SMALL_ADVERTISEMENT_SPACE: "SMALL_ADS_SPACE",
+};
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
@@ -302,6 +308,14 @@ const normalizeObjectIdStrings = (values = []) =>
         .map((value) => String(value || "").trim())
         .filter((value) => mongoose.Types.ObjectId.isValid(value)),
     ),
+  );
+
+const normalizeAdvertisementSelection = (selection = {}) =>
+  Object.fromEntries(
+    Object.keys(PLAN_AD_BENEFIT_TYPES).map((category) => [
+      category,
+      normalizeObjectIdStrings(selection?.[category] || []),
+    ]),
   );
 
 const attachBulkDraftsToSubscription = async ({
@@ -1471,14 +1485,34 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       lockedIntent.walletTransaction = walletPayment?.transaction?._id || null;
     }
 
+    const currentActiveSubscription = wasApprovedDealer
+      ? await DealerSubscription.findOne({
+          _id: dealer.subscription,
+          dealer: dealer._id,
+          status: "ACTIVE",
+          endDate: { $ne: null, $gt: new Date() },
+        }).session(session)
+      : null;
+    const pendingRenewal = dealer.pendingRenewal || {};
+    const isFutureRenewal = Boolean(
+      wasApprovedDealer &&
+        currentActiveSubscription &&
+        pendingRenewal.isRenewal &&
+        String(pendingRenewal.previousSubscription || "") ===
+          String(currentActiveSubscription._id),
+    );
+
     const previousBusinessPurchaseCount = await DealerSubscription.countDocuments({
       dealer: dealer._id,
       isAddOn: { $ne: true },
     }).session(session);
-    const immediateActivation = wasApprovedDealer;
-    const activationWindow = immediateActivation
+    const immediateActivation = wasApprovedDealer && !isFutureRenewal;
+    const activationStartDate = isFutureRenewal
+      ? currentActiveSubscription.endDate
+      : new Date();
+    const activationWindow = wasApprovedDealer
       ? getBusinessPlanActivationWindow({
-          approvedAt: new Date(),
+          approvedAt: activationStartDate,
           durationDays: dealer.selectedPlan.durationDays,
           launchOfferEnabled: resolvedPlanDoc?.launchOfferEnabled,
           launchOfferFreeMonths: resolvedPlanDoc?.launchOfferFreeMonths,
@@ -1486,6 +1520,12 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           previousPurchaseCount: previousBusinessPurchaseCount,
         })
       : { startDate: null, endDate: null, launchOfferApplied: false };
+    const selectedRenewalListingIds = normalizeObjectIdStrings(
+      pendingRenewal.selectedListingIds || [],
+    );
+    const selectedRenewalAdvertisementIdsByType = normalizeAdvertisementSelection(
+      pendingRenewal.selectedAdvertisementIdsByType || {},
+    );
 
     const [subscription] = await DealerSubscription.create(
       [
@@ -1499,6 +1539,16 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           endDate: activationWindow.endDate,
           amount: dealer.selectedPlan.amount,
           durationDaysSnapshot: dealer.selectedPlan.durationDays,
+          isRenewal: isFutureRenewal,
+          previousSubscription: isFutureRenewal
+            ? currentActiveSubscription._id
+            : null,
+          renewalSelection: isFutureRenewal
+            ? {
+                listingIds: selectedRenewalListingIds,
+                advertisementIdsByType: selectedRenewalAdvertisementIdsByType,
+              }
+            : { listingIds: [], advertisementIdsByType: {} },
           homepageBannerSnapshot: resolvedPlanDoc?.homepageBanner ?? null,
           listingBannerSnapshot: resolvedPlanDoc?.listingBanner ?? null,
           largeAdsSpaceSnapshot: resolvedPlanDoc?.largeAdsSpace ?? null,
@@ -1546,6 +1596,10 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
             paymentIntent: lockedIntent._id,
             isAddOn: true,
             promotionTypeSnapshot: addOn.promotionType || "NONE",
+            isRenewal: isFutureRenewal,
+            previousSubscription: isFutureRenewal
+              ? currentActiveSubscription._id
+              : null,
             status: immediateActivation ? "ACTIVE" : "PENDING_ACTIVATION",
           })),
           { session },
@@ -1557,15 +1611,17 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       await walletPayment.transaction.save({ session });
     }
 
-    const existingBulkSubscription = await UserSubscription.findOne({
-      user: lockedIntent.user,
-      plan: dealer.selectedPlan.plan,
-      category: "BULK_LISTING",
-      subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
-      dealer: dealer._id,
-      status: "ACTIVE",
-      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
-    }).session(session);
+    const existingBulkSubscription = isFutureRenewal
+      ? null
+      : await UserSubscription.findOne({
+          user: lockedIntent.user,
+          plan: dealer.selectedPlan.plan,
+          category: "BULK_LISTING",
+          subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+          dealer: dealer._id,
+          status: "ACTIVE",
+          $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+        }).session(session);
 
     if (!existingBulkSubscription && resolvedPlanDoc) {
       const [newBusinessSubscription] = await UserSubscription.create(
@@ -1591,7 +1647,9 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
         ],
         { session },
       );
-      dealer.business.businessSubscriptionRef = newBusinessSubscription._id;
+      if (!isFutureRenewal) {
+        dealer.business.businessSubscriptionRef = newBusinessSubscription._id;
+      }
     } else if (existingBulkSubscription) {
       dealer.business.businessSubscriptionRef = existingBulkSubscription._id;
     }
@@ -1600,8 +1658,10 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       dealer.appId = await generateDealerApplicationId({ session });
     }
 
-    dealer.subscription = subscription._id;
-    dealer.addOnSubscriptions = addOnSubscriptions.map((addOnSubscription) => addOnSubscription._id);
+    if (!isFutureRenewal) {
+      dealer.subscription = subscription._id;
+      dealer.addOnSubscriptions = addOnSubscriptions.map((addOnSubscription) => addOnSubscription._id);
+    }
     dealer.status = wasApprovedDealer ? "APPROVED" : "PENDING_VERIFICATION";
     dealer.currentStep = 9;
     dealer.submittedAt = dealer.submittedAt || new Date();
@@ -2319,6 +2379,17 @@ export const initiateDealerSubscriptionPaymentService = async ({
       coreAmount: roundMoney(dealer.selectedPlan.amount),
       addOnAmount,
       addOnPlanIds: selectedDealerAddOns.map((addOn) => String(addOn.plan)),
+      renewal: dealer.pendingRenewal?.isRenewal
+        ? {
+            previousSubscription: String(dealer.pendingRenewal.previousSubscription || ""),
+            listingCount: dealer.pendingRenewal.selectedListingIds?.length || 0,
+            advertisementCounts: Object.fromEntries(
+              Object.entries(
+                dealer.pendingRenewal.selectedAdvertisementIdsByType || {},
+              ).map(([category, ids]) => [category, Array.isArray(ids) ? ids.length : 0]),
+            ),
+          }
+        : null,
       redirectContext: dealer.status === "APPROVED" ? "DEALER_DASHBOARD" : "DEALER_ONBOARDING",
     },
     currency: resolvedDealerPlan.currency,

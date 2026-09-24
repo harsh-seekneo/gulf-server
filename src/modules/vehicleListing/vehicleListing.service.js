@@ -2561,6 +2561,15 @@ const getDealerPlanTier = (planName = "") => {
   return "";
 };
 
+const getDealerBusinessFeatureEntitlements = (subscription) => {
+  const businessFeatures = subscription?.plan?.businessFeatures || {};
+
+  return {
+    websiteLink: Boolean(businessFeatures.websiteLink),
+    socialMediaLinks: Boolean(businessFeatures.socialMediaLinks),
+  };
+};
+
 const mapDealerHours = (hours = {}) =>
   Object.entries(hours || {}).map(([day, value]) => ({
     day,
@@ -2619,6 +2628,7 @@ export const getPublicSellerProfileService = async ({
       _id: sellerObjectId,
       status: "APPROVED",
       isPublished: true,
+      isDeleted: { $ne: true },
     }).lean();
 
     if (publicDealer?.user) {
@@ -2643,6 +2653,7 @@ export const getPublicSellerProfileService = async ({
         user: sellerObjectId,
         status: "APPROVED",
         isPublished: true,
+        isDeleted: { $ne: true },
       })
         .sort({ updatedAt: -1, createdAt: -1 })
         .lean()
@@ -2657,6 +2668,10 @@ export const getPublicSellerProfileService = async ({
         dealer: publicDealer._id,
         status: "ACTIVE",
       })
+        .populate({
+          path: "plan",
+          select: "businessFeatures",
+        })
         .sort({ endDate: -1, createdAt: -1 })
         .lean()
     : null;
@@ -2667,6 +2682,9 @@ export const getPublicSellerProfileService = async ({
   const selectedPlanTier = getDealerPlanTier(selectedPlanSnapshot);
   const dealerPlanSnapshot = activePlanTier ? activePlanSnapshot : selectedPlanSnapshot || activePlanSnapshot;
   const dealerPlanTier = activePlanTier || selectedPlanTier;
+  const dealerBusinessFeatures = getDealerBusinessFeatureEntitlements(activeDealerSubscription);
+  const canShowWebsite = Boolean(publicDealer && dealerBusinessFeatures.websiteLink);
+  const canShowSocialMedia = Boolean(publicDealer && dealerBusinessFeatures.socialMediaLinks);
 
   const baseMatch = {
     ...(isPlatformSeller ? { createdByAdmin: true } : { owner: sellerObjectId }),
@@ -2859,10 +2877,10 @@ export const getPublicSellerProfileService = async ({
           : publicDealer
           ? dealerBusiness.description || `${sellerName} offers verified vehicle listings on GulfInCart.`
           : `${sellerName} is a private seller on GulfInCart with active marketplace listings.`,
-      website: dealerBusiness.website || "",
-      instagram: dealerBusiness.instagram || "",
-      twitter: dealerBusiness.twitter || "",
-      facebook: dealerBusiness.facebook || "",
+      website: canShowWebsite ? dealerBusiness.website || "" : "",
+      instagram: canShowSocialMedia ? dealerBusiness.instagram || "" : "",
+      twitter: canShowSocialMedia ? dealerBusiness.twitter || "" : "",
+      facebook: canShowSocialMedia ? dealerBusiness.facebook || "" : "",
       mapsLink: dealerLocation.mapsLink || "",
       coordinates: {
         lat: dealerLocation.lat,
@@ -2875,6 +2893,7 @@ export const getPublicSellerProfileService = async ({
         ? {
             name: dealerPlanSnapshot,
             tier: dealerPlanTier,
+            businessFeatures: dealerBusinessFeatures,
             startDate: activeDealerSubscription?.startDate || publicDealer?.submittedAt || publicDealer?.createdAt,
             endDate: activeDealerSubscription?.endDate || null,
           }
@@ -3021,7 +3040,9 @@ const recordListingView = async (listing, viewContext = {}) => {
     return { counted: false, reason: "deduped" };
   }
 
-  const dealer = ownerObjectId ? await Dealer.findOne({ user: ownerObjectId }).select("_id") : null;
+  const dealer = ownerObjectId
+    ? await Dealer.findOne({ user: ownerObjectId, isDeleted: { $ne: true } }).select("_id")
+    : null;
 
   await Promise.all([
     VehicleListing.updateOne(
@@ -5167,6 +5188,7 @@ const getBulkListingSourceContext = async (userId, subscriptionId, subscription 
   const dealer = await Dealer.findOne({
     user: userId,
     status: "APPROVED",
+    isDeleted: { $ne: true },
     "business.businessSubscriptionRef": subscriptionId,
   }).select("_id subscription business.businessSubscriptionRef");
 

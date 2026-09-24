@@ -18,6 +18,7 @@ import {
 import {
   isMessageCentralConfigured,
   sendMessageCentralOtp,
+  sendTransactionalSms,
   verifyMessageCentralOtp,
 } from "../../utils/sms.service.js";
 
@@ -151,9 +152,12 @@ const findUserByContact = async (contact, options = {}) => {
   const select = options.select || "";
 
   if (normalizedContact.includes("@")) {
-    return User.findOne({
-      email: normalizedContact.toLowerCase(),
-    }).select(select);
+    return {
+      user: await User.findOne({
+        email: normalizedContact.toLowerCase(),
+      }).select(select),
+      contactType: "email",
+    };
   }
 
   const parsedPhone = parsePhoneContact(normalizedContact);
@@ -171,7 +175,10 @@ const findUserByContact = async (contact, options = {}) => {
         phone: parsedPhone.phone,
       };
 
-  return User.findOne(query).select(select);
+  return {
+    user: await User.findOne(query).select(select),
+    contactType: "phone",
+  };
 };
 
 const buildEmailVerificationUrl = (token) => {
@@ -423,12 +430,17 @@ export const registerUserService = async (payload) => {
 };
 
 export const loginUserService = async (payload) => {
-  const user =
-    payload.loginType === "phone"
-      ? await findUserByContact(payload.phone, { select: "+password" })
-      : await User.findOne({
-          email: payload.email.toLowerCase().trim(),
-        }).select("+password");
+  let user;
+
+  if (payload.loginType === "phone") {
+    ({ user } = await findUserByContact(payload.phone, {
+      select: "+password",
+    }));
+  } else {
+    user = await User.findOne({
+      email: payload.email.toLowerCase().trim(),
+    }).select("+password");
+  }
 
   assertUserCanAuthenticate(user);
 
@@ -673,7 +685,7 @@ export const verifyPhoneOtpService = async ({
 };
 
 export const forgotPasswordService = async ({ contact }) => {
-  const user = await findUserByContact(contact, {
+  const { user, contactType } = await findUserByContact(contact, {
     select: "+passwordResetOtpHash +passwordResetOtpExpiresAt",
   });
 
@@ -693,11 +705,16 @@ export const forgotPasswordService = async ({ contact }) => {
   user.passwordResetTokenExpiresAt = null;
   await user.save();
 
-  if (user.email) {
+  if (contactType === "email" && user.email) {
     await sendPasswordResetOtpEmail({
       to: user.email,
       fullName: user.fullName,
       otp,
+    });
+  } else if (contactType === "phone" && user.phone) {
+    await sendTransactionalSms({
+      destinationPhoneNumber: `${user.countryCode || ""}${user.phone}`,
+      messageContent: `Your GulfInCart password reset OTP is ${otp}. It expires in 10 minutes.`,
     });
   }
 
@@ -710,7 +727,7 @@ export const forgotPasswordService = async ({ contact }) => {
 };
 
 export const verifyPasswordOtpService = async ({ contact, otp }) => {
-  const user = await findUserByContact(contact, {
+  const { user } = await findUserByContact(contact, {
     select:
       "+passwordResetOtpHash +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt",
   });
@@ -748,7 +765,7 @@ export const resetPasswordService = async ({
   resetToken,
   password,
 }) => {
-  const user = await findUserByContact(contact, {
+  const { user } = await findUserByContact(contact, {
     select:
       "+password +passwordResetOtpHash +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt",
   });

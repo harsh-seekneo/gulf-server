@@ -94,6 +94,31 @@ const dealerSubscriptionSchema = new mongoose.Schema(
       index: true,
     },
 
+    isRenewal: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+
+    previousSubscription: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "DealerSubscription",
+      default: null,
+      index: true,
+    },
+
+    renewalSelection: {
+      listingIds: {
+        type: [mongoose.Schema.Types.ObjectId],
+        ref: "VehicleListing",
+        default: [],
+      },
+      advertisementIdsByType: {
+        type: mongoose.Schema.Types.Mixed,
+        default: {},
+      },
+    },
+
     promotionTypeSnapshot: {
       type: String,
       default: "NONE",

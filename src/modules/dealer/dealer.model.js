@@ -432,6 +432,27 @@ const dealerSchema = new mongoose.Schema(
       },
     ],
 
+    pendingRenewal: {
+      isRenewal: {
+        type: Boolean,
+        default: false,
+      },
+      previousSubscription: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "DealerSubscription",
+        default: null,
+      },
+      selectedListingIds: {
+        type: [mongoose.Schema.Types.ObjectId],
+        ref: "VehicleListing",
+        default: [],
+      },
+      selectedAdvertisementIdsByType: {
+        type: mongoose.Schema.Types.Mixed,
+        default: {},
+      },
+    },
+
     /*
     |--------------------------------------------------------------------------
     | Active Subscription
@@ -492,6 +513,31 @@ const dealerSchema = new mongoose.Schema(
     isPublished: {
       type: Boolean,
       default: false,
+    },
+
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+
+    deletion: {
+      deletedAt: {
+        type: Date,
+        default: null,
+      },
+      reason: {
+        type: String,
+        default: "",
+      },
+      snapshot: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null,
+      },
+      cleanupSummary: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null,
+      },
     },
 
     translations: {

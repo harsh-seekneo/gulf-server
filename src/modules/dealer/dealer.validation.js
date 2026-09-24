@@ -91,6 +91,11 @@ export const planStepSchema = Joi.object({
   planId: Joi.string().required(), // SubscriptionPlan _id
   durationDays: Joi.number().required(),
   addOnPlanIds: Joi.array().items(Joi.string()).default([]),
+  renewalMode: Joi.boolean().default(false),
+  selectedListingIds: Joi.array().items(Joi.string()).default([]),
+  selectedAdvertisementIdsByType: Joi.object()
+    .pattern(Joi.string(), Joi.array().items(Joi.string()))
+    .default({}),
 });
 
 export const paymentStepSchema = Joi.object({

@@ -20,9 +20,7 @@ import {
   getOfferDays,
 } from "../dealerSubscription/dealerSubscription.utils.js";
 import { applyLocationCountryMatch } from "../../utils/adminCountryFilter.js";
-import { generateDealerApplicationId } from "../dealer/dealerApplicationId.service.js";
-import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
-import { assertPlanCountryActiveForUser } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
+import * as userDealerService from "../dealer/dealer.service.js";
 import { generateUserId } from "../../utils/user.utils.js";
 import {
   MOBILE_NATIONAL_LENGTHS,
@@ -34,24 +32,13 @@ import {
 } from "../../utils/sms.service.js";
 import { sendUserEmailVerification } from "../../utils/email.service.js";
 import AdminDealerPhoneVerification from "./adminDealerPhoneVerification.model.js";
-import { PaymentIntent } from "../payment/payment.model.js";
-import {
-  PAYMENT_PROVIDERS,
-  PAYMENT_PURPOSES,
-  PAYMENT_STATUSES,
-} from "../payment/payment.constants.js";
+import { grantDealerSubscriptionByAdminService } from "../payment/payment.service.js";
 
 const diffDays = (startDate, endDate) =>
   Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
 
 const GCC_COUNTRY_ISOS = ["BH", "SA", "AE", "QA", "KW", "OM"];
 const GCC_COUNTRY_CODES = ["+973", "+966", "+971", "+974", "+965", "+968"];
-
-const generateDealerSubscriptionId = () =>
-  `SUB-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`.toUpperCase();
-
-const generateAdminPaymentPublicId = () =>
-  `PAY-ADMIN-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`.toUpperCase();
 
 const hashValue = (value) => {
   return crypto
@@ -118,111 +105,6 @@ const assertAdminPhoneVerificationToken = async ({
   }
 
   return verification;
-};
-
-const buildUserSubscriptionPayload = ({
-  userId,
-  plan,
-  amount,
-  durationDays,
-  activationWindow,
-  paymentMethod,
-  paymentReference,
-}) => ({
-  user: userId,
-  plan: plan._id,
-  category: "BULK_LISTING",
-  isAddOn: false,
-  promotionTypeSnapshot: plan.promotionType || "NONE",
-  planNameSnapshot: plan.planName,
-  listingDurationSnapshot: plan.listingDuration,
-  maxPhotosSnapshot: plan.maxPhotos,
-  maxVideosSnapshot: plan.maxVideos,
-  activeListingCountSnapshot: plan.activeListingCount,
-  validityDaysSnapshot: durationDays,
-  homepageBannerSnapshot: plan.homepageBanner,
-  listingBannerSnapshot: plan.listingBanner,
-  largeAdsSpaceSnapshot: plan.largeAdsSpace,
-  smallAdsSpaceSnapshot: plan.smallAdsSpace,
-  featuresSnapshot: plan.features || [],
-  pricePaid: amount,
-  currency: plan.currency || "BHD",
-  paymentMethod,
-  walletAmountUsed: 0,
-  onlineAmountPaid: amount,
-  activatedAt: activationWindow.startDate,
-  expiresAt: activationWindow.endDate,
-  paymentReference,
-  status: "ACTIVE",
-});
-
-const resolveSelectedDealerPlan = async ({ planId, durationDays, user, session }) => {
-  const plan = await SubscriptionPlan.findOne({
-    _id: planId,
-    category: "BUSINESS_PAGE",
-    isAddOn: { $ne: true },
-    status: "ACTIVE",
-  }).session(session);
-
-  if (!plan) {
-    throw ApiError(404, "Business page plan not found");
-  }
-
-  const resolvedPlan = assertPlanCountryActiveForUser({ plan, user });
-  const tier = durationDays
-    ? resolvedPlan.pricingTiers?.find(
-        (item) => Number(item.durationDays) === Number(durationDays)
-      )
-    : resolvedPlan.pricingTiers?.[0];
-
-  if (!tier) {
-    throw ApiError(400, "Invalid business plan duration selected");
-  }
-
-  return {
-    plan: resolvedPlan,
-    durationDays: Number(tier.durationDays),
-    amount: Number(tier.finalPrice ?? resolvedPlan.finalPrice ?? tier.price ?? 0),
-  };
-};
-
-const resolveSelectedAddOns = async ({ selectedAddOns, user, session }) => {
-  const addOnIds = (selectedAddOns || []).map((item) => item.plan).filter(Boolean);
-
-  if (!addOnIds.length) return [];
-
-  const plans = await SubscriptionPlan.find({
-    _id: { $in: addOnIds },
-    category: "BUSINESS_PAGE",
-    isAddOn: true,
-    status: "ACTIVE",
-  }).session(session);
-
-  if (plans.length !== addOnIds.length) {
-    throw ApiError(400, "Invalid dealer add-on selected");
-  }
-
-  return plans.map((plan) => {
-    const resolvedPlan = assertPlanCountryActiveForUser({ plan, user });
-    const requested = selectedAddOns.find(
-      (item) => String(item.plan) === String(plan._id)
-    );
-    const tier =
-      resolvedPlan.pricingTiers?.find(
-        (item) => Number(item.durationDays) === Number(requested?.durationDays)
-      ) || resolvedPlan.pricingTiers?.[0] || {};
-
-    return {
-      plan: resolvedPlan._id,
-      planNameSnapshot: resolvedPlan.planName,
-      amount: Number(tier.finalPrice ?? resolvedPlan.finalPrice ?? tier.price ?? 0),
-      baseAmount: Number(tier.basePrice ?? resolvedPlan.basePrice ?? 0),
-      taxAmount: Number(tier.vatAmount ?? resolvedPlan.vatAmount ?? 0),
-      durationDays: Number(tier.durationDays || requested?.durationDays || 0) || null,
-      promotionType: resolvedPlan.promotionType || "NONE",
-      resolvedPlan,
-    };
-  });
 };
 
 export const uploadAdminDealerAsset = async ({
@@ -648,12 +530,12 @@ export const updateReviewStatus = async (
 export const createVerifiedDealerByAdmin = async ({ payload, adminUserId }) => {
   const session = await mongoose.startSession();
   let emailVerificationToSend = null;
+  let user;
 
   try {
     session.startTransaction();
 
     const mode = payload.mode;
-    let user;
 
     if (mode === "EXISTING_USER") {
       user = await User.findById(payload.userId)
@@ -753,233 +635,6 @@ export const createVerifiedDealerByAdmin = async ({ payload, adminUserId }) => {
       await user.save({ session });
     }
 
-    const selectedPlan = await resolveSelectedDealerPlan({
-      planId: payload.dealer.selectedPlan.plan,
-      durationDays: payload.dealer.selectedPlan.durationDays,
-      user,
-      session,
-    });
-
-    const selectedAddOns = await resolveSelectedAddOns({
-      selectedAddOns: payload.dealer.selectedAddOns || [],
-      user,
-      session,
-    });
-
-    const reviewedAt = new Date();
-    const activationWindow = getBusinessPlanActivationWindow({
-      approvedAt: reviewedAt,
-      durationDays: selectedPlan.durationDays,
-      launchOfferEnabled: selectedPlan.plan.launchOfferEnabled,
-      launchOfferFreeMonths: selectedPlan.plan.launchOfferFreeMonths,
-      launchOfferFirstPurchaseOnly: selectedPlan.plan.launchOfferFirstPurchaseOnly,
-      previousPurchaseCount: 0,
-    });
-
-    const paymentMethod = "MANUAL";
-    const paymentReference = `ADMIN-MANUAL-${Date.now()}`;
-
-    const dealerData = {
-      user: user._id,
-      status: "APPROVED",
-      appId: existingDealer?.appId || await generateDealerApplicationId(),
-      currentStep: 9,
-      submittedAt: reviewedAt,
-      business: {
-        ...payload.dealer.business,
-        businessSubscriptionRef: null,
-      },
-      branding: payload.dealer.branding,
-      documents: [
-        {
-          name: "Trade License Certificate",
-          url: payload.dealer.business.tradeLicenseUrl,
-          key:
-            payload.dealer.documents?.find(
-              (document) =>
-                document?.type === "TRADE_LICENSE_CERTIFICATE" ||
-                document?.name === "Trade License Certificate"
-            )?.key || "",
-          type: "TRADE_LICENSE_CERTIFICATE",
-          status: "VERIFIED",
-          uploadedAt: reviewedAt,
-        },
-      ],
-      location: payload.dealer.location,
-      hours: payload.dealer.hours || {},
-      selectedPlan: {
-        plan: selectedPlan.plan._id,
-        planNameSnapshot: selectedPlan.plan.planName,
-        durationDays: selectedPlan.durationDays,
-        amount: selectedPlan.amount,
-      },
-      selectedAddOns: selectedAddOns.map((addOn) => ({
-        plan: addOn.plan,
-        planNameSnapshot: addOn.planNameSnapshot,
-        amount: addOn.amount,
-        durationDays: addOn.durationDays || selectedPlan.durationDays,
-        promotionType: addOn.promotionType,
-      })),
-      payment: {
-        paymentMethod,
-        status: "PAID",
-        paymentReference,
-      },
-      adminReview: {
-        reviewedBy: adminUserId,
-        reviewedAt,
-        reason: "ADMIN_CREATED_VERIFIED_DEALER",
-        note: payload.payment?.note || "",
-      },
-      isPublished: true,
-      subscription: null,
-      addOnSubscriptions: [],
-    };
-
-    const dealer = existingDealer || new Dealer();
-    dealer.set(dealerData);
-    await dealer.save({ session });
-
-    const [subscription] = await DealerSubscription.create(
-      [
-        {
-          subId: generateDealerSubscriptionId(),
-          dealer: dealer._id,
-          plan: selectedPlan.plan._id,
-          planNameSnapshot: selectedPlan.plan.planName,
-          currency: selectedPlan.plan.currency || "BHD",
-          startDate: activationWindow.startDate,
-          endDate: activationWindow.endDate,
-          amount: selectedPlan.amount,
-          durationDaysSnapshot: selectedPlan.durationDays,
-          homepageBannerSnapshot: selectedPlan.plan.homepageBanner ?? null,
-          listingBannerSnapshot: selectedPlan.plan.listingBanner ?? null,
-          largeAdsSpaceSnapshot: selectedPlan.plan.largeAdsSpace ?? null,
-          smallAdsSpaceSnapshot: selectedPlan.plan.smallAdsSpace ?? null,
-          launchOfferEnabledSnapshot: Boolean(selectedPlan.plan.launchOfferEnabled),
-          launchOfferFreeMonthsSnapshot: Number(selectedPlan.plan.launchOfferFreeMonths || 0),
-          launchOfferFirstPurchaseOnlySnapshot:
-            selectedPlan.plan.launchOfferFirstPurchaseOnly !== false,
-          launchOfferApplied: activationWindow.launchOfferApplied,
-          activatedAt: activationWindow.startDate,
-          paymentMethod,
-          walletAmountUsed: 0,
-          onlineAmountPaid: selectedPlan.amount,
-          paymentReference,
-          status: "ACTIVE",
-        },
-      ],
-      { session }
-    );
-
-    const addOnSubscriptions = selectedAddOns.length
-      ? await DealerSubscription.create(
-          selectedAddOns.map((addOn) => ({
-            subId: generateDealerSubscriptionId(),
-            dealer: dealer._id,
-            plan: addOn.plan,
-            planNameSnapshot: addOn.planNameSnapshot,
-            currency: selectedPlan.plan.currency || "BHD",
-            startDate: activationWindow.startDate,
-            endDate: activationWindow.endDate,
-            amount: addOn.amount,
-            durationDaysSnapshot: addOn.durationDays || selectedPlan.durationDays,
-            paymentMethod,
-            walletAmountUsed: 0,
-            onlineAmountPaid: addOn.amount,
-            paymentReference,
-            isAddOn: true,
-            promotionTypeSnapshot: addOn.promotionType || "NONE",
-            status: "ACTIVE",
-            activatedAt: activationWindow.startDate,
-          })),
-          { session }
-        )
-      : [];
-
-    const [businessSubscription] = await UserSubscription.create(
-      [
-        buildUserSubscriptionPayload({
-          userId: user._id,
-          plan: selectedPlan.plan,
-          amount: selectedPlan.amount,
-          durationDays: selectedPlan.durationDays,
-          activationWindow,
-          paymentMethod,
-          paymentReference: `DEALER-${subscription.subId}`,
-        }),
-      ],
-      { session }
-    );
-
-    const totalPaymentAmount =
-      selectedPlan.amount +
-      selectedAddOns.reduce((sum, addOn) => sum + Number(addOn.amount || 0), 0);
-    const [paymentIntent] = await PaymentIntent.create(
-      [
-        {
-          publicId: generateAdminPaymentPublicId(),
-          provider: PAYMENT_PROVIDERS.ADMIN,
-          purpose: PAYMENT_PURPOSES.DEALER_SUBSCRIPTION,
-          user: user._id,
-          targetModel: "DealerSubscription",
-          targetId: subscription._id,
-          currency: selectedPlan.plan.currency || "BHD",
-          amount: totalPaymentAmount,
-          walletAmount: 0,
-          onlineAmount: totalPaymentAmount,
-          status: PAYMENT_STATUSES.CAPTURED,
-          providerChargeId: paymentReference,
-          providerStatus: paymentMethod,
-          idempotencyKey: `ADMIN-DEALER-${dealer._id}-${Date.now()}`,
-          paidAt: reviewedAt,
-          metadata: {
-            dealerId: String(dealer._id),
-            planId: String(selectedPlan.plan._id),
-            planName: selectedPlan.plan.planName,
-            durationDays: selectedPlan.durationDays,
-            coreAmount: selectedPlan.amount,
-            addOnAmount: totalPaymentAmount - selectedPlan.amount,
-            paymentMethod,
-            paymentReference,
-            createdByAdmin: String(adminUserId),
-          },
-        },
-      ],
-      { session }
-    );
-
-    dealer.subscription = subscription._id;
-    dealer.addOnSubscriptions = addOnSubscriptions.map((item) => item._id);
-    dealer.business.businessSubscriptionRef = businessSubscription._id;
-    dealer.payment.paymentIntent = paymentIntent._id;
-    await dealer.save({ session });
-
-    subscription.paymentIntent = paymentIntent._id;
-    await subscription.save({ session });
-
-    if (addOnSubscriptions.length) {
-      await DealerSubscription.updateMany(
-        { _id: { $in: addOnSubscriptions.map((item) => item._id) } },
-        { $set: { paymentIntent: paymentIntent._id } },
-        { session }
-      );
-    }
-
-    businessSubscription.paymentIntent = paymentIntent._id;
-    await businessSubscription.save({ session });
-
-    await User.findByIdAndUpdate(
-      user._id,
-      {
-        accountType: "DEALER",
-        "dealerProfile.dealer": dealer._id,
-        "dealerProfile.businessName": dealer.business?.name || "",
-        "dealerProfile.tradeLicenseDocumentUrl": dealer.business?.tradeLicenseUrl || "",
-      },
-      { session }
-    );
-
     if (!user.isEmailVerified) {
       const emailVerificationToken = generateToken();
       user.emailVerificationTokenHash = hashValue(emailVerificationToken);
@@ -995,13 +650,72 @@ export const createVerifiedDealerByAdmin = async ({ payload, adminUserId }) => {
 
     await session.commitTransaction();
 
+    const draft = await userDealerService.getOrCreateDraft(user._id);
+    const tradeLicenseDocument = payload.dealer.documents?.find(
+      (document) =>
+        document?.type === "TRADE_LICENSE_CERTIFICATE" ||
+        document?.name === "Trade License Certificate" ||
+        document?.name === "Trade Licence Certificate"
+    );
+
+    await userDealerService.saveDraft(user._id, {
+      ...payload.dealer,
+      currentStep: 7,
+      documents: [
+        {
+          name: "Trade License Certificate",
+          url: payload.dealer.business.tradeLicenseUrl,
+          key: tradeLicenseDocument?.key || "",
+          type: "TRADE_LICENSE_CERTIFICATE",
+          status: "PENDING",
+        },
+      ],
+      payment: {
+        paymentMethod: "admin_grant",
+      },
+    });
+
+    const planId = payload.dealer.selectedPlan.plan;
+    const durationDays = Number(payload.dealer.selectedPlan.durationDays);
+    const addOnPlanIds = (payload.dealer.selectedAddOns || [])
+      .map((addOn) => addOn.plan)
+      .filter(Boolean)
+      .map(String);
+
+    await userDealerService.submitPlan(
+      draft._id,
+      user._id,
+      planId,
+      durationDays,
+      addOnPlanIds,
+    );
+
+    const granted = await grantDealerSubscriptionByAdminService({
+      dealerId: draft._id,
+      userId: user._id,
+      adminUserId,
+      note: payload.payment?.note || "",
+    });
+
+    const dealer = await updateReviewStatus(
+      granted.dealer?._id || draft._id,
+      "APPROVED",
+      adminUserId,
+      {
+        reason: "ADMIN_CREATED_VERIFIED_DEALER",
+        note: payload.payment?.note || "",
+      },
+    );
+
     if (emailVerificationToSend) {
       await sendUserEmailVerification(emailVerificationToSend);
     }
 
     return getByIdForAdmin(dealer._id);
   } catch (error) {
-    await session.abortTransaction();
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
     throw error;
   } finally {
     session.endSession();

@@ -195,6 +195,9 @@ const normalizePaymentMethod = (method) => {
 };
 
 const getPaymentMethodFromIntent = (paymentIntent) =>
+  paymentIntent.provider === PAYMENT_PROVIDERS.ADMIN
+    ? "ADMIN_GRANT"
+    :
   paymentIntent.walletAmount > 0 && paymentIntent.onlineAmount > 0
     ? "MIXED"
     : paymentIntent.walletAmount > 0
@@ -1426,6 +1429,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
     }
 
     const isSuccessful =
+      lockedIntent.provider === PAYMENT_PROVIDERS.ADMIN ||
       lockedIntent.provider === PAYMENT_PROVIDERS.INTERNAL_WALLET ||
       SUCCESSFUL_TAP_STATUSES.has(charge?.status);
 
@@ -1727,6 +1731,71 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
   } finally {
     session.endSession();
   }
+};
+
+export const grantDealerSubscriptionByAdminService = async ({
+  dealerId,
+  userId,
+  adminUserId,
+  note = "",
+}) => {
+  const dealer = await Dealer.findOne({
+    _id: dealerId,
+    user: userId,
+  });
+
+  if (!dealer) {
+    throw ApiError(404, "Dealer profile not found");
+  }
+
+  if (!dealer.selectedPlan?.plan) {
+    throw ApiError(400, "No plan selected");
+  }
+
+  const user = await User.findById(userId).select("countryIso countryCode");
+  const selectedPlanDoc = await SubscriptionPlan.findById(dealer.selectedPlan.plan);
+  const resolvedPlan = assertPlanCountryActiveForUser({
+    plan: selectedPlanDoc,
+    user,
+  });
+  const selectedDealerAddOns = Array.isArray(dealer.selectedAddOns)
+    ? dealer.selectedAddOns
+    : [];
+  const addOnAmount = roundMoney(
+    selectedDealerAddOns.reduce((sum, addOn) => sum + Number(addOn.amount || 0), 0),
+  );
+  const amount = roundMoney(Number(dealer.selectedPlan.amount || 0) + addOnAmount);
+  const [paymentIntent] = await PaymentIntent.create([
+    {
+      publicId: generatePaymentPublicId(),
+      provider: PAYMENT_PROVIDERS.ADMIN,
+      purpose: PAYMENT_PURPOSES.DEALER_SUBSCRIPTION,
+      user: userId,
+      targetModel: "Dealer",
+      targetId: dealer._id,
+      currency: getPaymentCurrency(resolvedPlan.currency),
+      amount,
+      walletAmount: 0,
+      onlineAmount: amount,
+      status: PAYMENT_STATUSES.CREATED,
+      providerStatus: "ADMIN_GRANT",
+      providerChargeId: `ADMIN-GRANT-${Date.now()}-${crypto.randomUUID()}`,
+      idempotencyKey: `ADMIN-DEALER:${dealer._id}:${Date.now()}:${crypto.randomUUID()}`,
+      metadata: {
+        dealerId: String(dealer._id),
+        planId: String(dealer.selectedPlan.plan),
+        planName: dealer.selectedPlan.planNameSnapshot,
+        durationDays: dealer.selectedPlan.durationDays,
+        coreAmount: roundMoney(dealer.selectedPlan.amount),
+        addOnAmount,
+        addOnPlanIds: selectedDealerAddOns.map((addOn) => String(addOn.plan)),
+        createdByAdmin: String(adminUserId),
+        note,
+      },
+    },
+  ]);
+
+  return finalizeDealerSubscriptionPayment({ paymentIntent });
 };
 
 export const initiateAdvertisementPaymentService = async ({

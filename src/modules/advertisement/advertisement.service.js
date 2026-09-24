@@ -1498,7 +1498,25 @@ export const getAdvertisementsService = async (query) => {
   ];
 
   if (countryIso) {
-    preFacetStages.push({ $match: { "createdByUser.countryIso": countryIso } });
+    preFacetStages.push({
+      $match: {
+        $or: [
+          { "details.countryIso": countryIso },
+          {
+            $and: [
+              {
+                $or: [
+                  { "details.countryIso": { $exists: false } },
+                  { "details.countryIso": null },
+                  { "details.countryIso": "" },
+                ],
+              },
+              { "createdByUser.countryIso": countryIso },
+            ],
+          },
+        ],
+      },
+    });
   }
 
   const [result = {}] = await Advertisement.aggregate([

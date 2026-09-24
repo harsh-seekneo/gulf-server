@@ -20,6 +20,8 @@
     "migrate:listing-promotions": "node src/scripts/resyncListingAddOnPromotions.js --apply",
     "backfill:advertisement-bundle-slots:dry": "node src/scripts/backfillAdvertisementBundleSlots.js",
     "backfill:advertisement-bundle-slots": "node src/scripts/backfillAdvertisementBundleSlots.js --apply",
+    "backfill:admin-advertisement-country:dry": "node src/scripts/backfillAdminAdvertisementCountry.js",
+    "backfill:admin-advertisement-country": "node src/scripts/backfillAdminAdvertisementCountry.js --apply",
     "seed:admin": "node src/scripts/seedAdmin.js",
     "seed:subscriptions": "node src/scripts/seedSubscriptionPlans.js",
     "seed:advertisement-promotions": "node src/scripts/seedAdvertisementPromotions.js",

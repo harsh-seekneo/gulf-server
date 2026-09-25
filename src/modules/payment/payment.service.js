@@ -68,6 +68,67 @@ const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
 const FREE_PLAN_UNAVAILABLE_MESSAGE = "Free Plan is unavailable";
 
+const isPaymentGatewayBypassEnabled = () =>
+  ["true", "1", "yes", "on"].includes(
+    String(process.env.PAYMENT_GATEWAY_BYPASS || "").trim().toLowerCase(),
+  );
+
+const buildBypassTapCharge = (paymentIntent) => ({
+  id: `BYPASS-${paymentIntent.publicId}`,
+  status: "CAPTURED",
+  amount: paymentIntent.onlineAmount,
+  currency: paymentIntent.currency,
+  metadata: {
+    paymentIntentId: String(paymentIntent._id),
+    paymentPublicId: paymentIntent.publicId,
+    bypass: true,
+  },
+  response: {
+    code: "BYPASS",
+    message: "Payment gateway bypass enabled",
+  },
+});
+
+const getNestedValue = (source, path) =>
+  path.split(".").reduce((value, key) => value?.[key], source);
+
+const getTapFailureReason = (charge) => {
+  const fields = [
+    "response.message",
+    "response.description",
+    "response.code",
+    "acquirer.response.message",
+    "acquirer.response.code",
+    "gateway.response.message",
+    "gateway.response.code",
+    "source.response.message",
+    "source.response.code",
+    "transaction.message",
+    "status",
+  ];
+
+  const parts = fields
+    .map((path) => getNestedValue(charge, path))
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+
+  const reason = Array.from(new Set(parts)).join(" | ");
+  return reason || "Payment failed";
+};
+
+const logTapFailure = ({ context, charge, reason }) => {
+  console.warn("[tap:payment-failed]", {
+    context,
+    chargeId: charge?.id || "",
+    status: charge?.status || "",
+    reason,
+    response: charge?.response || null,
+    acquirerResponse: charge?.acquirer?.response || null,
+    gatewayResponse: charge?.gateway?.response || null,
+    sourceResponse: charge?.source?.response || null,
+  });
+};
+
 const normalizeEmail = (value = "") => String(value || "").trim().toLowerCase();
 const normalizePhone = (value = "") => String(value || "").replace(/[^\d+]/g, "").trim();
 const getPhoneVariants = (value = "") =>
@@ -699,11 +760,20 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
     }
 
     if (FAILED_TAP_STATUSES.has(charge.status)) {
+      const failureReason = getTapFailureReason(charge);
+      console.log("=========================================================================");
+      console.log(charge);
+      console.log("=========================================================================");
+      logTapFailure({
+        context: "advertisement",
+        charge,
+        reason: failureReason,
+      });
       await releaseHeldWalletIfNeeded({ paymentIntent: lockedIntent, session });
       await markAdvertisementPaymentFailed({
         advertisementId: advertisement._id,
         paymentIntent: lockedIntent,
-        reason: charge.response?.message || charge.status || "Payment failed",
+        reason: failureReason,
         session,
       });
       await session.commitTransaction();
@@ -1066,10 +1136,15 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
 
     if (!isSuccessful) {
       if (FAILED_TAP_STATUSES.has(charge?.status)) {
+        const failureReason = getTapFailureReason(charge);
+        logTapFailure({
+          context: "listing-plan",
+          charge,
+          reason: failureReason,
+        });
         await releaseHeldWalletIfNeeded({ paymentIntent: lockedIntent, session });
         lockedIntent.status = PAYMENT_STATUSES.FAILED;
-        lockedIntent.failureReason =
-          charge?.response?.message || charge?.status || "Payment failed";
+        lockedIntent.failureReason = failureReason;
         await lockedIntent.save({ session });
         await session.commitTransaction();
         return { paymentIntent: lockedIntent, listingPlanPurchase: null };
@@ -1243,10 +1318,15 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
 
     if (!isSuccessful) {
       if (FAILED_TAP_STATUSES.has(charge?.status)) {
+        const failureReason = getTapFailureReason(charge);
+        logTapFailure({
+          context: "user-subscription",
+          charge,
+          reason: failureReason,
+        });
         await releaseHeldWalletIfNeeded({ paymentIntent: lockedIntent, session });
         lockedIntent.status = PAYMENT_STATUSES.FAILED;
-        lockedIntent.failureReason =
-          charge?.response?.message || charge?.status || "Payment failed";
+        lockedIntent.failureReason = failureReason;
         await lockedIntent.save({ session });
         await session.commitTransaction();
         return { paymentIntent: lockedIntent, subscription: null };
@@ -1435,10 +1515,15 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
 
     if (!isSuccessful) {
       if (FAILED_TAP_STATUSES.has(charge?.status)) {
+        const failureReason = getTapFailureReason(charge);
+        logTapFailure({
+          context: "dealer-subscription",
+          charge,
+          reason: failureReason,
+        });
         await releaseHeldWalletIfNeeded({ paymentIntent: lockedIntent, session });
         lockedIntent.status = PAYMENT_STATUSES.FAILED;
-        lockedIntent.failureReason =
-          charge?.response?.message || charge?.status || "Payment failed";
+        lockedIntent.failureReason = failureReason;
         dealer.payment = {
           ...(dealer.payment || {}),
           status: "FAILED",
@@ -1867,6 +1952,14 @@ export const initiateAdvertisementPaymentService = async ({
   }).sort({ createdAt: -1 });
 
   if (existingIntent?.redirectUrl) {
+    if (isPaymentGatewayBypassEnabled()) {
+      const capturedIntent = await finalizeAdvertisementPayment({
+        paymentIntent: existingIntent,
+        charge: buildBypassTapCharge(existingIntent),
+      });
+      return sanitizePaymentIntent(capturedIntent);
+    }
+
     return sanitizePaymentIntent(existingIntent);
   }
 
@@ -1963,6 +2056,14 @@ export const initiateAdvertisementPaymentService = async ({
     return sanitizePaymentIntent(capturedIntent);
   }
 
+  if (isPaymentGatewayBypassEnabled()) {
+    const capturedIntent = await finalizeAdvertisementPayment({
+      paymentIntent,
+      charge: buildBypassTapCharge(paymentIntent),
+    });
+    return sanitizePaymentIntent(capturedIntent);
+  }
+
   try {
     const { payload, charge } = await createTapCharge({
       paymentIntent,
@@ -2046,6 +2147,7 @@ const createAndStartPaymentIntent = async ({
   user,
   description,
   onWalletOnlyCapture,
+  onGatewayBypassCapture,
   currency,
 }) => {
   const onlineAmount = roundMoney(amount - walletAmount);
@@ -2105,6 +2207,10 @@ const createAndStartPaymentIntent = async ({
 
   if (onlineAmount <= 0) {
     return onWalletOnlyCapture(paymentIntent);
+  }
+
+  if (isPaymentGatewayBypassEnabled()) {
+    return onGatewayBypassCapture(paymentIntent);
   }
 
   try {
@@ -2269,6 +2375,13 @@ export const initiateUserSubscriptionPaymentService = async ({
         const finalized = await finalizeListingPlanPurchasePayment({ paymentIntent });
         return finalized;
       },
+      onGatewayBypassCapture: async (paymentIntent) => {
+        const finalized = await finalizeListingPlanPurchasePayment({
+          paymentIntent,
+          charge: buildBypassTapCharge(paymentIntent),
+        });
+        return finalized;
+      },
     });
 
     return {
@@ -2378,6 +2491,13 @@ export const initiateUserSubscriptionPaymentService = async ({
       const finalized = await finalizeUserSubscriptionPayment({ paymentIntent });
       return finalized;
     },
+    onGatewayBypassCapture: async (paymentIntent) => {
+      const finalized = await finalizeUserSubscriptionPayment({
+        paymentIntent,
+        charge: buildBypassTapCharge(paymentIntent),
+      });
+      return finalized;
+    },
   });
 
   return {
@@ -2466,6 +2586,13 @@ export const initiateDealerSubscriptionPaymentService = async ({
     description: `Dealer subscription ${dealer.selectedPlan.planNameSnapshot}`,
     onWalletOnlyCapture: async (paymentIntent) => {
       const finalized = await finalizeDealerSubscriptionPayment({ paymentIntent });
+      return finalized;
+    },
+    onGatewayBypassCapture: async (paymentIntent) => {
+      const finalized = await finalizeDealerSubscriptionPayment({
+        paymentIntent,
+        charge: buildBypassTapCharge(paymentIntent),
+      });
       return finalized;
     },
   });

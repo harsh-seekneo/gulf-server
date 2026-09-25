@@ -6,6 +6,10 @@ const hoursDaySchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    open24Hours: {
+      type: Boolean,
+      default: false,
+    },
     opens: {
       type: String,
       default: "",
@@ -122,6 +126,16 @@ const dealerSchema = new mongoose.Schema(
       },
 
       phone: {
+        type: String,
+        default: "",
+      },
+
+      phone2: {
+        type: String,
+        default: "",
+      },
+
+      phone3: {
         type: String,
         default: "",
       },

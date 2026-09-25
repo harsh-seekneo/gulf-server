@@ -469,11 +469,15 @@ const publicListingCardProject = {
   },
   year: "$vehicleInfo.manufacturingYear",
   mileage: "$vehicleInfo.mileage",
-  fuelType: { $ifNull: ["$vehicleInfo.fuelType", ""] },
-  transmission: { $ifNull: ["$vehicleInfo.transmission", ""] },
+  fuelType: { $ifNull: ["$vehicleInfo.fuelType", { $ifNull: ["$specs.fuelType", ""] }] },
+  transmission: {
+    $ifNull: ["$vehicleInfo.transmission", { $ifNull: ["$specs.transmission", ""] }],
+  },
   exteriorColor: { $ifNull: ["$vehicleInfo.exteriorColor", ""] },
   bodyType: { $ifNull: ["$vehicleInfo.bodyType", ""] },
-  engineCapacity: { $ifNull: ["$specs.engineCapacity", ""] },
+  engineCapacity: {
+    $ifNull: ["$vehicleInfo.engineCapacity", { $ifNull: ["$specs.engineCapacity", ""] }],
+  },
   driveType: { $ifNull: ["$specs.driveType", ""] },
   seats: { $ifNull: ["$specs.seats", "$specs.seatingCapacity"] },
   seatingCapacity: { $ifNull: ["$specs.seatingCapacity", "$specs.seats"] },
@@ -1270,8 +1274,8 @@ const addNumericExpressionRange = (filter, fields, min, max) => {
   const normalizedFields = Array.isArray(fields) ? fields : [fields];
   const comparisons = [];
 
-  if (min !== undefined) comparisons.push(["$gte", Number(min)]);
-  if (max !== undefined) comparisons.push(["$lte", Number(max)]);
+  if (min !== undefined && Number.isFinite(Number(min))) comparisons.push(["$gte", Number(min)]);
+  if (max !== undefined && Number.isFinite(Number(max))) comparisons.push(["$lte", Number(max)]);
   if (!comparisons.length) return;
 
   const toNumericExpression = (field) => ({
@@ -1308,16 +1312,92 @@ const addNumericExpressionRange = (filter, fields, min, max) => {
     },
   });
 
+  const resolvedNumericExpression = normalizedFields.reduceRight(
+    (fallback, field) => ({
+      $let: {
+        vars: {
+          numericValue: toNumericExpression(field),
+        },
+        in: {
+          $cond: [{ $ne: ["$$numericValue", null] }, "$$numericValue", fallback],
+        },
+      },
+    }),
+    null,
+  );
+
   filter.$and = [
     ...(filter.$and || []),
-    ...comparisons.map(([operator, value]) => ({
-      $or: normalizedFields.map((field) => ({
-        $expr: {
-          [operator]: [toNumericExpression(field), value],
+    {
+      $expr: {
+        $let: {
+          vars: {
+            numericValue: resolvedNumericExpression,
+          },
+          in: {
+            $and: [
+              { $ne: ["$$numericValue", null] },
+              ...comparisons.map(([operator, value]) => ({
+                [operator]: ["$$numericValue", value],
+              })),
+            ],
+          },
         },
-      })),
-    })),
+      },
+    },
   ];
+};
+
+const getPowerFilterFields = (categoryKey) => {
+  switch (categoryKey) {
+    case "heavy-equipments":
+      return ["specs.enginePowerHp", "specs.enginePower", "vehicleInfo.enginePower", "specs.horsepower"];
+    case "commercial-vehicles":
+      return ["specs.enginePower", "vehicleInfo.enginePower", "specs.enginePowerHp", "specs.horsepower"];
+    case "motorcycles":
+      return ["specs.horsepower", "specs.enginePowerHp", "specs.enginePower", "vehicleInfo.enginePower"];
+    default:
+      return ["specs.horsepower", "specs.enginePowerHp", "specs.enginePower", "vehicleInfo.enginePower"];
+  }
+};
+
+const getWeightFilterFields = (categoryKey) => {
+  switch (categoryKey) {
+    case "heavy-equipments":
+      return ["specs.operatingWeight", "specs.weight", "specs.grossVehicleWeight"];
+    case "commercial-vehicles":
+      return ["specs.grossVehicleWeight", "specs.weight", "specs.operatingWeight"];
+    default:
+      return ["specs.grossVehicleWeight", "specs.weight", "specs.operatingWeight"];
+  }
+};
+
+const FEATURE_VALUE_ALIASES = {
+  "abs": ["ABS (Anti-lock Braking System)"],
+  "diff-lock": ["Differential Lock"],
+  "rear-camera": ["Reverse Camera", "Reversing Camera", "Rear View Camera", "Backup Camera"],
+  "tyre-pressure-monitor": [
+    "Tyre Pressure Monitoring System (TPMS)",
+    "Tire Pressure Monitoring System (TPMS)",
+    "TPMS (Tyre Pressure Monitoring System)",
+  ],
+  "tire-pressure-monitor": [
+    "Tyre Pressure Monitoring System (TPMS)",
+    "Tire Pressure Monitoring System (TPMS)",
+    "TPMS (Tyre Pressure Monitoring System)",
+  ],
+  "rops-fops-cert": ["ROPS Certified Cabin", "FOPS Certified Cabin", "ROPS/FOPS Certified Cabin"],
+  "rops-cabin": ["ROPS Certified Cabin"],
+  "fops-cabin": ["FOPS Certified Cabin"],
+  "auto-greasing": ["Auto Greasing System"],
+  "work-lamp": ["Work Lights", "LED Work Lights"],
+};
+
+const getFeatureValueRegexes = (value) => {
+  const normalized = normalizeToken(value);
+  const values = new Set([value, ...(FEATURE_VALUE_ALIASES[normalized] || [])]);
+
+  return Array.from(values).flatMap(createNormalizedValueRegexes);
 };
 
 const getVisitorKey = ({ userId, ip } = {}) => {
@@ -1386,11 +1466,11 @@ export const mapPublicListing = (listing) => {
       "",
     year: vehicleInfo.manufacturingYear,
     mileage: vehicleInfo.mileage,
-    fuelType: vehicleInfo.fuelType || "",
-    transmission: vehicleInfo.transmission || "",
+    fuelType: vehicleInfo.fuelType || specs.fuelType || "",
+    transmission: vehicleInfo.transmission || specs.transmission || "",
     exteriorColor: vehicleInfo.exteriorColor || "",
     bodyType: vehicleInfo.bodyType || "",
-    engineCapacity: specs.engineCapacity || "",
+    engineCapacity: vehicleInfo.engineCapacity || specs.engineCapacity || "",
     driveType: specs.driveType || "",
     seats: specs.seats || specs.seatingCapacity,
     seatingCapacity: specs.seatingCapacity || specs.seats,
@@ -2101,7 +2181,7 @@ export const searchPublicListingsService = async (query, userId = null, language
     filter.$and = [
       ...(filter.$and || []),
       ...featureValues.map((value) => {
-        const regexes = createNormalizedValueRegexes(value);
+        const regexes = getFeatureValueRegexes(value);
 
         return {
           $or: [
@@ -2126,7 +2206,7 @@ export const searchPublicListingsService = async (query, userId = null, language
   addRangeFilter(filter, "vehicleInfo.mileage", query.minMileage, query.maxMileage);
   addNumericExpressionRange(
     filter,
-    ["specs.horsepower", "specs.enginePowerHp", "specs.enginePower", "vehicleInfo.enginePower"],
+    getPowerFilterFields(resolvedCategoryKey),
     query.minHp,
     query.maxHp,
   );
@@ -2138,7 +2218,7 @@ export const searchPublicListingsService = async (query, userId = null, language
   );
   addNumericExpressionRange(
     filter,
-    ["specs.grossVehicleWeight", "specs.weight"],
+    getWeightFilterFields(resolvedCategoryKey),
     query.minGvw,
     query.maxGvw,
   );
@@ -2570,13 +2650,19 @@ const getDealerBusinessFeatureEntitlements = (subscription) => {
   };
 };
 
+const DEALER_HOUR_DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
 const mapDealerHours = (hours = {}) =>
-  Object.entries(hours || {}).map(([day, value]) => ({
-    day,
-    open: Boolean(value?.open),
-    opens: value?.opens || "",
-    closes: value?.closes || "",
-  }));
+  DEALER_HOUR_DAY_ORDER.map((day) => {
+    const value = hours?.[day] || {};
+    return {
+      day,
+      open: Boolean(value?.open),
+      open24Hours: Boolean(value?.open24Hours),
+      opens: value?.opens || "",
+      closes: value?.closes || "",
+    };
+  });
 
 export const getPublicSellerProfileService = async ({
   sellerId,
@@ -2863,6 +2949,8 @@ export const getPublicSellerProfileService = async ({
       showroomGallery: publicDealer?.branding?.showroomGallery || [],
       showroomTourVideo: publicDealer?.branding?.showroomTourVideo || null,
       phone: dealerBusiness.phone || seller.phone || "",
+      phone2: dealerBusiness.phone2 || "",
+      phone3: dealerBusiness.phone3 || "",
       whatsapp: dealerBusiness.whatsapp || "",
       email: dealerBusiness.email || seller.email || "",
       countryCode: seller.countryCode || "",
@@ -3597,6 +3685,10 @@ export const getMyListingsService = async (userId, query) => {
     matchStage.status = query.status;
   }
 
+  if (query.activeOnly) {
+    matchStage.isActive = true;
+  }
+
   const lookupStages = [
     {
       $lookup: {
@@ -3671,6 +3763,8 @@ export const getMyListingsService = async (userId, query) => {
             $project: {
               listingId: 1,
               listingSource: 1,
+              listingType: 1,
+              condition: 1,
               source: 1,
               sourceName: 1,
               importSource: 1,
@@ -3714,6 +3808,11 @@ export const getMyListingsService = async (userId, query) => {
               },
               specs: {
                 fuelType: "$specs.fuelType",
+              },
+              location: {
+                country: "$location.country",
+                city: "$location.city",
+                governorate: "$location.governorate",
               },
               pricing: {
                 price: "$pricing.price",

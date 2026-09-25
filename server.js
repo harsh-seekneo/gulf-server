@@ -8,9 +8,15 @@ import { startPaymentIntentExpiryScheduler } from "./src/modules/payment/payment
 import { validateTapConfiguration } from "./src/modules/payment/providers/tap.provider.js";
 
 const PORT = process.env.PORT || 8080;
+const PAYMENT_GATEWAY_BYPASS_ENABLED = ["true", "1", "yes", "on"].includes(
+  String(process.env.PAYMENT_GATEWAY_BYPASS || "").trim().toLowerCase(),
+);
 
 const startServer = async () => {
-  validateTapConfiguration();
+  if (!PAYMENT_GATEWAY_BYPASS_ENABLED) {
+    validateTapConfiguration();
+  }
+
   await connectDB();
   await Lead.syncIndexes();
 

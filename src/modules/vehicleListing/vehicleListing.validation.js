@@ -369,6 +369,7 @@ export const listQuerySchema = Joi.object({
     "DEALER_BUSINESS",
     "ADMIN"
   ),
+  activeOnly: Joi.boolean().truthy("true").falsy("false").default(false),
   sellerType: Joi.string().valid("all", "individual", "dealer").default("all"),
   search: Joi.string().trim().allow(""),
 });

@@ -38,6 +38,7 @@ export const adminDealerVerifyPhoneOtpSchema = Joi.object({
 
 const hoursDaySchema = Joi.object({
   open: Joi.boolean().default(false),
+  open24Hours: Joi.boolean().default(false),
   opens: Joi.string().trim().allow("").default(""),
   closes: Joi.string().trim().allow("").default(""),
 });

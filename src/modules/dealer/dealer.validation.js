@@ -11,6 +11,8 @@ export const businessStepSchema = Joi.object({
   description: Joi.string().max(500).allow(""),
   email: Joi.string().email().required(),
   phone: Joi.string().required(),
+  phone2: Joi.string().allow(""),
+  phone3: Joi.string().allow(""),
   whatsapp: Joi.string().allow(""),
   website: Joi.string().uri().allow(""),
   instagram: Joi.string().allow(""),
@@ -31,6 +33,8 @@ export const dealerProfileUpdateSchema = Joi.object({
   description: Joi.string().max(500).allow(""),
   email: Joi.string().email(),
   phone: Joi.string().min(5).max(30),
+  phone2: Joi.string().max(30).allow(""),
+  phone3: Joi.string().max(30).allow(""),
   whatsapp: Joi.string().max(30).allow(""),
   website: optionalUrlSchema,
   instagram: Joi.string().max(120).allow(""),
@@ -45,13 +49,13 @@ export const dealerProfileUpdateSchema = Joi.object({
   lat: Joi.number().allow(null),
   lng: Joi.number().allow(null),
   hours: Joi.object({
-    mon: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
-    tue: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
-    wed: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
-    thu: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
-    fri: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
-    sat: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
-    sun: Joi.object({ open: Joi.boolean().required(), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    mon: Joi.object({ open: Joi.boolean().required(), open24Hours: Joi.boolean().default(false), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    tue: Joi.object({ open: Joi.boolean().required(), open24Hours: Joi.boolean().default(false), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    wed: Joi.object({ open: Joi.boolean().required(), open24Hours: Joi.boolean().default(false), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    thu: Joi.object({ open: Joi.boolean().required(), open24Hours: Joi.boolean().default(false), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    fri: Joi.object({ open: Joi.boolean().required(), open24Hours: Joi.boolean().default(false), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    sat: Joi.object({ open: Joi.boolean().required(), open24Hours: Joi.boolean().default(false), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
+    sun: Joi.object({ open: Joi.boolean().required(), open24Hours: Joi.boolean().default(false), opens: Joi.string().allow(""), closes: Joi.string().allow("") }),
   }),
 }).min(1);
 
@@ -72,6 +76,7 @@ export const locationStepSchema = Joi.object({
 
 const dayHoursSchema = Joi.object({
   open: Joi.boolean().required(),
+  open24Hours: Joi.boolean().default(false),
   opens: Joi.string().allow(""),
   closes: Joi.string().allow(""),
 });

@@ -36,6 +36,11 @@ import {
   WalletTransaction,
   WalletWithdrawalRequest,
 } from "../wallet/wallet.model.js";
+import {
+  adminUserTypeLookupStages,
+  getAdminUserTypeForUser,
+  normalizeAdminUserTypeFilter,
+} from "./adminUserType.service.js";
 
 const PROFILE_SERVICE_COUNTRIES = [
   {
@@ -87,136 +92,6 @@ const getCountryNameByIso = (countryIso) =>
 const getSupportedCountryByName = (countryName = "") =>
   PROFILE_SERVICE_COUNTRIES.find((country) => country.name === countryName.trim()) ||
   null;
-
-const ADMIN_USER_TYPES = ["CUSTOMER", "VENDOR", "DEALER", "ADMIN"];
-const APPROVED_LISTING_STATUSES = ["PUBLISHED"];
-const APPROVED_ADVERTISEMENT_STATUSES = ["APPROVED", "ACTIVE"];
-
-const normalizeAdminUserTypeFilter = (value = "") => {
-  const normalized = String(value || "").trim().toUpperCase();
-
-  if (normalized === "BUYER") return "CUSTOMER";
-  if (["INDIVIDUAL_SELLER", "INDIVIDUAL_USER"].includes(normalized)) {
-    return "VENDOR";
-  }
-
-  return ADMIN_USER_TYPES.includes(normalized) ? normalized : "";
-};
-
-const adminUserTypeLookupStages = () => [
-  {
-    $lookup: {
-      from: Dealer.collection.name,
-      let: { userId: "$_id" },
-      pipeline: [
-        {
-          $match: {
-            $expr: { $eq: ["$user", "$$userId"] },
-            isDeleted: { $ne: true },
-          },
-        },
-        { $limit: 1 },
-        { $project: { _id: 1 } },
-      ],
-      as: "adminDealerProfiles",
-    },
-  },
-  {
-    $lookup: {
-      from: VehicleListing.collection.name,
-      let: { userId: "$_id" },
-      pipeline: [
-        {
-          $match: {
-            $expr: { $eq: ["$owner", "$$userId"] },
-            isDeleted: { $ne: true },
-            status: { $in: APPROVED_LISTING_STATUSES },
-          },
-        },
-        { $limit: 1 },
-        { $project: { _id: 1 } },
-      ],
-      as: "adminApprovedListings",
-    },
-  },
-  {
-    $lookup: {
-      from: Advertisement.collection.name,
-      let: { userId: "$_id" },
-      pipeline: [
-        {
-          $match: {
-            $expr: { $eq: ["$createdByUser", "$$userId"] },
-            isDeleted: { $ne: true },
-            status: { $in: APPROVED_ADVERTISEMENT_STATUSES },
-          },
-        },
-        { $limit: 1 },
-        { $project: { _id: 1 } },
-      ],
-      as: "adminApprovedAdvertisements",
-    },
-  },
-  {
-    $addFields: {
-      adminDealerProfileCount: { $size: "$adminDealerProfiles" },
-      adminApprovedListingCount: { $size: "$adminApprovedListings" },
-      adminApprovedAdvertisementCount: { $size: "$adminApprovedAdvertisements" },
-    },
-  },
-  {
-    $addFields: {
-      adminUserType: {
-        $switch: {
-          branches: [
-            {
-              case: { $gt: ["$adminDealerProfileCount", 0] },
-              then: "DEALER",
-            },
-            {
-              case: {
-                $gt: [
-                  {
-                    $add: [
-                      "$adminApprovedListingCount",
-                      "$adminApprovedAdvertisementCount",
-                    ],
-                  },
-                  0,
-                ],
-              },
-              then: "VENDOR",
-            },
-          ],
-          default: "CUSTOMER",
-        },
-      },
-    },
-  },
-];
-
-const getAdminUserTypeForUser = async (userId) => {
-  if (!userId) return "CUSTOMER";
-
-  const [hasDealerProfile, hasApprovedListing, hasApprovedAdvertisement] =
-    await Promise.all([
-      Dealer.exists({ user: userId, isDeleted: { $ne: true } }),
-      VehicleListing.exists({
-        owner: userId,
-        isDeleted: { $ne: true },
-        status: { $in: APPROVED_LISTING_STATUSES },
-      }),
-      Advertisement.exists({
-        createdByUser: userId,
-        isDeleted: { $ne: true },
-        status: { $in: APPROVED_ADVERTISEMENT_STATUSES },
-      }),
-    ]);
-
-  if (hasDealerProfile) return "DEALER";
-  if (hasApprovedListing || hasApprovedAdvertisement) return "VENDOR";
-  return "CUSTOMER";
-};
 
 export const getUserProfileService = async (userId,query) => {
   const filter = applyCountryIsoMatch({ _id: userId }, query.country || query.countryIso);
@@ -561,8 +436,8 @@ export const getUserStatisticsService = async (query = {}) => {
               accountType: 1,
               adminUserType: 1,
               adminDealerProfileCount: 1,
-              adminApprovedListingCount: 1,
-              adminApprovedAdvertisementCount: 1,
+              adminListingCount: 1,
+              adminAdvertisementCount: 1,
               isActive: 1,
               isEmailVerified: 1,
               isPhoneVerified: 1,
@@ -817,8 +692,8 @@ export const getUsersService = async (query = {}) => {
               accountType: 1,
               adminUserType: 1,
               adminDealerProfileCount: 1,
-              adminApprovedListingCount: 1,
-              adminApprovedAdvertisementCount: 1,
+              adminListingCount: 1,
+              adminAdvertisementCount: 1,
               isActive: 1,
               isEmailVerified: 1,
               isPhoneVerified: 1,

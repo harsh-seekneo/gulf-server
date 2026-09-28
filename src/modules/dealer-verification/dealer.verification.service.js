@@ -366,7 +366,10 @@ export const getStats = async (query = {}) => {
 
     Dealer.countDocuments({
       ...baseFilter,
-      status:"PENDING_VERIFICATION"
+      $or: [
+        { status:"PENDING_VERIFICATION" },
+        { "pendingProfileChanges.changes": { $exists: true, $ne: null } },
+      ],
     }),
 
     Dealer.countDocuments({
@@ -478,7 +481,10 @@ export const updateReviewStatus = async (
 
   dealer.isPublished =
     dealer.status === "APPROVED";
+
+  if (!isProfileChangeReview) {
     dealer.documents.status= status;
+  }
 
 
   await dealer.save();
@@ -769,7 +775,12 @@ export const getAllForAdmin = async ({
   };
 
 
-  if(status){
+  if(status === "PENDING_VERIFICATION"){
+    filter.$or = [
+      { status:"PENDING_VERIFICATION" },
+      { "pendingProfileChanges.changes": { $exists: true, $ne: null } },
+    ];
+  } else if(status){
     filter.status=status;
   }
 

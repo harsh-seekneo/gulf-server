@@ -1408,7 +1408,12 @@ export const getStatus = async (userId) => {
 
 export const getStats = async () => {
   const [pending, approved, rejected] = await Promise.all([
-    Dealer.countDocuments({ status: "PENDING_VERIFICATION" }),
+    Dealer.countDocuments({
+      $or: [
+        { status: "PENDING_VERIFICATION" },
+        { "pendingProfileChanges.changes": { $exists: true, $ne: null } },
+      ],
+    }),
     Dealer.countDocuments({ status: "APPROVED" }),
     Dealer.countDocuments({ status: "REJECTED" }),
   ]);
@@ -1417,7 +1422,14 @@ export const getStats = async () => {
 
 export const getAllForAdmin = async ({ status, country, sort = "-createdAt" }) => {
   const filter = { status: { $ne: "DRAFT" } };
-  if (status) filter.status = status;
+  if (status === "PENDING_VERIFICATION") {
+    filter.$or = [
+      { status: "PENDING_VERIFICATION" },
+      { "pendingProfileChanges.changes": { $exists: true, $ne: null } },
+    ];
+  } else if (status) {
+    filter.status = status;
+  }
   if (country) filter["location.country"] = country;
   return Dealer.find(filter).populate("user", "fullname email phone").sort(sort);
 };
@@ -1801,9 +1813,6 @@ export const updateProfile = async (userId, payload) => {
         },
         requestedAt: dealer.pendingProfileChanges?.requestedAt || new Date(),
       };
-      dealer.status = "PENDING_VERIFICATION";
-      dealer.isPublished = false;
-      dealer.submittedAt = new Date();
       dealer.adminReview = {
         ...(dealer.adminReview || {}),
         reason: "PROFILE_CHANGE_REQUEST",

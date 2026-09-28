@@ -365,23 +365,6 @@ export const uploadDealerDocument = async (req,res,next)=>{
 try {
 
 
-const dealer = await Dealer.findOne({
- user:req.user._id,
- isDeleted: { $ne: true },
-});
-
-
-if(!dealer){
-
- throw new ApiError(
- 404,
- "Dealer profile not found"
- );
-
-}
-
-
-
 if(!req.file){
 
  throw new ApiError(
@@ -390,6 +373,12 @@ if(!req.file){
  );
 
 }
+
+
+const dealer =
+ await dealerService.getOrCreateDraft(
+  req.user._id
+ );
 
 
 

@@ -4,6 +4,7 @@ import Dealer from "../dealer/dealer.model.js";
 import Lead from "../leads/lead.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import { PaymentIntent } from "../payment/payment.model.js";
+import { adminUserTypeLookupStages } from "../user/adminUserType.service.js";
 import User from "../user/user.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
@@ -785,7 +786,6 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
   const activityLimit = clampActivityLimit(query.limit);
   const [
     users,
-    dealers,
     listings,
     advertisements,
     subscriptions,
@@ -799,11 +799,8 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
           query.country,
         ),
       },
-      { $group: { _id: "$accountType", count: { $sum: 1 } } },
-    ]),
-    Dealer.aggregate([
-      { $match: addLocationCountryMatch({}, query.country) },
-      { $group: { _id: "$status", count: { $sum: 1 } } },
+      ...adminUserTypeLookupStages(),
+      { $group: { _id: "$adminUserType", count: { $sum: 1 } } },
     ]),
     VehicleListing.aggregate([
       {
@@ -849,7 +846,6 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
   });
 
   const userMap = Object.fromEntries(users.map((row) => [row._id || "BUYER", row.count]));
-  const dealerMap = Object.fromEntries(dealers.map((row) => [row._id, row.count]));
   const listingMap = Object.fromEntries(listings.map((row) => [row._id, row.count]));
   const adMap = Object.fromEntries(advertisements.map((row) => [row._id, row.count]));
   const subMap = Object.fromEntries(subscriptions.map((row) => [row._id, row.count]));
@@ -861,11 +857,9 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
     currency,
     isMultiCurrency: !currency,
     kpis: {
-      totalCustomers: compactNumber(userMap.BUYER || 0),
-      totalVendors: compactNumber(
-        (userMap.INDIVIDUAL_SELLER || 0) + (userMap.DEALER || 0),
-      ),
-      totalDealers: compactNumber(dealerMap.APPROVED),
+      totalCustomers: compactNumber(userMap.CUSTOMER || 0),
+      totalVendors: compactNumber(userMap.VENDOR || 0),
+      totalDealers: compactNumber(userMap.DEALER || 0),
       activeListings: compactNumber(listingMap.PUBLISHED),
       pendingListings: compactNumber(listingMap.PENDING_REVIEW),
       activeAdvertisements: compactNumber((adMap.ACTIVE || 0) + (adMap.APPROVED || 0)),

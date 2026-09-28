@@ -25,6 +25,7 @@ export const adminUserTypeLookupStages = () => [
           $match: {
             $expr: { $eq: ["$user", "$$userId"] },
             isDeleted: { $ne: true },
+            status: "APPROVED",
           },
         },
         { $limit: 1 },
@@ -109,7 +110,7 @@ export const getAdminUserTypeForUser = async (userId) => {
   if (!userId) return "CUSTOMER";
 
   const [hasDealerProfile, hasListing, hasAdvertisement] = await Promise.all([
-    Dealer.exists({ user: userId, isDeleted: { $ne: true } }),
+    Dealer.exists({ user: userId, isDeleted: { $ne: true }, status: "APPROVED" }),
     VehicleListing.exists({
       owner: userId,
       isDeleted: { $ne: true },

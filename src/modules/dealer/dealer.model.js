@@ -40,8 +40,6 @@ const dealerSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
-      unique: true,
-      index: true,
     },
 
     // Dealer onboarding status
@@ -570,10 +568,15 @@ const dealerSchema = new mongoose.Schema(
   }
 );
 
-dealerSchema.index({
-  user: 1,
-  status: 1,
-});
+dealerSchema.index(
+  { user: 1 },
+  {
+    name: "unique_active_dealer_user",
+    unique: true,
+    partialFilterExpression: { isDeleted: false },
+  }
+);
+dealerSchema.index({ user: 1, status: 1 });
 dealerSchema.index({ "location.country": 1, status: 1, createdAt: -1 });
 
 const Dealer = mongoose.model("Dealer", dealerSchema);

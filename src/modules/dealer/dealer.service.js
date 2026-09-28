@@ -408,6 +408,36 @@ const normalizeSelectedAddOnsPayload = (selectedAddOns) => {
     .filter((addOn) => (typeof addOn === "object" ? addOn.plan : addOn));
 };
 
+const getPlanBusinessFeatures = async (planId) => {
+  if (!planId || !mongoose.Types.ObjectId.isValid(String(planId))) {
+    return null;
+  }
+
+  const plan = await SubscriptionPlan.findById(planId)
+    .select("businessFeatures")
+    .lean();
+
+  return plan?.businessFeatures || null;
+};
+
+const applyPlanBusinessFeatureLimits = (business = {}, businessFeatures = null) => {
+  if (!businessFeatures) return business;
+
+  const nextBusiness = { ...business };
+
+  if (!businessFeatures.websiteLink) {
+    nextBusiness.website = "";
+  }
+
+  if (!businessFeatures.socialMediaLinks) {
+    nextBusiness.instagram = "";
+    nextBusiness.twitter = "";
+    nextBusiness.facebook = "";
+  }
+
+  return nextBusiness;
+};
+
 const hasActiveFeaturedDealerAddOn = (dealer) => {
   const now = new Date();
 
@@ -422,25 +452,50 @@ const hasActiveFeaturedDealerAddOn = (dealer) => {
 
 
 export const getOrCreateDraft = async (userId) => {
+  const userObjectId = new mongoose.Types.ObjectId(userId);
 
-  let dealer = await Dealer.findOne({
-    user: userId,
-    isDeleted: { $ne: true },
-  });
+  try {
+    const dealer = await Dealer.findOneAndUpdate(
+      {
+        user: userObjectId,
+        isDeleted: { $ne: true },
+      },
+      {
+        $setOnInsert: {
+          user: userObjectId,
+          status: "DRAFT",
+        },
+      },
+      {
+        new: true,
+        upsert: true,
+        setDefaultsOnInsert: true,
+      }
+    );
 
-
-  if (dealer) {
     return dealer;
+  } catch (error) {
+    if (error?.code !== 11000) {
+      throw error;
+    }
+
+    const existingDealer = await Dealer.findOne({
+      user: userObjectId,
+    }).select("+isDeleted");
+
+    if (existingDealer && existingDealer.isDeleted) {
+      throw new ApiError(
+        409,
+        "A deleted dealer profile already exists for this user. Please restore it or remove the old dealer record before creating a new profile"
+      );
+    }
+
+    if (existingDealer) {
+      return existingDealer;
+    }
+
+    throw error;
   }
-
-
-  dealer = await Dealer.create({
-    user: userId,
-    status: "DRAFT",
-  });
-
-
-  return dealer;
 };
 /*
 |--------------------------------------------------------------------------
@@ -467,10 +522,18 @@ export const saveDraft = async (
       String(dealer.status || "").toUpperCase()
     ) && dealer.payment?.status === "PAID";
 
+  const selectedPlanId = !locksPlanAndPayment
+    ? payload.selectedPlan?.plan || payload.plan?.planId || dealer.selectedPlan?.plan
+    : dealer.selectedPlan?.plan;
+  const selectedPlanBusinessFeatures = await getPlanBusinessFeatures(selectedPlanId);
+
 
 
   if (payload.business) {
-    const businessPayload = { ...payload.business };
+    const businessPayload = applyPlanBusinessFeatureLimits(
+      payload.business,
+      selectedPlanBusinessFeatures
+    );
     delete businessPayload.businessType;
 
     dealer.business = {
@@ -542,6 +605,13 @@ export const saveDraft = async (
       ...(dealer.payment || {}),
       ...payload.payment,
     };
+  }
+
+  if (selectedPlanBusinessFeatures) {
+    dealer.business = applyPlanBusinessFeatureLimits(
+      dealer.business || {},
+      selectedPlanBusinessFeatures
+    );
   }
 
 

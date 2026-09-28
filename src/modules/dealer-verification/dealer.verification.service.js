@@ -183,8 +183,10 @@ export const sendAdminDealerPhoneOtp = async ({
   }
 
   const verification = await AdminDealerPhoneVerification.create(payload);
+  console.log(otp)
 
   return {
+    otp:otp,
     expiresInSeconds: Math.max(
       1,
       Math.floor((verification.expiresAt.getTime() - Date.now()) / 1000)

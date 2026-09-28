@@ -1723,6 +1723,9 @@ export const getProfile = async (userId) => {
     description:
       dealer.business?.description || "",
 
+    establishedYear:
+      dealer.business?.establishedYear || null,
+
     whatsapp:
       dealer.business?.whatsapp || "",
 
@@ -1928,6 +1931,7 @@ export const updateProfile = async (userId, payload) => {
     ...(payload.vehicleCategories !== undefined && { vehicleCategories: payload.vehicleCategories }),
     ...(payload.vehicleBrands !== undefined && { vehicleBrands: payload.vehicleBrands }),
     ...(payload.description !== undefined && { description: payload.description }),
+    ...(payload.establishedYear !== undefined && { establishedYear: payload.establishedYear }),
     ...(payload.email !== undefined && { email: payload.email }),
     ...(payload.whatsapp !== undefined && { whatsapp: payload.whatsapp }),
     ...(payload.website !== undefined && { website: payload.website }),
@@ -2357,6 +2361,9 @@ export const deleteMyDealerProfile = async ({ userId, reason = "" }) => {
     dealer.status = "BLOCKED";
     dealer.isPublished = false;
     dealer.isDeleted = true;
+    dealer.deletedUserRef = String(userObjectId);
+    dealer.user = null;
+    if (dealer.appId) dealer.appId = `${dealer.appId}__deleted__${Date.now()}`;
     dealer.deletion = {
       deletedAt,
       reason,

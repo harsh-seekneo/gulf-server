@@ -2974,6 +2974,7 @@ export const getPublicSellerProfileService = async ({
       city: sellerCity,
       countryIso: sellerCountry,
       memberSince: seller.createdAt,
+      establishedYear: publicDealer?.business?.establishedYear || null,
       about:
         isPlatformSeller
           ? "GulfInCart Premium is the official marketplace profile for vehicles and equipment posted directly by GulfInCart."
@@ -3540,6 +3541,7 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
         name: "$business.name",
         category: "$business.category",
         description: "$business.description",
+        establishedYear: "$business.establishedYear",
         logoUrl: "$branding.logoUrl",
         coverBannerUrl: "$branding.coverBannerUrl",
         location: {

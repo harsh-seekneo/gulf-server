@@ -38,8 +38,12 @@ const dealerSchema = new mongoose.Schema(
     // Logged in User
     user: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
+  ref: "User",
+  default: null,
+  index: true,
+  required: function () {
+    return !this.isDeleted;
+  },
     },
 
     // Dealer onboarding status
@@ -52,6 +56,7 @@ const dealerSchema = new mongoose.Schema(
         "REJECTED",
         "BLOCKED",
         "INCOMPLETE",
+         "DELETED"
       ],
       default: "DRAFT",
       index: true,
@@ -62,6 +67,11 @@ const dealerSchema = new mongoose.Schema(
       sparse: true,
       index: true,
     },
+
+    deletedUserRef: {
+  type: String,   // ObjectId ko String me rakho, taaki populate/lookup na ho
+  default: "",
+},
 
     // Current wizard step
     currentStep: {
@@ -116,6 +126,13 @@ const dealerSchema = new mongoose.Schema(
         type: String,
         default: "",
         maxlength: 500,
+      },
+
+      establishedYear: {
+        type: Number,
+        min: 1900,
+        max: 9999,
+        default: null,
       },
 
       email: {

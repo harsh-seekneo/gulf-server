@@ -82,6 +82,7 @@ export const adminCreateVerifiedDealerSchema = Joi.object({
       vehicleBrands: Joi.array().items(Joi.string().trim()).default([]),
       businessType: Joi.string().trim().allow("").default(""),
       description: Joi.string().trim().max(500).required(),
+      establishedYear: Joi.number().integer().min(1900).max(new Date().getFullYear()).required(),
       email: Joi.string().trim().lowercase().email().required(),
       phone: Joi.string().trim().required(),
       whatsapp: Joi.string().trim().allow("").default(""),

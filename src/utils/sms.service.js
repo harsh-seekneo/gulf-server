@@ -118,6 +118,14 @@ const requestMessageCentral = async ({ path, method = "GET", params, headers }) 
       apiStatus && !["success", "200"].includes(apiStatus) && responseCode !== "200";
 
     if (!response.ok || isFailureResponseCode || isFailureStatus) {
+      console.error("[sms.service.js: requestMessageCentral]", {
+        path,
+        method,
+        status: response.status,
+        statusText: response.statusText,
+        responseCode,
+        apiStatus,
+      });
       throw createMessageCentralError(body, "MessageCentral request failed");
     }
 

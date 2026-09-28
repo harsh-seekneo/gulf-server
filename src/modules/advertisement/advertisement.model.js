@@ -531,6 +531,24 @@ const advertisementSchema = new mongoose.Schema(
       default: null,
     },
 
+    filledByAdmin: {
+      isFilled: {
+        type: Boolean,
+        default: false,
+      },
+
+      admin: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Admin",
+        default: null,
+      },
+
+      filledAt: {
+        type: Date,
+        default: null,
+      },
+    },
+
     isDeleted: {
       type: Boolean,
       default: false,

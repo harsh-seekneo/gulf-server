@@ -7,6 +7,7 @@ import {
   createAdvertisementService,
   approveAdvertisementService,
   deleteAdvertisementService,
+  getAdvertisementBehalfDealerAvailabilityService,
   getAdvertisementByIdService,
   getAdvertisementsService,
   getPublicAdvertisementsService,
@@ -19,10 +20,14 @@ import {
   endUserAdvertisementService,
   renewAdvertisementService,
   saveAdvertisementDraftService,
+  searchAdvertisementBehalfDealersService,
   submitAdvertisementDraftService,
   updateAdvertisementService,
 } from "./advertisement.service.js";
-import { initiateAdvertisementPaymentService } from "../payment/payment.service.js";
+import {
+  grantAdvertisementPaymentByAdminService,
+  initiateAdvertisementPaymentService,
+} from "../payment/payment.service.js";
 
 const creativeDevices = ["desktop", "tablet", "mobile"];
 
@@ -122,19 +127,25 @@ export const createAdvertisement = asyncHandler(async (req, res) => {
   const isBundlePackage = req.validated.body.packageType === "BUNDLE";
   const creatives = await uploadCreatives(req.files, !isBundlePackage);
   const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files);
+  const behalfUserId = req.validated.body.behalfUserId || null;
+  const ownerUserId = behalfUserId || req.auth?.userId || null;
 
   let advertisement;
 
   try {
     advertisement = await createAdvertisementService({
       ...req.validated.body,
+      useDealerPlanBenefit:
+        req.validated.body.behalfUserType === "DEALER"
+          ? true
+          : req.validated.body.useDealerPlanBenefit,
       creatives,
       bundleSlots: mergeBundleSlotCreatives(
         req.validated.body.bundleSlots,
         bundleSlotCreatives,
       ),
       createdByAdmin: req.auth?.adminId,
-      createdByUser: req.auth?.userId,
+      createdByUser: ownerUserId,
     });
   } catch (error) {
     await cleanupCreatives(creatives);
@@ -146,20 +157,62 @@ export const createAdvertisement = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const payment = req.auth?.userId && advertisement.paymentStatus !== "PAID"
-    ? await initiateAdvertisementPaymentService({
+  let payment = null;
+
+  if (ownerUserId && advertisement.paymentStatus !== "PAID") {
+    if (req.auth?.adminId && behalfUserId) {
+      const adminGrant = await grantAdvertisementPaymentByAdminService({
         advertisementId: advertisement._id,
-        userId: req.auth.userId,
+        userId: ownerUserId,
+        adminUserId: req.auth.adminId,
+      });
+
+      if (adminGrant?.advertisement) {
+        advertisement = adminGrant.advertisement;
+      }
+
+      payment = adminGrant?.payment || null;
+    } else {
+      payment = await initiateAdvertisementPaymentService({
+        advertisementId: advertisement._id,
+        userId: ownerUserId,
         paymentMethod: req.validated.body.paymentMethod,
         useWalletBalance: req.validated.body.useWalletBalance,
-      })
-    : null;
+      });
+    }
+  }
 
   return ApiResponse(
     res,
     201,
     payment ? { advertisement, payment } : advertisement,
     "Advertisement created successfully",
+  );
+});
+
+export const getAdvertisementBehalfDealerAvailability = asyncHandler(async (req, res) => {
+  const result = await getAdvertisementBehalfDealerAvailabilityService({
+    userId: req.validated.params.userId,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Dealer advertisement availability fetched successfully",
+  );
+});
+
+export const searchAdvertisementBehalfDealers = asyncHandler(async (req, res) => {
+  const dealers = await searchAdvertisementBehalfDealersService({
+    query: req.validated.query,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    { dealers },
+    "Dealer accounts fetched successfully",
   );
 });
 

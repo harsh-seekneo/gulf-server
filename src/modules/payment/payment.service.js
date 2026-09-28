@@ -694,7 +694,9 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
       advertisement.paymentStatus = "PAID";
       advertisement.status = isBundleParentAdvertisement ? "DRAFT" : "PENDING";
       advertisement.paymentMethod =
-        lockedIntent.walletAmount > 0 && lockedIntent.onlineAmount > 0
+        lockedIntent.provider === PAYMENT_PROVIDERS.ADMIN
+          ? "ADMIN"
+          : lockedIntent.walletAmount > 0 && lockedIntent.onlineAmount > 0
           ? "MIXED"
           : lockedIntent.walletAmount > 0
             ? "WALLET"
@@ -2134,6 +2136,85 @@ export const initiateAdvertisementPaymentService = async ({
 
     throw error;
   }
+};
+
+export const grantAdvertisementPaymentByAdminService = async ({
+  advertisementId,
+  userId,
+  adminUserId,
+  note = "",
+}) => {
+  const advertisement = await Advertisement.findOne({
+    _id: advertisementId,
+    createdByUser: userId,
+    isDeleted: false,
+  });
+
+  if (!advertisement) {
+    throw ApiError(404, "Advertisement not found");
+  }
+
+  if (advertisement.paymentStatus === "PAID") {
+    return {
+      advertisement,
+      payment: null,
+      alreadyPaid: true,
+    };
+  }
+
+  const amount = roundMoney(advertisement.totalAmount);
+  const providerChargeId = `ADMIN-GRANT-${Date.now()}-${crypto.randomUUID()}`;
+  const [paymentIntent] = await PaymentIntent.create([
+    {
+      publicId: generatePaymentPublicId(),
+      provider: PAYMENT_PROVIDERS.ADMIN,
+      purpose: PAYMENT_PURPOSES.ADVERTISEMENT,
+      user: userId,
+      targetModel: "Advertisement",
+      targetId: advertisement._id,
+      currency: getPaymentCurrency(advertisement.currency),
+      amount,
+      walletAmount: 0,
+      onlineAmount: amount,
+      status: PAYMENT_STATUSES.CREATED,
+      providerStatus: "ADMIN_GRANT",
+      providerChargeId,
+      idempotencyKey: `ADMIN-ADVERTISEMENT:${advertisement._id}:${Date.now()}:${crypto.randomUUID()}`,
+      metadata: {
+        advertisementId: advertisement.advertisementId,
+        category: advertisement.category,
+        packageType: advertisement.packageType,
+        bundleCode: advertisement.bundleCode,
+        durationDays: advertisement.durationDays,
+        createdByAdmin: String(adminUserId),
+        note,
+      },
+    },
+  ]);
+
+  const capturedIntent = await finalizeAdvertisementPayment({
+    paymentIntent,
+    charge: {
+      id: providerChargeId,
+      status: "CAPTURED",
+      amount,
+      currency: getPaymentCurrency(advertisement.currency),
+      metadata: {
+        paymentIntentId: String(paymentIntent._id),
+        paymentPublicId: paymentIntent.publicId,
+        createdByAdmin: String(adminUserId),
+      },
+      response: {
+        code: "ADMIN_GRANT",
+        message: "Advertisement payment captured by admin grant",
+      },
+    },
+  });
+
+  return {
+    advertisement: await Advertisement.findById(advertisement._id),
+    payment: sanitizePaymentIntent(capturedIntent),
+  };
 };
 
 const createAndStartPaymentIntent = async ({

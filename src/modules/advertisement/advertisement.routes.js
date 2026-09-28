@@ -10,12 +10,16 @@ import {
   approveAdvertisement,
   createAdvertisement,
   deleteAdvertisement,
+  getAdvertisementBehalfDealerAvailability,
   getAdvertisementById,
   getAdvertisements,
   rejectAdvertisement,
+  searchAdvertisementBehalfDealers,
   updateAdvertisement,
 } from "./advertisement.controller.js";
 import {
+  advertisementBehalfDealerSearchQuerySchema,
+  advertisementBehalfUserParamSchema,
   advertisementIdParamSchema,
   advertisementListQuerySchema,
   createAdvertisementSchema,
@@ -43,6 +47,20 @@ router
     validateRequest(createAdvertisementSchema, "body"),
     createAdvertisement,
   );
+
+router.get(
+  "/behalf/dealers",
+  allowAdvertisementWrite,
+  validateRequest(advertisementBehalfDealerSearchQuerySchema, "query"),
+  searchAdvertisementBehalfDealers,
+);
+
+router.get(
+  "/behalf/dealer/:userId/availability",
+  allowAdvertisementWrite,
+  validateRequest(advertisementBehalfUserParamSchema, "params"),
+  getAdvertisementBehalfDealerAvailability,
+);
 
 router
   .route("/:advertisementId/approve")

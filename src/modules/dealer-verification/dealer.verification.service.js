@@ -424,12 +424,37 @@ export const updateReviewStatus = async (
 
 
   const reviewedAt = new Date();
+  const isProfileChangeReview = Boolean(dealer.pendingProfileChanges);
 
-  if (status === "APPROVED") {
+  if (status === "APPROVED" && !dealer.pendingProfileChanges) {
     await activateBusinessSubscriptionForApproval(dealer, reviewedAt);
   }
 
-  dealer.status = status;
+  if (status === "APPROVED" && dealer.pendingProfileChanges?.changes) {
+    const changes = dealer.pendingProfileChanges.changes;
+
+    dealer.business = {
+      ...(dealer.business || {}),
+      ...(changes.businessName !== undefined && { name: changes.businessName }),
+      ...(changes.phone !== undefined && { phone: changes.phone }),
+      ...(changes.email !== undefined && { email: changes.email }),
+    };
+
+    if (changes.ownerName !== undefined) {
+      await User.findByIdAndUpdate(dealer.user, { fullName: changes.ownerName });
+    }
+
+    dealer.pendingProfileChanges = null;
+  }
+
+  if (["REJECTED", "INCOMPLETE"].includes(status) && dealer.pendingProfileChanges) {
+    dealer.pendingProfileChanges = null;
+  }
+
+  dealer.status =
+    isProfileChangeReview && ["REJECTED", "INCOMPLETE"].includes(status)
+      ? "APPROVED"
+      : status;
 
 
   dealer.adminReview = {
@@ -452,7 +477,7 @@ export const updateReviewStatus = async (
 
 
   dealer.isPublished =
-    status === "APPROVED";
+    dealer.status === "APPROVED";
     dealer.documents.status= status;
 
 
@@ -484,14 +509,14 @@ export const updateReviewStatus = async (
     "fullName name email"
   );
 
-  if(status === "APPROVED"){
+  if(status === "APPROVED" && !isProfileChangeReview){
     await sendDealerApprovalEmail({
       user,
       dealer
     });
   }
 
-  if(status === "REJECTED"){
+  if(status === "REJECTED" && !isProfileChangeReview){
     await sendDealerRejectionEmail({
       user,
       dealer,
@@ -500,7 +525,7 @@ export const updateReviewStatus = async (
     });
   }
 
-  if(status === "INCOMPLETE"){
+  if(status === "INCOMPLETE" && !isProfileChangeReview){
     await sendDealerIncompleteEmail({
       user,
       dealer,

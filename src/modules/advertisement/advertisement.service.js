@@ -482,6 +482,153 @@ const getDealerPlanAdBenefits = async ({ userId }) => {
   return Object.fromEntries(entries);
 };
 
+export const searchAdvertisementBehalfDealersService = async ({
+  query = {},
+}) => {
+  const search = String(query.search || "").trim();
+  const countryIso = String(query.country || "").trim().toUpperCase();
+  const limit = Math.min(Math.max(Number(query.limit || 8), 1), 20);
+  const match = {
+    status: "APPROVED",
+    isDeleted: { $ne: true },
+  };
+
+  const pipeline = [
+    { $match: match },
+    {
+      $lookup: {
+        from: User.collection.name,
+        localField: "user",
+        foreignField: "_id",
+        as: "user",
+        pipeline: [
+          {
+            $project: {
+              fullName: 1,
+              name: 1,
+              email: 1,
+              phone: 1,
+              countryCode: 1,
+              countryIso: 1,
+              accountType: 1,
+              isActive: 1,
+            },
+          },
+        ],
+      },
+    },
+    { $unwind: "$user" },
+    {
+      $match: {
+        "user.isActive": { $ne: false },
+        "user.accountDeletion.isDeleted": { $ne: true },
+      },
+    },
+  ];
+
+  if (countryIso) {
+    pipeline.push({
+      $match: {
+        "user.countryIso": countryIso,
+      },
+    });
+  }
+
+  if (search) {
+    const searchRegex = {
+      $regex: escapeRegex(search),
+      $options: "i",
+    };
+
+    pipeline.push({
+      $match: {
+        $or: [
+          { "business.name": searchRegex },
+          { "business.email": searchRegex },
+          { "business.phone": searchRegex },
+          { "user.fullName": searchRegex },
+          { "user.name": searchRegex },
+          { "user.email": searchRegex },
+          { "user.phone": searchRegex },
+        ],
+      },
+    });
+  }
+
+  pipeline.push(
+    { $sort: { updatedAt: -1 } },
+    { $limit: limit },
+    {
+      $project: {
+        _id: "$user._id",
+        userId: "$user._id",
+        fullName: "$user.fullName",
+        name: "$user.name",
+        email: "$user.email",
+        phone: "$user.phone",
+        countryCode: "$user.countryCode",
+        countryIso: "$user.countryIso",
+        accountType: "$user.accountType",
+        dealerId: "$_id",
+        businessName: "$business.name",
+        businessPhone: "$business.phone",
+      },
+    },
+  );
+
+  return Dealer.aggregate(pipeline);
+};
+
+export const getAdvertisementBehalfDealerAvailabilityService = async ({
+  userId,
+}) => {
+  const dealer = await Dealer.findOne({
+    user: userId,
+    status: "APPROVED",
+    isDeleted: { $ne: true },
+  })
+    .select("_id user business subscription")
+    .populate("user", "fullName name email phone countryCode countryIso accountType")
+    .lean();
+
+  if (!dealer) {
+    throw ApiError(404, "Approved dealer profile not found for selected user");
+  }
+
+  const now = new Date();
+  const subscription = await DealerSubscription.findOne({
+    _id: dealer.subscription,
+    dealer: dealer._id,
+    status: "ACTIVE",
+    $or: [{ endDate: null }, { endDate: { $gte: now } }],
+  })
+    .populate("plan")
+    .lean();
+
+  if (!subscription) {
+    return {
+      dealer,
+      subscription: null,
+      planAdBenefits: {},
+      hasActiveSubscription: false,
+    };
+  }
+
+  return {
+    dealer,
+    subscription: {
+      _id: subscription._id,
+      subId: subscription.subId,
+      planNameSnapshot: subscription.planNameSnapshot,
+      status: subscription.status,
+      startDate: subscription.startDate,
+      endDate: subscription.endDate,
+    },
+    planAdBenefits: await getDealerPlanAdBenefits({ userId }),
+    hasActiveSubscription: true,
+  };
+};
+
 const applyDealerPlanBenefitPayment = (advertisement, benefit) => {
   advertisement.packageType = "INDIVIDUAL";
   advertisement.bundleCode = "";
@@ -1072,15 +1219,16 @@ const cloneAdvertisementCreatives = async (sourceCreatives = {}, overrides = {})
 };
 
 export const createAdvertisementService = async (payload) => {
-  const isAdminCreated = Boolean(payload.createdByAdmin);
-  const accountCountryIso = isAdminCreated
+  const isAdminDirectCreated = Boolean(payload.createdByAdmin && !payload.createdByUser);
+  const isFilledByAdmin = Boolean(payload.createdByAdmin && payload.createdByUser);
+  const accountCountryIso = isAdminDirectCreated
     ? payload.details?.countryIso || ""
     : await getAdvertisementAccountCountryIso(payload.createdByUser);
   payload.details = await normalizeAdvertisementDetailsWithMaster(payload.details, {
     accountCountryIso,
   });
   const dealerPlanBenefit =
-    !isAdminCreated && payload.createdByUser && payload.packageType !== "BUNDLE"
+    !isAdminDirectCreated && payload.createdByUser && payload.packageType !== "BUNDLE"
       ? await getAvailableDealerPlanBenefit({
           userId: payload.createdByUser,
           category: payload.category,
@@ -1094,7 +1242,7 @@ export const createAdvertisementService = async (payload) => {
   const packageSnapshot = await resolveAdvertisementPackageForPayload({
     payload,
     userId: payload.createdByUser,
-    isAdminCreated,
+    isAdminCreated: isAdminDirectCreated,
     dealerPlanBenefit,
   });
   const bundleSlotDrafts = packageSnapshot.packageType === "BUNDLE"
@@ -1105,7 +1253,7 @@ export const createAdvertisementService = async (payload) => {
       })
     : [];
 
-  if (!isAdminCreated) {
+  if (!isAdminDirectCreated) {
     validateAdvertisementReadyForSubmission({
       ...payload,
       packageType: packageSnapshot.packageType,
@@ -1119,7 +1267,7 @@ export const createAdvertisementService = async (payload) => {
 
   const priceSnapshot = packageSnapshot.priceSnapshot;
   const price = priceSnapshot.price;
-  const totals = isAdminCreated || dealerPlanBenefit
+  const totals = isAdminDirectCreated || dealerPlanBenefit
     ? {
         vatRate: 0,
         vatAmount: 0,
@@ -1132,7 +1280,7 @@ export const createAdvertisementService = async (payload) => {
     session.startTransaction();
 
     const advertisementId = await generateAdvertisementId();
-    const startsAt = isAdminCreated ? new Date() : null;
+    const startsAt = isAdminDirectCreated ? new Date() : null;
     const [advertisement] = await Advertisement.create(
       [
         {
@@ -1156,9 +1304,9 @@ export const createAdvertisementService = async (payload) => {
           ...totals,
           creatives: payload.creatives,
           details: payload.details,
-          status: isAdminCreated ? "ACTIVE" : dealerPlanBenefit ? "PENDING" : "DRAFT",
-          paymentStatus: isAdminCreated || dealerPlanBenefit ? "PAID" : "PENDING",
-          paymentMethod: isAdminCreated
+          status: isAdminDirectCreated ? "ACTIVE" : dealerPlanBenefit ? "PENDING" : "DRAFT",
+          paymentStatus: isAdminDirectCreated || dealerPlanBenefit ? "PAID" : "PENDING",
+          paymentMethod: isAdminDirectCreated
             ? "ADMIN"
             : dealerPlanBenefit
               ? "DEALER_PLAN"
@@ -1169,10 +1317,10 @@ export const createAdvertisementService = async (payload) => {
             : "",
           dealerSubscription: dealerPlanBenefit?.subscription._id || null,
           planBenefitType: dealerPlanBenefit?.benefitType || "NONE",
-          reviewedAt: isAdminCreated ? new Date() : null,
-          reviewedByAdmin: isAdminCreated ? payload.createdByAdmin : null,
+          reviewedAt: isAdminDirectCreated ? new Date() : null,
+          reviewedByAdmin: isAdminDirectCreated ? payload.createdByAdmin : null,
           startsAt,
-          endsAt: isAdminCreated
+          endsAt: isAdminDirectCreated
             ? getAdvertisementEndDate({
                 startsAt,
                 durationDays: packageSnapshot.durationDays,
@@ -1180,12 +1328,17 @@ export const createAdvertisementService = async (payload) => {
             : null,
           createdByAdmin: payload.createdByAdmin,
           createdByUser: payload.createdByUser,
+          filledByAdmin: {
+            isFilled: isFilledByAdmin,
+            admin: isFilledByAdmin ? payload.createdByAdmin : null,
+            filledAt: isFilledByAdmin ? new Date() : null,
+          },
         },
       ],
       { session },
     );
 
-    if (isAdminCreated) {
+    if (isAdminDirectCreated) {
       advertisement.paymentReference = "ADMIN_CREATED";
       advertisement.paidAt = null;
     }
@@ -1560,6 +1713,7 @@ export const getAdvertisementsService = async (query) => {
               createdAt: 1,
               createdByUser: 1,
               createdByAdmin: 1,
+              filledByAdmin: 1,
               viewCount: 1,
               clickCount: 1,
               callClickCount: 1,
@@ -1860,6 +2014,7 @@ export const getUserAdvertisementsService = async ({
                 website: "$details.website",
                 email: "$details.email",
               },
+              filledByAdmin: 1,
               translations: 1,
               createdAt: 1,
               updatedAt: 1,

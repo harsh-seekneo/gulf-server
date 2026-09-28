@@ -22,6 +22,8 @@ import {
   reportListQuerySchema,
   adminCountryQuerySchema,
   updateReportStatusSchema,
+  listingBehalfAccountQuerySchema,
+  listingBehalfUserParamSchema,
   createListingByAdminSchema
 } from "./vehicleListing.admin.validation.js";
 
@@ -32,6 +34,8 @@ import {
   getAllListings,
   getPendingApprovalListings,
   getListingDetail,
+  getListingBehalfDealerAvailability,
+  searchListingBehalfDealers,
   approveListing,
   rejectListing,
   toggleListingBlock,
@@ -91,6 +95,20 @@ router.get(
   "/pending-approval",
   validateRequest(pendingApprovalQuerySchema, "query"),
   getPendingApprovalListings
+);
+
+router.get(
+  "/behalf/dealers",
+  allowListingWrite,
+  validateRequest(listingBehalfAccountQuerySchema, "query"),
+  searchListingBehalfDealers
+);
+
+router.get(
+  "/behalf/dealer/:userId/availability",
+  allowListingWrite,
+  validateRequest(listingBehalfUserParamSchema, "params"),
+  getListingBehalfDealerAvailability
 );
 
 router.get(

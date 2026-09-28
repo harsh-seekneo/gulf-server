@@ -9,6 +9,8 @@ import {
   getAllListingsService,
   getPendingApprovalListingsService,
   getListingDetailService,
+  getListingBehalfDealerAvailabilityService,
+  searchListingBehalfDealersService,
   approveListingService,
   rejectListingService,
   toggleListingBlockService,
@@ -62,6 +64,22 @@ export const getListingDetail = asyncHandler(async (req, res) => {
   const listing = await getListingDetailService(listingId, req.validated.query?.country);
 
   return ApiResponse(res, 200, listing, "Listing detail fetched successfully");
+});
+
+export const searchListingBehalfDealers = asyncHandler(async (req, res) => {
+  const dealers = await searchListingBehalfDealersService({
+    query: req.validated.query,
+  });
+
+  return ApiResponse(res, 200, dealers, "Dealers fetched successfully");
+});
+
+export const getListingBehalfDealerAvailability = asyncHandler(async (req, res) => {
+  const result = await getListingBehalfDealerAvailabilityService({
+    userId: req.validated.params.userId,
+  });
+
+  return ApiResponse(res, 200, result, "Dealer listing availability fetched successfully");
 });
 
 export const approveListing = asyncHandler(async (req, res) => {

@@ -67,6 +67,7 @@ import contactUsRoutes from "./modules/contactUs/contactUs.routes.js";
 import contactUsPublicRoutes from "./modules/contactUs/contactUs.public.routes.js";
 
 import analyticsRoutes from "./modules/analytics/analytics.routes.js";
+import homeStatsRoutes from "./modules/homeStats/homeStats.routes.js";
 
 const app = express();
 
@@ -111,6 +112,12 @@ app.get("/health", (req, res) => {
 ========================================================= */
 
 app.use("/api/v1/auth", authRoutes);
+
+app.use(
+  "/api/v1/home-stats",
+  publicReadLimiter,
+  homeStatsRoutes
+);
 
 /* =========================================================
    USER

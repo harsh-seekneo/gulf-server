@@ -5,6 +5,15 @@ import ListingReport from "./listingReport.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import User from "../user/user.model.js";
+import Dealer from "../dealer/dealer.model.js";
+import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import { PaymentIntent } from "../payment/payment.model.js";
+import {
+  PAYMENT_PROVIDERS,
+  PAYMENT_PURPOSES,
+  PAYMENT_STATUSES,
+} from "../payment/payment.constants.js";
+import SubscriptionPlan from "../subscriptionPlan/subscriptionPlan.model.js";
 import ApiError from "../../utils/ApiError.js";
 import Category from "../catalog/models/category.model.js";
 import { creditListingRefundService } from "../wallet/wallet.service.js";
@@ -21,6 +30,7 @@ import {
   applyLocationCountryMatch,
   getNormalizedAdminCountry,
 } from "../../utils/adminCountryFilter.js";
+import { assertPlanCountryActiveForUser } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 const COUNTRY_CURRENCY_MAP = {
   Bahrain: "BHD",
@@ -127,6 +137,86 @@ const escapeRegex = (value = "") => {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 };
 
+const normalizeEmail = (value = "") => String(value || "").trim().toLowerCase();
+
+const normalizePhone = (value = "") =>
+  String(value || "").replace(/[^\d+]/g, "").trim();
+
+const generateListingPaymentPublicId = () =>
+  `PAY-${Date.now()}-${new mongoose.Types.ObjectId().toString().slice(-8)}`.toUpperCase();
+
+const mapListingCategoryToSubscriptionCategory = (category = {}) => {
+  const formType = String(category.vehicleFormType || "").toUpperCase();
+
+  if (["HEAVY_EQUIPMENT", "CARAVAN"].includes(formType)) return "HEAVY_EQUIPMENT";
+  if (formType === "COMMERCIAL") return "COMMERCIAL_VEHICLES";
+  return "CARS_BIKES";
+};
+
+const getPlanPriceSnapshot = (plan) => {
+  const tier = plan?.pricingTiers?.[0] || {};
+  const basePrice = Number(plan?.basePrice ?? tier.basePrice ?? tier.price ?? 0);
+  const vatEnabled = basePrice > 0 && Boolean(plan?.vatEnabled ?? tier.vatEnabled);
+  const vatPercentage = vatEnabled ? Number(plan?.vatPercentage ?? tier.vatPercentage ?? 0) : 0;
+  const taxName = String(plan?.taxName ?? tier.taxName ?? "VAT").trim() || "VAT";
+  const vatAmount = vatEnabled
+    ? Number(plan?.vatAmount ?? tier.vatAmount ?? basePrice * (vatPercentage / 100))
+    : 0;
+  const finalPrice = Number(
+    plan?.finalPrice ?? tier.finalPrice ?? tier.price ?? basePrice + vatAmount
+  );
+
+  return { basePrice, vatEnabled, vatPercentage, taxName, vatAmount, finalPrice };
+};
+
+const buildListingPlanSnapshot = (plan) => {
+  const price = getPlanPriceSnapshot(plan);
+
+  return {
+    planId: plan._id,
+    planNameSnapshot: plan.planName,
+    listingDurationSnapshot: plan.listingDuration,
+    maxPhotosSnapshot: plan.maxPhotos,
+    maxVideosSnapshot: plan.maxVideos,
+    priceSnapshot: price.finalPrice,
+    currencySnapshot: plan.currency || "BHD",
+    basePriceSnapshot: price.basePrice,
+    vatEnabledSnapshot: price.vatEnabled,
+    vatPercentageSnapshot: price.vatPercentage,
+    taxNameSnapshot: price.taxName,
+    vatAmountSnapshot: price.vatAmount,
+    finalPriceSnapshot: price.finalPrice,
+    hasFeaturedListingSnapshot: Boolean(plan.hasFeaturedListing),
+    promotionTypeSnapshot: plan.promotionType || "NONE",
+  };
+};
+
+const buildDealerSubscriptionListingSnapshot = (subscription) => ({
+  planId: subscription.plan || null,
+  planNameSnapshot: subscription.planNameSnapshot,
+  listingDurationSnapshot: subscription.listingDurationSnapshot || null,
+  maxPhotosSnapshot: subscription.maxPhotosSnapshot ?? null,
+  maxVideosSnapshot: subscription.maxVideosSnapshot ?? null,
+  priceSnapshot: subscription.pricePaid,
+  currencySnapshot: subscription.currency || "BHD",
+  finalPriceSnapshot: subscription.pricePaid,
+  hasFeaturedListingSnapshot: false,
+  promotionTypeSnapshot: subscription.promotionTypeSnapshot || "NONE",
+});
+
+const getCountryIsoFromName = (country = "") => {
+  const normalized = String(country || "").trim().toLowerCase();
+  const entry = Object.entries({
+    Bahrain: "BH",
+    "Saudi Arabia": "SA",
+    "United Arab Emirates": "AE",
+    Kuwait: "KW",
+    Oman: "OM",
+    Qatar: "QA",
+  }).find(([name]) => name.toLowerCase() === normalized);
+  return entry?.[1] || "";
+};
+
 const getListingDurationDays = (listing) => {
   const duration = listing.planLimitsSnapshot?.listingDurationSnapshot;
 
@@ -139,6 +229,138 @@ const getListingDurationDays = (listing) => {
   return Number.isFinite(durationDays) && durationDays > 0
     ? durationDays
     : null;
+};
+
+export const searchListingBehalfDealersService = async ({ query = {} }) => {
+  const search = String(query.search || "").trim();
+  const countryIso = String(query.country || "").trim().toUpperCase();
+  const limit = Math.min(Math.max(Number(query.limit || 8), 1), 20);
+  const pipeline = [
+    { $match: { status: "APPROVED", isDeleted: { $ne: true } } },
+    {
+      $lookup: {
+        from: User.collection.name,
+        localField: "user",
+        foreignField: "_id",
+        as: "user",
+        pipeline: [
+          {
+            $project: {
+              fullName: 1,
+              name: 1,
+              email: 1,
+              phone: 1,
+              countryCode: 1,
+              countryIso: 1,
+              accountType: 1,
+              isActive: 1,
+            },
+          },
+        ],
+      },
+    },
+    { $unwind: "$user" },
+    { $match: { "user.isActive": { $ne: false } } },
+  ];
+
+  if (countryIso && countryIso !== "ALL") {
+    pipeline.push({ $match: { "user.countryIso": countryIso } });
+  }
+
+  if (search) {
+    const searchRegex = { $regex: escapeRegex(search), $options: "i" };
+    pipeline.push({
+      $match: {
+        $or: [
+          { "business.name": searchRegex },
+          { "business.email": searchRegex },
+          { "business.phone": searchRegex },
+          { "user.fullName": searchRegex },
+          { "user.name": searchRegex },
+          { "user.email": searchRegex },
+          { "user.phone": searchRegex },
+        ],
+      },
+    });
+  }
+
+  pipeline.push(
+    { $sort: { updatedAt: -1 } },
+    { $limit: limit },
+    {
+      $project: {
+        _id: "$user._id",
+        userId: "$user._id",
+        fullName: "$user.fullName",
+        name: "$user.name",
+        email: "$user.email",
+        phone: "$user.phone",
+        countryCode: "$user.countryCode",
+        countryIso: "$user.countryIso",
+        accountType: "$user.accountType",
+        dealerId: "$_id",
+        businessName: "$business.name",
+        businessPhone: "$business.phone",
+      },
+    },
+  );
+
+  return Dealer.aggregate(pipeline);
+};
+
+export const getListingBehalfDealerAvailabilityService = async ({ userId }) => {
+  const dealer = await Dealer.findOne({
+    user: userId,
+    status: "APPROVED",
+    isDeleted: { $ne: true },
+  })
+    .select("_id user business subscription")
+    .populate("user", "fullName name email phone countryCode countryIso accountType")
+    .lean();
+
+  if (!dealer) {
+    throw ApiError(404, "Approved dealer profile not found for selected user");
+  }
+
+  const subscription = await DealerSubscription.findOne({
+    _id: dealer.subscription,
+    dealer: dealer._id,
+    status: "ACTIVE",
+    $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
+  }).lean();
+
+  if (!subscription) {
+    return { dealer, subscription: null, listings: { included: 0, used: 0, pending: 0, remaining: 0 } };
+  }
+
+  const [userSubscription, pending] = await Promise.all([
+    UserSubscription.findOne({
+      user: userId,
+      dealer: dealer._id,
+      dealerSubscription: subscription._id,
+      subscriptionSource: "DEALER_BUSINESS",
+      status: "ACTIVE",
+    }).lean(),
+    VehicleListing.countDocuments({
+      owner: userId,
+      listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+      dealerSubscriptionUsed: subscription._id,
+      status: "PENDING_REVIEW",
+      isDeleted: false,
+    }),
+  ]);
+
+  const included = Number(userSubscription?.activeListingCountSnapshot || 0);
+  const used = Number(userSubscription?.listingsUsed || 0);
+  const remaining =
+    included > 0 ? Math.max(included - used - pending, 0) : 0;
+
+  return {
+    dealer,
+    subscription,
+    userSubscription,
+    listings: { included, used, pending, remaining },
+  };
 };
 
 const activateBulkPackageForApprovedListing = async (listing, approvedAt) => {
@@ -207,6 +429,7 @@ export const getListingOverviewService = async (query = {}) => {
   const [
     totalListings,
     activeListings,
+    soldVehicles,
     pendingApproval,
     rejectedListings,
   ] = await Promise.all([
@@ -217,6 +440,7 @@ export const getListingOverviewService = async (query = {}) => {
       isActive: true,
       isBlocked: false,
     }),
+    VehicleListing.countDocuments({ ...baseMatch, isSold: true }),
     VehicleListing.countDocuments({ ...baseMatch, status: "PENDING_REVIEW" }),
     VehicleListing.countDocuments({ ...baseMatch, status: "REJECTED" }),
   ]);
@@ -224,6 +448,7 @@ export const getListingOverviewService = async (query = {}) => {
   return {
     totalListings,
     activeListings,
+    soldVehicles,
     pendingApproval,
     rejectedListings,
   };
@@ -251,9 +476,18 @@ export const getAllListingsService = async (query) => {
   }
 
   if (query.type === "DEALER") {
-    filter.createdByAdmin = { $ne: true };
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { createdByAdmin: { $ne: true } },
+          { "filledByAdmin.isFilled": true },
+        ],
+      },
+    ];
   } else if (query.type === "ADMIN") {
     filter.createdByAdmin = true;
+    filter["filledByAdmin.isFilled"] = { $ne: true };
   }
 
   if (query.category) {
@@ -317,6 +551,8 @@ export const getAllListingsService = async (query) => {
               listingId: 1,
               status: 1,
               createdByAdmin: 1,
+              filledByAdmin: 1,
+              listingSource: 1,
               isActive: 1,
               isBlocked: 1,
               submittedAt: 1,
@@ -942,6 +1178,9 @@ export const toggleListingBlockService = async (
 |--------------------------------------------------------------------------
 */
 export const createListingByAdminService = async (adminId, payload) => {
+  const behalfUserId = payload.behalfUserId || null;
+  const behalfUserType = payload.behalfUserType || null;
+  const isFilledByAdmin = Boolean(behalfUserId);
   const category = await Category.findOne({
     _id: payload.category,
     isDeleted: false,
@@ -950,6 +1189,18 @@ export const createListingByAdminService = async (adminId, payload) => {
 
   if (!category) {
     throw ApiError(404, "Selected category is not available");
+  }
+
+  const behalfUser = behalfUserId
+    ? await User.findOne({
+        _id: behalfUserId,
+        isActive: { $ne: false },
+        "accountDeletion.isDeleted": { $ne: true },
+      }).select("fullName name email phone countryCode countryIso accountType")
+    : null;
+
+  if (behalfUserId && !behalfUser) {
+    throw ApiError(404, "Selected user account is not available");
   }
 
   if (payload.vehicleInfo?.vinNumber) {
@@ -970,6 +1221,13 @@ export const createListingByAdminService = async (adminId, payload) => {
     10000 + Math.random() * 90000
   )}`;
   const location = payload.location || {};
+  if (behalfUser?.countryIso) {
+    const locationCountryIso = getCountryIsoFromName(location.country);
+    if (locationCountryIso && locationCountryIso !== behalfUser.countryIso) {
+      throw ApiError(400, "Listing country must match selected user's country");
+    }
+  }
+
   const pricing = normalizePricingForListingType(
     payload.pricing,
     payload.listingType,
@@ -1036,6 +1294,66 @@ export const createListingByAdminService = async (adminId, payload) => {
     }
   }
 
+  let owner = null;
+  let listingSource = LISTING_SOURCES.ADMIN;
+  let dealer = null;
+  let dealerSubscriptionUsed = null;
+  let subscriptionUsed = null;
+  let listingPlanPurchase = null;
+  let planLimitsSnapshot = payload.planLimitsSnapshot || null;
+  let purchasePlan = null;
+  let planPrice = null;
+  let dealerUserSubscription = null;
+
+  if (isFilledByAdmin) {
+    owner = behalfUser._id;
+
+    if (behalfUserType === "DEALER") {
+      const availability = await getListingBehalfDealerAvailabilityService({
+        userId: behalfUser._id,
+      });
+
+      if (!availability.subscription || !availability.userSubscription) {
+        throw ApiError(400, "Selected dealer has no active listing plan");
+      }
+
+      if (availability.listings.remaining <= 0) {
+        throw ApiError(403, "Selected dealer has no remaining listing slots");
+      }
+
+      dealer = availability.dealer._id;
+      dealerSubscriptionUsed = availability.subscription._id;
+      dealerUserSubscription = await UserSubscription.findById(
+        availability.userSubscription._id,
+      );
+      subscriptionUsed = dealerUserSubscription._id;
+      listingSource = LISTING_SOURCES.DEALER_BUSINESS;
+      planLimitsSnapshot = buildDealerSubscriptionListingSnapshot(
+        availability.userSubscription,
+      );
+    } else {
+      purchasePlan = await SubscriptionPlan.findOne({
+        _id: payload.planId || payload.planLimitsSnapshot?.planId,
+        category: mapListingCategoryToSubscriptionCategory(category),
+        status: "ACTIVE",
+        isAddOn: { $ne: true },
+      });
+
+      if (!purchasePlan) {
+        throw ApiError(400, "Please select an active listing plan");
+      }
+
+      purchasePlan = assertPlanCountryActiveForUser({
+        plan: purchasePlan,
+        user: behalfUser,
+        allowNonBahrainFreeIndividual: true,
+      });
+      planPrice = getPlanPriceSnapshot(purchasePlan);
+      planLimitsSnapshot = buildListingPlanSnapshot(purchasePlan);
+      listingSource = LISTING_SOURCES.USER_INDIVIDUAL;
+    }
+  }
+
   const listing = await VehicleListing.create({
     listingId,
 
@@ -1053,13 +1371,20 @@ export const createListingByAdminService = async (adminId, payload) => {
     location,
     pricing,
 
-    planLimitsSnapshot: payload.planLimitsSnapshot || null,
+    planLimitsSnapshot,
 
     createdByAdmin: true,
     createdByAdminId: adminId,
-    listingSource: LISTING_SOURCES.ADMIN,
+    filledByAdmin: isFilledByAdmin
+      ? { isFilled: true, admin: adminId, filledAt: new Date() }
+      : undefined,
+    listingSource,
 
-    owner: null,
+    owner,
+    dealer,
+    dealerSubscriptionUsed,
+    subscriptionUsed,
+    listingPlanPurchase,
 
     reviewedBy: adminId,
     reviewedAt: new Date(),
@@ -1068,6 +1393,89 @@ export const createListingByAdminService = async (adminId, payload) => {
     isActive: true,
     isBlocked: false,
   });
+
+  if (purchasePlan) {
+    const [paymentIntent] = await PaymentIntent.create([
+      {
+        publicId: generateListingPaymentPublicId(),
+        provider: PAYMENT_PROVIDERS.ADMIN,
+        purpose: PAYMENT_PURPOSES.LISTING_PLAN_PURCHASE,
+        user: behalfUser._id,
+        targetModel: "VehicleListing",
+        targetId: listing._id,
+        currency: purchasePlan.currency || "BHD",
+        amount: planPrice.finalPrice,
+        walletAmount: 0,
+        onlineAmount: planPrice.finalPrice,
+        status: PAYMENT_STATUSES.CAPTURED,
+        providerChargeId: `ADMIN-LISTING-${listing._id}`,
+        providerStatus: "CAPTURED",
+        idempotencyKey: `admin-listing-${listing._id}`,
+        paidAt: new Date(),
+        metadata: {
+          adminUserId: String(adminId),
+          reason: "Listing created by admin on behalf of user",
+        },
+      },
+    ]);
+
+    const [purchase] = await ListingPlanPurchase.create([
+      {
+        user: behalfUser._id,
+        listing: listing._id,
+        plan: purchasePlan._id,
+        category: purchasePlan.category,
+        planNameSnapshot: purchasePlan.planName,
+        listingDurationSnapshot: purchasePlan.listingDuration,
+        maxPhotosSnapshot: purchasePlan.maxPhotos,
+        maxVideosSnapshot: purchasePlan.maxVideos,
+        visibilitySnapshot: purchasePlan.visibility,
+        hasFeaturedListingSnapshot: Boolean(purchasePlan.hasFeaturedListing),
+        hasAutomaticListingRefreshSnapshot: Boolean(
+          purchasePlan.hasAutomaticListingRefresh,
+        ),
+        hasWhatsappPhoneEnquiriesSnapshot:
+          purchasePlan.hasWhatsappPhoneEnquiries !== false,
+        requiresAdminApprovalSnapshot: purchasePlan.requiresAdminApproval !== false,
+        basePrice: planPrice.basePrice,
+        vatEnabled: planPrice.vatEnabled,
+        vatPercentage: planPrice.vatPercentage,
+        taxName: planPrice.taxName,
+        vatAmount: planPrice.vatAmount,
+        finalPrice: planPrice.finalPrice,
+        currency: purchasePlan.currency || "BHD",
+        isFreePlan: planPrice.finalPrice <= 0,
+        userCountryIsoSnapshot: behalfUser.countryIso || "",
+        userCountryCodeSnapshot: behalfUser.countryCode || "",
+        userPhoneSnapshot: normalizePhone(behalfUser.phone),
+        userEmailSnapshot: normalizeEmail(behalfUser.email),
+        paymentMethod: "CARD",
+        walletAmountUsed: 0,
+        onlineAmountPaid: planPrice.finalPrice,
+        paymentIntent: paymentIntent._id,
+        paymentReference: paymentIntent.publicId,
+        status: "PAID",
+      },
+    ]);
+
+    paymentIntent.targetModel = "ListingPlanPurchase";
+    paymentIntent.targetId = purchase._id;
+    await paymentIntent.save();
+
+    listing.listingPlanPurchase = purchase._id;
+    await listing.save();
+  } else if (dealerUserSubscription) {
+    dealerUserSubscription.listingsUsed += 1;
+    if (
+      dealerUserSubscription.activeListingCountSnapshot !== null &&
+      dealerUserSubscription.activeListingCountSnapshot !== undefined &&
+      dealerUserSubscription.listingsUsed >=
+        dealerUserSubscription.activeListingCountSnapshot
+    ) {
+      dealerUserSubscription.status = "EXHAUSTED";
+    }
+    await dealerUserSubscription.save();
+  }
 
   return getListingDetailService(listing._id);
 };

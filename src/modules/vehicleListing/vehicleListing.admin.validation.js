@@ -128,6 +128,18 @@ export const adminCountryQuerySchema = Joi.object({
   country: Joi.string().trim().allow("", "ALL"),
 });
 
+export const listingBehalfAccountQuerySchema = Joi.object({
+  search: Joi.string().trim().allow("").default(""),
+  country: Joi.string().trim().allow("", "ALL"),
+  limit: Joi.number().integer().min(1).max(20).default(8),
+});
+
+export const listingBehalfUserParamSchema = Joi.object({
+  userId: objectId.required().messages({
+    "any.required": "User id is required",
+  }),
+});
+
 export const updateReportStatusSchema = Joi.object({
   status: Joi.string().valid("REVIEWED", "DISMISSED").required().messages({
     "any.required": "Report status is required",
@@ -136,6 +148,15 @@ export const updateReportStatusSchema = Joi.object({
 });
 
 export const createListingByAdminSchema = Joi.object({
+  behalfUserId: objectId.allow("", null),
+  behalfUserType: Joi.string()
+    .valid("NORMAL_USER", "DEALER")
+    .when("behalfUserId", {
+      is: Joi.exist().invalid("", null),
+      then: Joi.required(),
+      otherwise: Joi.optional().allow("", null),
+    }),
+  planId: objectId.allow("", null),
   category: objectId.required().messages({ "any.required": "Category is required" }),
   listingType: Joi.string().valid("SALE", "RENT").required(),
   condition: Joi.string().valid("NEW", "USED", "CERTIFIED").allow("", null),

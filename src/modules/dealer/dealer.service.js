@@ -1440,19 +1440,45 @@ export const updateReviewStatus = async (id, status, adminUserId, { reason, note
   if (!dealer) throw new ApiError(404, "Dealer not found");
 
   const reviewedAt = new Date();
+  const wasApproved = isApprovedDealer(dealer);
+  const isProfileChangeReview = Boolean(dealer.pendingProfileChanges);
 
-  if (status === "APPROVED") {
+  if (status === "APPROVED" && !wasApproved && !dealer.pendingProfileChanges) {
     await activateBusinessSubscriptionForApproval(dealer, reviewedAt);
   }
 
-  dealer.status = status;
+  if (status === "APPROVED" && dealer.pendingProfileChanges?.changes) {
+    const changes = dealer.pendingProfileChanges.changes;
+
+    dealer.business = {
+      ...(dealer.business || {}),
+      ...(changes.businessName !== undefined && { name: changes.businessName }),
+      ...(changes.phone !== undefined && { phone: changes.phone }),
+      ...(changes.email !== undefined && { email: changes.email }),
+    };
+
+    if (changes.ownerName !== undefined) {
+      await User.findByIdAndUpdate(dealer.user, { fullName: changes.ownerName });
+    }
+
+    dealer.pendingProfileChanges = null;
+  }
+
+  if (["REJECTED", "INCOMPLETE"].includes(status) && dealer.pendingProfileChanges) {
+    dealer.pendingProfileChanges = null;
+  }
+
+  dealer.status =
+    isProfileChangeReview && ["REJECTED", "INCOMPLETE"].includes(status)
+      ? "APPROVED"
+      : status;
   dealer.adminReview = {
     reviewedBy: adminUserId,
     reviewedAt,
     reason: reason ?? dealer.adminReview?.reason ?? "",
     note: note ?? dealer.adminReview?.note ?? "",
   };
-  dealer.isPublished = status === "APPROVED";
+  dealer.isPublished = dealer.status === "APPROVED";
 
   await dealer.save();
 
@@ -1744,19 +1770,72 @@ export const updateProfile = async (userId, payload) => {
     throw new ApiError(404, "Dealer profile not found");
   }
 
-  if (isApprovedDealer(dealer)) {
+  if (isApprovedDealer(dealer) || dealer.pendingProfileChanges?.changes) {
+    const user = payload.ownerName !== undefined
+      ? await User.findById(userId).select("fullName").lean()
+      : null;
     const changesBusinessName =
       payload.businessName !== undefined &&
       payload.businessName !== dealer.business?.name;
     const changesPhone =
       payload.phone !== undefined &&
       payload.phone !== dealer.business?.phone;
+    const changesEmail =
+      payload.email !== undefined &&
+      payload.email !== dealer.business?.email;
+    const changesOwnerName =
+      payload.ownerName !== undefined &&
+      payload.ownerName !== user?.fullName;
+    const pendingChanges = {};
 
-    if (changesBusinessName || changesPhone) {
-      throw new ApiError(
-        403,
-        "Business name and mobile number cannot be changed after approval"
-      );
+    if (changesBusinessName) pendingChanges.businessName = payload.businessName;
+    if (changesPhone) pendingChanges.phone = payload.phone;
+    if (changesEmail) pendingChanges.email = payload.email;
+    if (changesOwnerName) pendingChanges.ownerName = payload.ownerName;
+
+    if (Object.keys(pendingChanges).length) {
+      dealer.pendingProfileChanges = {
+        changes: {
+          ...(dealer.pendingProfileChanges?.changes || {}),
+          ...pendingChanges,
+        },
+        requestedAt: dealer.pendingProfileChanges?.requestedAt || new Date(),
+      };
+      dealer.status = "PENDING_VERIFICATION";
+      dealer.isPublished = false;
+      dealer.submittedAt = new Date();
+      dealer.adminReview = {
+        ...(dealer.adminReview || {}),
+        reason: "PROFILE_CHANGE_REQUEST",
+        note: "Sensitive dealer profile changes submitted for approval",
+      };
+
+      delete payload.businessName;
+      delete payload.phone;
+      delete payload.email;
+      delete payload.ownerName;
+    }
+
+    const changesSocialMedia = ["instagram", "twitter", "facebook"].some(
+      (field) => payload[field] !== undefined && String(payload[field] || "").trim()
+    );
+
+    if (changesSocialMedia) {
+      const subscription = dealer.subscription
+        ? await DealerSubscription.findById(dealer.subscription)
+            .populate({ path: "plan", select: "businessFeatures" })
+            .lean()
+        : null;
+
+      if (
+        subscription?.status === "ACTIVE" &&
+        !subscription.plan?.businessFeatures?.socialMediaLinks
+      ) {
+        throw new ApiError(
+          403,
+          "Your business package does not include social media links"
+        );
+      }
     }
   }
 
@@ -1985,6 +2064,25 @@ export const updateCoverBanner = async (userId, file) => {
   return getProfile(userId);
 };
 
+const getDealerMediaLimits = async (dealer) => {
+  if (!dealer?.subscription) {
+    return { maxPhotos: null, maxVideos: null };
+  }
+
+  const subscription = await DealerSubscription.findById(dealer.subscription)
+    .select("maxPhotosSnapshot maxVideosSnapshot status")
+    .lean();
+
+  if (!subscription || subscription.status !== "ACTIVE") {
+    return { maxPhotos: null, maxVideos: null };
+  }
+
+  return {
+    maxPhotos: subscription.maxPhotosSnapshot,
+    maxVideos: subscription.maxVideosSnapshot,
+  };
+};
+
 export const uploadShowroomGallery = async (userId, files = []) => {
   const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
 
@@ -1994,6 +2092,20 @@ export const uploadShowroomGallery = async (userId, files = []) => {
 
   if (!files.length) {
     throw new ApiError(400, "At least one showroom image is required");
+  }
+
+  const { maxPhotos } = await getDealerMediaLimits(dealer);
+  const currentImageCount = dealer.branding?.showroomGallery?.length || 0;
+
+  if (
+    maxPhotos !== null &&
+    maxPhotos !== undefined &&
+    currentImageCount + files.length > maxPhotos
+  ) {
+    throw new ApiError(
+      400,
+      `Your business package allows a maximum of ${maxPhotos} showroom images`
+    );
   }
 
   const uploadedImages = await Promise.all(
@@ -2030,6 +2142,12 @@ export const startTourVideoMultipartUpload = async (
 
   if (!dealer) {
     throw new ApiError(404, "Dealer not found");
+  }
+
+  const { maxVideos } = await getDealerMediaLimits(dealer);
+
+  if (maxVideos !== null && maxVideos !== undefined && maxVideos <= 0) {
+    throw new ApiError(400, "Your business package does not include showroom videos");
   }
 
   validateDealerTourVideo({ contentType, fileSize });

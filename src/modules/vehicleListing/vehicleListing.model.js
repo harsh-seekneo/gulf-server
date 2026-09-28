@@ -320,6 +320,12 @@ const vehicleListingSchema = new Schema(
       default: null,
     },
 
+    filledByAdmin: {
+      isFilled: { type: Boolean, default: false },
+      admin: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      filledAt: { type: Date, default: null },
+    },
+
     isBulkListing: {
       type: Boolean,
       default: false,

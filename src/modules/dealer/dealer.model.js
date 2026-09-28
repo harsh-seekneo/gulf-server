@@ -518,6 +518,11 @@ const dealerSchema = new mongoose.Schema(
       },
     },
 
+    pendingProfileChanges: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+
     /*
     |--------------------------------------------------------------------------
     | Publish Status

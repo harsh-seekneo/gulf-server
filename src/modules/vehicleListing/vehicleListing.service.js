@@ -352,11 +352,21 @@ const isDealerBusinessListingExpression = (path = "$listingSource") => ({
   $eq: [path, LISTING_SOURCES.DEALER_BUSINESS],
 });
 
+const isDirectAdminListingExpression = ({
+  createdByAdminPath = "$createdByAdmin",
+  filledByAdminPath = "$filledByAdmin.isFilled",
+} = {}) => ({
+  $and: [
+    { $eq: [createdByAdminPath, true] },
+    { $ne: [filledByAdminPath, true] },
+  ],
+});
+
 const publicSellerNameExpression = {
   $switch: {
     branches: [
       {
-        case: "$createdByAdmin",
+        case: isDirectAdminListingExpression(),
         then: "GulfInCart",
       },
       {
@@ -382,7 +392,10 @@ const recentViewedSellerNameExpression = {
   $switch: {
     branches: [
       {
-        case: "$listing.createdByAdmin",
+        case: isDirectAdminListingExpression({
+          createdByAdminPath: "$listing.createdByAdmin",
+          filledByAdminPath: "$listing.filledByAdmin.isFilled",
+        }),
         then: "GulfInCart",
       },
       {
@@ -521,14 +534,14 @@ const publicListingCardProject = {
   country: { $ifNull: ["$location.country", ""] },
   sellerType: {
     $cond: [
-      "$createdByAdmin",
+      isDirectAdminListingExpression(),
       "admin",
       { $cond: [isDealerBusinessListingExpression(), "dealer", "owner"] },
     ],
   },
   sellerId: {
     $cond: [
-      "$createdByAdmin",
+      isDirectAdminListingExpression(),
       "gulfincart",
       { $cond: ["$owner._id", { $toString: "$owner._id" }, null] },
     ],
@@ -1424,7 +1437,9 @@ export const mapPublicListing = (listing) => {
   const isSold = Boolean(listing.isSold);
   const unavailableReason = isSold ? "sold" : isExpired ? "expired" : "";
   const isDealerBusinessListing = listing.listingSource === LISTING_SOURCES.DEALER_BUSINESS;
-  const sellerType = listing.createdByAdmin ? "admin" : isDealerBusinessListing ? "dealer" : "owner";
+  const isDirectAdminListing =
+    listing.createdByAdmin && listing.filledByAdmin?.isFilled !== true;
+  const sellerType = isDirectAdminListing ? "admin" : isDealerBusinessListing ? "dealer" : "owner";
   const dealerProfile = owner.dealerProfile || {};
   const sellerDisplayName =
     sellerType === "admin"
@@ -1489,7 +1504,7 @@ export const mapPublicListing = (listing) => {
     location: [location.city, location.governorate, location.country].filter(Boolean).join(", "),
     country: location.country || "",
     sellerType,
-    sellerId: listing.createdByAdmin ? "gulfincart" : owner._id ? String(owner._id) : null,
+    sellerId: isDirectAdminListing ? "gulfincart" : owner._id ? String(owner._id) : null,
     dealer: sellerDisplayName,
     image: featuredImage,
     views: listing.viewCount || 0,
@@ -3285,14 +3300,20 @@ export const getRecentViewedListingsService = async (userId, query = {}, languag
         },
         sellerId: {
           $cond: [
-            "$listing.createdByAdmin",
+            isDirectAdminListingExpression({
+              createdByAdminPath: "$listing.createdByAdmin",
+              filledByAdminPath: "$listing.filledByAdmin.isFilled",
+            }),
             "gulfincart",
             { $toString: "$listing.owner" },
           ],
         },
         sellerType: {
           $cond: [
-            "$listing.createdByAdmin",
+            isDirectAdminListingExpression({
+              createdByAdminPath: "$listing.createdByAdmin",
+              filledByAdminPath: "$listing.filledByAdmin.isFilled",
+            }),
             "admin",
             {
               $cond: [
@@ -3769,6 +3790,7 @@ export const getMyListingsService = async (userId, query) => {
               sourceName: 1,
               importSource: 1,
               createdByAdmin: 1,
+              filledByAdmin: 1,
               status: 1,
               isActive: 1,
               isSold: 1,

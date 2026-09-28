@@ -27,7 +27,10 @@ import { PaymentIntent } from "../payment/payment.model.js";
 import { PAYMENT_STATUSES } from "../payment/payment.constants.js";
 import SavedVehicle from "../savedVehicle/savedVehicle.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
-import VehicleListing, { ViewLog } from "../vehicleListing/vehicleListing.model.js";
+import VehicleListing, {
+  LISTING_SOURCES,
+  ViewLog,
+} from "../vehicleListing/vehicleListing.model.js";
 import {
   Wallet,
   WalletTransaction,
@@ -1166,6 +1169,8 @@ const buildAccountDeletionPreview = async ({ userId, session = null }) => {
     wallet,
     pendingWithdrawalCount,
     listingStatusCounts,
+    individualListingCount,
+    dealerListingCount,
     advertisementStatusCounts,
     listingCount,
     advertisementCount,
@@ -1184,6 +1189,14 @@ const buildAccountDeletionPreview = async ({ userId, session = null }) => {
       status: { $in: ["PENDING", "APPROVED"] },
     }).session(session),
     groupByStatus(VehicleListing, listingFilter, "status", queryOptions),
+    VehicleListing.countDocuments({
+      ...listingFilter,
+      listingSource: { $ne: LISTING_SOURCES.DEALER_BUSINESS },
+    }).session(session),
+    VehicleListing.countDocuments({
+      ...listingFilter,
+      listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+    }).session(session),
     groupByStatus(Advertisement, advertisementFilter, "status", queryOptions),
     VehicleListing.countDocuments(listingFilter).session(session),
     Advertisement.countDocuments(advertisementFilter).session(session),
@@ -1237,6 +1250,8 @@ const buildAccountDeletionPreview = async ({ userId, session = null }) => {
     impact: {
       listings: {
         total: listingCount,
+        individual: individualListingCount,
+        dealer: dealerListingCount,
         byStatus: listingStatusCounts,
       },
       advertisements: {

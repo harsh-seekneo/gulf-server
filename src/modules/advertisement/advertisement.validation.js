@@ -122,6 +122,16 @@ export const advertisementIdParamSchema = Joi.object({
   advertisementId: mongoId.required(),
 });
 
+export const advertisementBehalfUserParamSchema = Joi.object({
+  userId: mongoId.required(),
+});
+
+export const advertisementBehalfDealerSearchQuerySchema = Joi.object({
+  search: Joi.string().trim().allow("", null).default(""),
+  country: Joi.string().trim().uppercase().length(2).allow("", null),
+  limit: Joi.number().integer().min(1).max(20).default(8),
+});
+
 export const advertisementListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
@@ -174,6 +184,12 @@ export const advertisementClickSchema = Joi.object({
 });
 
 export const createAdvertisementSchema = Joi.object({
+  behalfUserId: mongoId.allow("", null),
+
+  behalfUserType: Joi.string()
+    .valid("NORMAL_USER", "DEALER")
+    .allow("", null),
+
   name: Joi.string().trim().min(2).max(120).required(),
 
   category: Joi.string()

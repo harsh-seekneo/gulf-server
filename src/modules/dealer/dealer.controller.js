@@ -460,7 +460,11 @@ res.status(200).json({
 
  message:"Document uploaded successfully",
 
- data:dealer.documents
+ data:{
+  documents: dealer.documents,
+  tradeLicenseUrl: uploaded.url,
+  tradeLicenseDocument: dealer.documents[dealer.documents.length - 1],
+ }
 
 });
 

@@ -2,6 +2,9 @@ import {
   uploadFile,
   deleteFile,
 } from "../utils/storage.service.js";
+import ApiError from "../utils/ApiError.js";
+
+const BROCHURE_MAX_SIZE_BYTES = 20 * 1024 * 1024;
 
 /**
  * Uploads the file received from Multer to permanent storage.
@@ -162,6 +165,10 @@ export const uploadMultipleFiles =
       }
 
       if (files.brochure?.[0]) {
+        if (files.brochure[0].size > BROCHURE_MAX_SIZE_BYTES) {
+          throw ApiError(400, "Brochure must be 20MB or smaller");
+        }
+
         req.uploadedBrochure = await uploadFile({
           file: files.brochure[0],
           folder: `${folder}/brochures`,

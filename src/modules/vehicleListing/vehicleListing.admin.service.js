@@ -23,6 +23,7 @@ import {
 } from "../../utils/reviewNotification.email.js";
 import {
   notifySafely,
+  sendNotificationToUser,
   sendRefundProcessedNotification,
   sendListingReviewNotification,
 } from "../notifications/notification.service.js";
@@ -1475,6 +1476,28 @@ export const createListingByAdminService = async (adminId, payload) => {
       dealerUserSubscription.status = "EXHAUSTED";
     }
     await dealerUserSubscription.save();
+  }
+
+  if (isFilledByAdmin && behalfUser?._id) {
+    await notifySafely(
+      () =>
+        sendNotificationToUser({
+          userId: behalfUser._id,
+          type: "LISTING_CREATED_BY_ADMIN",
+          title: "Listing created for you",
+          body: `${
+            listing.vehicleInfo?.title || "Your listing"
+          } has been created by GulfInCart admin.`,
+          link: "/profile/my-listings",
+          data: {
+            listingId: listing._id,
+            publicListingId: listing.listingId,
+            status: listing.status,
+            createdByAdmin: true,
+          },
+        }),
+      "notification:listings:created-by-admin",
+    );
   }
 
   return getListingDetailService(listing._id);

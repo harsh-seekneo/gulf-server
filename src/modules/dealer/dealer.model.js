@@ -494,6 +494,20 @@ const dealerSchema = new mongoose.Schema(
       default: null,
     },
 
+    rating: {
+      average: {
+        type: Number,
+        default: 0,
+        min: 0,
+        max: 5,
+      },
+      count: {
+        type: Number,
+        default: 0,
+        min: 0,
+      },
+    },
+
     /*
     |--------------------------------------------------------------------------
     | Add-on Subscriptions

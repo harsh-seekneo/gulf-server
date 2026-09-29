@@ -2285,38 +2285,6 @@ export const deleteMyDealerProfile = async ({ userId, reason = "" }) => {
       ...pickDealerFileKeys(dealer),
     ];
 
-    const snapshot = {
-      generatedAt: deletedAt,
-      dealer: {
-        id: String(dealer._id),
-        status: dealer.status,
-        isPublished: dealer.isPublished,
-        business: dealer.business,
-        branding: dealer.branding,
-        documents: dealer.documents,
-        location: dealer.location,
-        selectedPlan: dealer.selectedPlan,
-        subscription: dealer.subscription,
-        addOnSubscriptions: dealer.addOnSubscriptions,
-        createdAt: dealer.createdAt,
-        updatedAt: dealer.updatedAt,
-      },
-      listings: listings.map((listing) => ({
-        id: String(listing._id),
-        listingId: listing.listingId,
-        title: listing.vehicleInfo?.title || "",
-        status: listing.status,
-        createdAt: listing.createdAt,
-      })),
-      advertisements: advertisements.map((advertisement) => ({
-        id: String(advertisement._id),
-        advertisementId: advertisement.advertisementId,
-        name: advertisement.name,
-        status: advertisement.status,
-        createdAt: advertisement.createdAt,
-      })),
-    };
-
     const [
       listingCleanup,
       advertisementCleanup,
@@ -2324,6 +2292,7 @@ export const deleteMyDealerProfile = async ({ userId, reason = "" }) => {
       leadCleanup,
       viewLogCleanup,
       dealerSubscriptionCleanup,
+      dealerCleanup,
     ] = await Promise.all([
       VehicleListing.deleteMany(listingFilter).session(session),
       Advertisement.deleteMany(advertisementFilter).session(session),
@@ -2342,10 +2311,8 @@ export const deleteMyDealerProfile = async ({ userId, reason = "" }) => {
           ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
         ],
       }).session(session),
-      DealerSubscription.updateMany(
-        { dealer: dealerId, status: { $in: ["ACTIVE", "EXPIRED", "PENDING_ACTIVATION"] } },
-        { $set: { status: "CANCELLED" } },
-      ).session(session),
+      DealerSubscription.deleteMany({ dealer: dealerId }).session(session),
+      Dealer.deleteOne({ _id: dealerId }).session(session),
     ]);
 
     const cleanupSummary = {
@@ -2354,27 +2321,9 @@ export const deleteMyDealerProfile = async ({ userId, reason = "" }) => {
       savedVehiclesDeleted: savedVehicleCleanup.deletedCount || 0,
       leadsDeleted: leadCleanup.deletedCount || 0,
       viewLogsDeleted: viewLogCleanup.deletedCount || 0,
-      dealerSubscriptionsCancelled: dealerSubscriptionCleanup.modifiedCount || 0,
+      dealerSubscriptionsDeleted: dealerSubscriptionCleanup.deletedCount || 0,
+      dealerProfilesDeleted: dealerCleanup.deletedCount || 0,
       completedAt: deletedAt,
-    };
-
-    dealer.status = "BLOCKED";
-    dealer.isPublished = false;
-    dealer.isDeleted = true;
-    dealer.deletedUserRef = String(userObjectId);
-    dealer.user = null;
-    if (dealer.appId) dealer.appId = `${dealer.appId}__deleted__${Date.now()}`;
-    dealer.deletion = {
-      deletedAt,
-      reason,
-      snapshot,
-      cleanupSummary,
-    };
-    dealer.business = {
-      ...(dealer.business || {}),
-      email: "",
-      phone: "",
-      whatsapp: "",
     };
 
     const remainingPersonalListings = await VehicleListing.countDocuments({
@@ -2384,7 +2333,6 @@ export const deleteMyDealerProfile = async ({ userId, reason = "" }) => {
       status: { $ne: "DRAFT" },
     }).session(session);
 
-    await dealer.save({ session });
     await User.findByIdAndUpdate(
       userObjectId,
       {
@@ -2404,6 +2352,7 @@ export const deleteMyDealerProfile = async ({ userId, reason = "" }) => {
     return {
       deleted: true,
       deletedAt,
+      reason,
       cleanupSummary,
     };
   } catch (error) {

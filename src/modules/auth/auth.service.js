@@ -243,6 +243,7 @@ export const loginAdminService = async ({ email, password }) => {
         email: admin.email,
         role: admin.role,
         isActive: admin.isActive,
+        companyAddress: admin.companyAddress || "",
         lastLoginAt: admin.lastLoginAt,
       },
       accessToken,
@@ -302,7 +303,7 @@ export const refreshAdminTokenService = async (refreshToken) => {
 export const getAdminProfileService = async (adminId) => {
   try {
     const admin = await Admin.findById(adminId).select(
-      "name email role isActive lastLoginAt createdAt",
+      "name email role isActive companyAddress lastLoginAt createdAt",
     );
 
     if (!admin) {
@@ -318,6 +319,39 @@ export const getAdminProfileService = async (adminId) => {
     console.error(error.stack || "[auth.service.js] Unknown profile error");
     throw error;
   }
+};
+
+export const getCompanyProfileService = async () => {
+  const admin = await Admin.findOne({
+    isActive: true,
+    companyAddress: { $exists: true, $ne: "" },
+  })
+    .sort({ updatedAt: -1 })
+    .select("companyAddress")
+    .lean();
+
+  return {
+    companyAddress: admin?.companyAddress || "",
+  };
+};
+
+export const updateCompanyAddressService = async (adminId, { companyAddress }) => {
+  const admin = await Admin.findById(adminId);
+
+  if (!admin) {
+    throw ApiError(404, "Admin account not found");
+  }
+
+  if (!admin.isActive) {
+    throw ApiError(403, "Your admin account is inactive");
+  }
+
+  admin.companyAddress = String(companyAddress || "").trim();
+  await admin.save();
+
+  return {
+    companyAddress: admin.companyAddress,
+  };
 };
 
 export const updateAdminPasswordService = async (

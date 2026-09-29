@@ -28,6 +28,10 @@ import {
   grantAdvertisementPaymentByAdminService,
   initiateAdvertisementPaymentService,
 } from "../payment/payment.service.js";
+import {
+  notifySafely,
+  sendNotificationToUser,
+} from "../notifications/notification.service.js";
 
 const creativeDevices = ["desktop", "tablet", "mobile"];
 
@@ -180,6 +184,28 @@ export const createAdvertisement = asyncHandler(async (req, res) => {
         useWalletBalance: req.validated.body.useWalletBalance,
       });
     }
+  }
+
+  if (req.auth?.adminId && behalfUserId && ownerUserId) {
+    await notifySafely(
+      () =>
+        sendNotificationToUser({
+          userId: ownerUserId,
+          type: "ADVERTISEMENT_CREATED_BY_ADMIN",
+          title: "Advertisement created for you",
+          body: `${
+            advertisement.name || "Your advertisement"
+          } has been created by GulfInCart admin.`,
+          link: `/profile/advertisements/${advertisement._id}`,
+          data: {
+            advertisementId: advertisement._id,
+            publicAdvertisementId: advertisement.advertisementId,
+            status: advertisement.status,
+            createdByAdmin: true,
+          },
+        }),
+      "notification:advertisements:created-by-admin",
+    );
   }
 
   return ApiResponse(

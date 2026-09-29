@@ -129,6 +129,14 @@ export const publicVehicleListingIdParamSchema = Joi.object({
   }),
 });
 
+export const dealerRatingSchema = Joi.object({
+  rating: Joi.number().min(1).max(5).required().messages({
+    "number.min": "Rating must be at least 1",
+    "number.max": "Rating cannot be more than 5",
+    "any.required": "Rating is required",
+  }),
+});
+
 export const sellerIdParamSchema = Joi.object({
   sellerId: Joi.alternatives()
     .try(publicSlugObjectId, Joi.string().trim().lowercase().valid("gulfincart"))

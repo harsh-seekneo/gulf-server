@@ -34,6 +34,13 @@ const adminSchema = new mongoose.Schema(
       default: true,
     },
 
+    companyAddress: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 500,
+    },
+
     lastLoginAt: {
       type: Date,
       default: null,

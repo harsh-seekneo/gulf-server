@@ -27,6 +27,7 @@ import {
   publicSellerListingsQuerySchema,
   recentViewedListingsQuerySchema,
   featuredDealersQuerySchema,
+  dealerRatingSchema,
   homeCategoryTypeCountsQuerySchema,
   createBulkDraftSchema,
   toggleBumpToTopSchema,
@@ -41,6 +42,7 @@ import {
   searchPublicListings,
   comparePublicListings,
   getPublicSellerProfile,
+  ratePublicDealer,
   getFeaturedDealers,
   getHomeCategoryTypeCounts,
   getRecentViewedListings,
@@ -107,6 +109,14 @@ router.get(
   validateRequest(sellerIdParamSchema, "params"),
   validateRequest(publicSellerListingsQuerySchema, "query"),
   getPublicSellerProfile
+);
+
+router.post(
+  "/sellers/:sellerId/rating",
+  authenticateUser,
+  validateRequest(sellerIdParamSchema, "params"),
+  validateRequest(dealerRatingSchema, "body"),
+  ratePublicDealer
 );
 
 router.get(

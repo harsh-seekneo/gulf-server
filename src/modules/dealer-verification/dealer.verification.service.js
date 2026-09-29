@@ -26,8 +26,6 @@ import {
   MOBILE_NATIONAL_LENGTHS,
 } from "../../../constant/user.constants.js";
 import {
-  isMessageCentralConfigured,
-  sendMessageCentralOtp,
   verifyMessageCentralOtp,
 } from "../../utils/sms.service.js";
 import { sendUserEmailVerification } from "../../utils/email.service.js";
@@ -153,7 +151,8 @@ export const sendAdminDealerPhoneOtp = async ({
   }
 
   const normalizedPhone = normalizePhone(phone, normalizedCountryIso);
-  const expiresAt = addMinutes(isMessageCentralConfigured() ? 5 : 10);
+  const otp = generateOtp();
+  const expiresAt = addMinutes(10);
   const payload = {
     countryIso: normalizedCountryIso,
     countryCode: normalizedCountryCode,
@@ -161,32 +160,14 @@ export const sendAdminDealerPhoneOtp = async ({
     provider: "local",
     requestedBy: adminUserId,
     expiresAt,
+    otpHash: hashValue(otp),
+    devOtp: otp,
   };
 
-  if (isMessageCentralConfigured()) {
-    const { verificationId } = await sendMessageCentralOtp({
-      countryCode: normalizedCountryCode,
-      phone: normalizedPhone,
-      otpLength: 6,
-    });
-
-    payload.verificationId = verificationId;
-    payload.provider = "messagecentral";
-  } else {
-    if (process.env.NODE_ENV === "production") {
-      throw ApiError(500, "SMS service is not configured");
-    }
-
-    const otp = generateOtp();
-    payload.otpHash = hashValue(otp);
-    payload.devOtp = otp;
-  }
-
   const verification = await AdminDealerPhoneVerification.create(payload);
-  console.log(otp)
 
   return {
-    otp:otp,
+    otp,
     expiresInSeconds: Math.max(
       1,
       Math.floor((verification.expiresAt.getTime() - Date.now()) / 1000)

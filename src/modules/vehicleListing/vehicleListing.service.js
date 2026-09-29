@@ -19,6 +19,7 @@ import {
 } from "../../utils/seoSlug.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import Dealer from "../dealer/dealer.model.js";
+import DealerRating from "../dealer/dealerRating.model.js";
 import VehicleListing, {
   LISTING_SOURCES,
   ViewLog,
@@ -2991,6 +2992,15 @@ export const getPublicSellerProfileService = async ({
         lng: dealerLocation.lng,
       },
       hours: mapDealerHours(publicDealer?.hours),
+      rating: {
+        average: Number(publicDealer?.rating?.average || 0),
+        count: Number(publicDealer?.rating?.count || 0),
+      },
+      hasRated: Boolean(
+        userId &&
+          publicDealer?._id &&
+          (await DealerRating.exists({ dealer: publicDealer._id, user: userId }))
+      ),
       isDealer: Boolean(publicDealer && dealerPlanTier),
       dealerStatus: publicDealer?.status || "",
       dealerPlan: dealerPlanTier
@@ -3030,6 +3040,68 @@ export const getPublicSellerProfileService = async ({
   };
 
   return response;
+};
+
+export const ratePublicDealerService = async ({ sellerId, userId, rating }) => {
+  const normalizedSellerId = extractObjectIdFromSlug(sellerId);
+  const sellerObjectId = mongoose.Types.ObjectId.isValid(normalizedSellerId)
+    ? new mongoose.Types.ObjectId(normalizedSellerId)
+    : null;
+
+  if (!sellerObjectId) {
+    throw ApiError(400, "Dealer id is invalid");
+  }
+
+  const dealer = await Dealer.findOne({
+    $or: [{ _id: sellerObjectId }, { user: sellerObjectId }],
+    status: "APPROVED",
+    isPublished: true,
+    isDeleted: { $ne: true },
+  }).select("_id user rating");
+
+  if (!dealer) {
+    throw ApiError(404, "Dealer profile not found");
+  }
+
+  if (String(dealer.user) === String(userId)) {
+    throw ApiError(400, "You cannot rate your own dealer profile");
+  }
+
+  try {
+    await DealerRating.create({
+      dealer: dealer._id,
+      user: userId,
+      rating: Number(rating),
+    });
+  } catch (error) {
+    if (error?.code === 11000) {
+      throw ApiError(409, "You have already rated this dealer");
+    }
+
+    throw error;
+  }
+
+  const [stats = {}] = await DealerRating.aggregate([
+    { $match: { dealer: dealer._id } },
+    {
+      $group: {
+        _id: "$dealer",
+        average: { $avg: "$rating" },
+        count: { $sum: 1 },
+      },
+    },
+  ]);
+
+  dealer.rating = {
+    average: Number((stats.average || 0).toFixed(1)),
+    count: stats.count || 0,
+  };
+  await dealer.save();
+
+  return {
+    rating: dealer.rating,
+    hasRated: true,
+  };
 };
 
 const generateListingId = () => {
@@ -3564,6 +3636,10 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
         listingsCount: { $ifNull: [{ $first: "$listingStats.totalListings" }, 0] },
         totalViews: { $ifNull: [{ $first: "$listingStats.totalViews" }, 0] },
         photoCount: { $ifNull: [{ $first: "$listingStats.totalPhotos" }, 0] },
+        rating: {
+          average: { $ifNull: ["$rating.average", 0] },
+          count: { $ifNull: ["$rating.count", 0] },
+        },
         previewImages: {
           $filter: {
             input: "$previewListings.images",

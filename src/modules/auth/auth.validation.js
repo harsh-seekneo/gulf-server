@@ -296,3 +296,10 @@ export const updatePasswordSchema = Joi.object({
       "any.only": "Passwords do not match",
     }),
 });
+
+export const updateCompanyAddressSchema = Joi.object({
+  companyAddress: Joi.string().trim().max(500).allow("").required().messages({
+    "string.max": "Company address cannot exceed 500 characters",
+    "any.required": "Company address is required",
+  }),
+});

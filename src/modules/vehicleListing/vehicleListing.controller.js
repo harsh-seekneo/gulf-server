@@ -6,6 +6,7 @@ import {
   searchPublicListingsService,
   comparePublicListingsService,
   getPublicSellerProfileService,
+  ratePublicDealerService,
   getFeaturedDealersService,
   getHomeCategoryTypeCountsService,
   getRecentViewedListingsService,
@@ -107,6 +108,16 @@ export const getPublicSellerProfile = asyncHandler(async (req, res) => {
   });
 
   return ApiResponse(res, 200, result, "Seller profile fetched successfully");
+});
+
+export const ratePublicDealer = asyncHandler(async (req, res) => {
+  const result = await ratePublicDealerService({
+    sellerId: req.validated.params.sellerId,
+    userId: req.user._id,
+    rating: req.validated.body.rating,
+  });
+
+  return ApiResponse(res, 201, result, "Dealer rating saved successfully");
 });
 
 export const createDraftListing = asyncHandler(async (req, res) => {

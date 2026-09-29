@@ -5,6 +5,7 @@ import asyncHandler from "../../utils/asyncHandler.js";
 import {
   forgotPasswordService,
   getAdminProfileService,
+  getCompanyProfileService,
   loginAdminService,
   loginUserService,
   refreshUserTokenService,
@@ -18,6 +19,7 @@ import {
   verifyPhoneOtpService,
   updatePasswordService,
   updateAdminPasswordService,
+  updateCompanyAddressService,
 } from "./auth.service.js";
 
 const getRefreshTokenCookieOptions = () => ({
@@ -95,11 +97,24 @@ export const getCurrentAdmin = asyncHandler(async (req, res) => {
   );
 });
 
+export const getCompanyProfile = asyncHandler(async (req, res) => {
+  const profile = await getCompanyProfileService();
+
+  return ApiResponse(res, 200, profile, "Company profile fetched successfully");
+});
+
 export const updateAdminPassword = asyncHandler(async (req, res) => {
   const payload = req.validated?.body || req.body;
   const result = await updateAdminPasswordService(req.admin._id, payload);
 
   return ApiResponse(res, 200, result, "Admin password updated successfully");
+});
+
+export const updateCompanyAddress = asyncHandler(async (req, res) => {
+  const payload = req.validated?.body || req.body;
+  const result = await updateCompanyAddressService(req.admin._id, payload);
+
+  return ApiResponse(res, 200, result, "Company address updated successfully");
 });
 
 export const registerUser = asyncHandler(async (req, res) => {

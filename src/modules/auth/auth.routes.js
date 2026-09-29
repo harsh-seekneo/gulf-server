@@ -2,11 +2,13 @@ import { Router } from "express";
 
 import {
   forgotPassword,
+  getCompanyProfile,
   getCurrentAdmin,
   loginAdmin,
   loginUser,
   logoutAdmin,
   updateAdminPassword,
+  updateCompanyAddress,
   logoutUser,
   refreshAdminToken,
   refreshUserToken,
@@ -32,6 +34,7 @@ import {
   verifyPasswordOtpSchema,
   verifyPhoneOtpSchema,
   updatePasswordSchema,
+  updateCompanyAddressSchema,
 } from "./auth.validation.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import {
@@ -58,11 +61,20 @@ router.post("/admin/logout", requireAllowedOrigin, logoutAdmin);
 
 router.get("/admin/me", authenticateAdmin, getCurrentAdmin);
 
+router.get("/company-profile", getCompanyProfile);
+
 router.patch(
   "/admin/update-password",
   authenticateAdmin,
   validateRequest(updatePasswordSchema),
   updateAdminPassword
+);
+
+router.patch(
+  "/admin/company-address",
+  authenticateAdmin,
+  validateRequest(updateCompanyAddressSchema),
+  updateCompanyAddress
 );
 
 router.post(

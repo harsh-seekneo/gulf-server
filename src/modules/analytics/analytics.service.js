@@ -800,7 +800,12 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
         ),
       },
       ...adminUserTypeLookupStages(),
-      { $group: { _id: "$adminUserType", count: { $sum: 1 } } },
+      {
+        $group: {
+          _id: "$adminUserType",
+          count: { $sum: 1 },
+        },
+      },
     ]),
     VehicleListing.aggregate([
       {
@@ -845,7 +850,7 @@ export const getAdminAnalyticsOverviewService = async (query = {}) => {
     country: query.country,
   });
 
-  const userMap = Object.fromEntries(users.map((row) => [row._id || "BUYER", row.count]));
+  const userMap = Object.fromEntries(users.map((row) => [row._id || "CUSTOMER", row.count]));
   const listingMap = Object.fromEntries(listings.map((row) => [row._id, row.count]));
   const adMap = Object.fromEntries(advertisements.map((row) => [row._id, row.count]));
   const subMap = Object.fromEntries(subscriptions.map((row) => [row._id, row.count]));

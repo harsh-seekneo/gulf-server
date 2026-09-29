@@ -292,11 +292,12 @@ export const updateUserCurrentLocationService = async ({
 };
 
 export const getUserStatisticsService = async (query = {}) => {
+  const countryFilter = query.country || query.countryIso;
   const match = applyCountryIsoMatch(
     {
       "accountDeletion.isDeleted": { $ne: true },
     },
-    query.country || query.countryIso,
+    countryFilter,
   );
 
   const [result] = await User.aggregate([
@@ -546,6 +547,7 @@ export const getUsersService = async (query = {}) => {
   }
 
   const adminUserTypeFilter = normalizeAdminUserTypeFilter(accountType);
+  const listCountryFilter = countryIso || country;
 
   if (excludeDealerUsers === "true" || excludeDealerUsers === true) {
     const dealerUserIds = await Dealer.distinct("user", {
@@ -573,7 +575,7 @@ export const getUsersService = async (query = {}) => {
     match.isEmailVerified = false;
   }
 
-  applyCountryIsoMatch(match, countryIso || country);
+  applyCountryIsoMatch(match, listCountryFilter);
 
   if (isEmailVerified === "true" || isEmailVerified === "false") {
     match.isEmailVerified = isEmailVerified === "true";

@@ -110,7 +110,11 @@ export const getAdminUserTypeForUser = async (userId) => {
   if (!userId) return "CUSTOMER";
 
   const [hasDealerProfile, hasListing, hasAdvertisement] = await Promise.all([
-    Dealer.exists({ user: userId, isDeleted: { $ne: true }, status: "APPROVED" }),
+    Dealer.exists({
+      user: userId,
+      isDeleted: { $ne: true },
+      status: "APPROVED",
+    }),
     VehicleListing.exists({
       owner: userId,
       isDeleted: { $ne: true },

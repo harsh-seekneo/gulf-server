@@ -19,7 +19,7 @@ import {
   addOfferDays,
   getOfferDays,
 } from "../dealerSubscription/dealerSubscription.utils.js";
-import { applyLocationCountryMatch } from "../../utils/adminCountryFilter.js";
+import { getNormalizedAdminCountry } from "../../utils/adminCountryFilter.js";
 import * as userDealerService from "../dealer/dealer.service.js";
 import { generateUserId } from "../../utils/user.utils.js";
 import {
@@ -37,6 +37,19 @@ const diffDays = (startDate, endDate) =>
 
 const GCC_COUNTRY_ISOS = ["BH", "SA", "AE", "QA", "KW", "OM"];
 const GCC_COUNTRY_CODES = ["+973", "+966", "+971", "+974", "+965", "+968"];
+
+const getAdminCountryUserFilter = async (country = "") => {
+  const normalizedCountry = getNormalizedAdminCountry(country);
+
+  if (!normalizedCountry) return {};
+
+  const userIds = await User.distinct("_id", {
+    countryIso: normalizedCountry.iso,
+    "accountDeletion.isDeleted": { $ne: true },
+  });
+
+  return { user: { $in: userIds } };
+};
 
 const hashValue = (value) => {
   return crypto
@@ -336,7 +349,7 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
 */
 
 export const getStats = async (query = {}) => {
-  const baseFilter = applyLocationCountryMatch({}, query.country);
+  const baseFilter = await getAdminCountryUserFilter(query.country);
 
   const [
     total,
@@ -752,6 +765,7 @@ export const getAllForAdmin = async ({
 
 
   const filter = {
+    ...(await getAdminCountryUserFilter(country)),
     status:{
       $ne:"DRAFT"
     }
@@ -766,10 +780,6 @@ export const getAllForAdmin = async ({
   } else if(status){
     filter.status=status;
   }
-
-
-  applyLocationCountryMatch(filter, country);
-
 
   return Dealer.find(filter)
     .populate(
@@ -795,7 +805,10 @@ export const getByIdForAdmin = async(id, country = "")=>{
 
 
   const dealer =
-    await Dealer.findOne(applyLocationCountryMatch({ _id: id }, country))
+    await Dealer.findOne({
+      _id: id,
+      ...(await getAdminCountryUserFilter(country)),
+    })
 
     .populate(
       "user",

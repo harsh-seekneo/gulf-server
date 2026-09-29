@@ -253,6 +253,39 @@ const hasTradeLicenseCertificate = (dealer) =>
       )
   );
 
+const isTradeLicenseDocument = (document) =>
+  document?.type === TRADE_LICENSE_DOCUMENT_TYPE ||
+  document?.name === TRADE_LICENSE_DOCUMENT_NAME ||
+  document?.name === "Trade Licence Certificate";
+
+const formatDealerDocument = (document, dealerStatus) => ({
+  _id: document._id,
+  name: document.name,
+  url: document.url,
+  key: document.key,
+  type: document.type || TRADE_LICENSE_DOCUMENT_TYPE,
+  status:
+    document.status ||
+    (dealerStatus === "APPROVED" ? "VERIFIED" : "PENDING"),
+  uploadedAt: document.uploadedAt,
+});
+
+const buildTradeLicenseDocumentFromBusiness = (dealer) => {
+  const tradeLicenseUrl = dealer?.business?.tradeLicenseUrl;
+
+  if (!tradeLicenseUrl) return null;
+
+  return {
+    _id: null,
+    name: TRADE_LICENSE_DOCUMENT_NAME,
+    url: tradeLicenseUrl,
+    key: "",
+    type: TRADE_LICENSE_DOCUMENT_TYPE,
+    status: dealer?.status === "APPROVED" ? "VERIFIED" : "PENDING",
+    uploadedAt: dealer?.updatedAt || dealer?.createdAt || null,
+  };
+};
+
 const assertTradeLicenseCertificate = (dealer) => {
   if (!hasTradeLicenseCertificate(dealer)) {
     throw new ApiError(
@@ -1685,13 +1718,19 @@ export const getProfile = async (userId) => {
     }),
   ]);
 
+  const documents = (dealer.documents || []).map((document) =>
+    formatDealerDocument(document, dealer.status)
+  );
   const tradeLicenseDocument =
-    dealer.documents?.find(
-      (document) =>
-        document?.type === TRADE_LICENSE_DOCUMENT_TYPE ||
-        document?.name === TRADE_LICENSE_DOCUMENT_NAME ||
-        document?.name === "Trade Licence Certificate"
-    ) || null;
+    documents.find(isTradeLicenseDocument) ||
+    buildTradeLicenseDocumentFromBusiness(dealer);
+
+  if (
+    tradeLicenseDocument &&
+    !documents.some(isTradeLicenseDocument)
+  ) {
+    documents.push(tradeLicenseDocument);
+  }
 
   return {
     _id: dealer._id,
@@ -1814,18 +1853,7 @@ export const getProfile = async (userId) => {
     showroomTourVideo:
       dealer.branding?.showroomTourVideo || null,
 
-    documents:
-      (dealer.documents || []).map((document) => ({
-        _id: document._id,
-        name: document.name,
-        url: document.url,
-        key: document.key,
-        type: document.type || TRADE_LICENSE_DOCUMENT_TYPE,
-        status:
-          document.status ||
-          (dealer.status === "APPROVED" ? "VERIFIED" : "PENDING"),
-        uploadedAt: document.uploadedAt,
-      })),
+    documents,
 
     tradeLicenseDocument,
 

@@ -1221,6 +1221,7 @@ const cloneAdvertisementCreatives = async (sourceCreatives = {}, overrides = {})
 export const createAdvertisementService = async (payload) => {
   const isAdminDirectCreated = Boolean(payload.createdByAdmin && !payload.createdByUser);
   const isFilledByAdmin = Boolean(payload.createdByAdmin && payload.createdByUser);
+  const isAdminCreated = isAdminDirectCreated || isFilledByAdmin;
   const accountCountryIso = isAdminDirectCreated
     ? payload.details?.countryIso || ""
     : await getAdvertisementAccountCountryIso(payload.createdByUser);
@@ -1242,7 +1243,7 @@ export const createAdvertisementService = async (payload) => {
   const packageSnapshot = await resolveAdvertisementPackageForPayload({
     payload,
     userId: payload.createdByUser,
-    isAdminCreated: isAdminDirectCreated,
+    isAdminCreated,
     dealerPlanBenefit,
   });
   const bundleSlotDrafts = packageSnapshot.packageType === "BUNDLE"
@@ -1267,7 +1268,7 @@ export const createAdvertisementService = async (payload) => {
 
   const priceSnapshot = packageSnapshot.priceSnapshot;
   const price = priceSnapshot.price;
-  const totals = isAdminDirectCreated || dealerPlanBenefit
+  const totals = isAdminCreated || dealerPlanBenefit
     ? {
         vatRate: 0,
         vatAmount: 0,
@@ -1280,7 +1281,7 @@ export const createAdvertisementService = async (payload) => {
     session.startTransaction();
 
     const advertisementId = await generateAdvertisementId();
-    const startsAt = isAdminDirectCreated ? new Date() : null;
+    const startsAt = isAdminCreated ? new Date() : null;
     const [advertisement] = await Advertisement.create(
       [
         {
@@ -1304,23 +1305,38 @@ export const createAdvertisementService = async (payload) => {
           ...totals,
           creatives: payload.creatives,
           details: payload.details,
-          status: isAdminDirectCreated ? "ACTIVE" : dealerPlanBenefit ? "PENDING" : "DRAFT",
-          paymentStatus: isAdminDirectCreated || dealerPlanBenefit ? "PAID" : "PENDING",
+          status: isAdminCreated ? "ACTIVE" : dealerPlanBenefit ? "PENDING" : "DRAFT",
+          paymentStatus: isAdminCreated || dealerPlanBenefit ? "PAID" : "PENDING",
           paymentMethod: isAdminDirectCreated
             ? "ADMIN"
             : dealerPlanBenefit
               ? "DEALER_PLAN"
-            : normalizePaymentMethod(payload.paymentMethod),
-          paidAt: dealerPlanBenefit ? new Date() : null,
-          paymentReference: dealerPlanBenefit
-            ? `DEALER_PLAN-${dealerPlanBenefit.subscription.subId}`
-            : "",
+              : isFilledByAdmin
+                ? "ADMIN"
+                : normalizePaymentMethod(payload.paymentMethod),
+          paidAt: isAdminCreated || dealerPlanBenefit ? new Date() : null,
+          paymentReference: isAdminDirectCreated
+            ? "ADMIN_CREATED"
+            : dealerPlanBenefit
+              ? `DEALER_PLAN-${dealerPlanBenefit.subscription.subId}`
+              : isFilledByAdmin
+                ? "ADMIN_CREATED"
+                : "",
           dealerSubscription: dealerPlanBenefit?.subscription._id || null,
           planBenefitType: dealerPlanBenefit?.benefitType || "NONE",
-          reviewedAt: isAdminDirectCreated ? new Date() : null,
-          reviewedByAdmin: isAdminDirectCreated ? payload.createdByAdmin : null,
+          reviewedAt: isAdminCreated ? new Date() : null,
+          reviewedByAdmin: isAdminCreated ? payload.createdByAdmin : null,
+          reviewHistory: isAdminCreated
+            ? [
+                {
+                  status: "APPROVED",
+                  reviewedAt: new Date(),
+                  reviewedByAdmin: payload.createdByAdmin,
+                },
+              ]
+            : [],
           startsAt,
-          endsAt: isAdminDirectCreated
+          endsAt: isAdminCreated
             ? getAdvertisementEndDate({
                 startsAt,
                 durationDays: packageSnapshot.durationDays,
@@ -1337,11 +1353,6 @@ export const createAdvertisementService = async (payload) => {
       ],
       { session },
     );
-
-    if (isAdminDirectCreated) {
-      advertisement.paymentReference = "ADMIN_CREATED";
-      advertisement.paidAt = null;
-    }
 
     await advertisement.save({ session });
     await session.commitTransaction();

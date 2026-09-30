@@ -246,6 +246,12 @@ const subscriptionPlanSchema = new mongoose.Schema(
       default: null,
     },
 
+    themeColor: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
     maxPhotos: {
       type: Number,
       default: null,

@@ -46,8 +46,8 @@ const DEALER_TOUR_VIDEO_FOLDER = "dealer-profile/tour-videos";
 const DEALER_TOUR_VIDEO_MAX_BYTES = 200 * 1024 * 1024;
 const DEALER_TOUR_VIDEO_PART_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TOUR_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
-const RENEWAL_LISTING_STATUSES = ["PUBLISHED", "PENDING_REVIEW"];
-const RENEWAL_AD_STATUSES = ["PENDING", "APPROVED", "ACTIVE"];
+const RENEWAL_LISTING_STATUSES = ["PUBLISHED", "PENDING_REVIEW", "EXPIRED"];
+const RENEWAL_AD_STATUSES = ["PENDING", "APPROVED", "ACTIVE", "EXPIRED"];
 const PLAN_AD_BENEFITS = {
   HOME_PAGE_BANNER: {
     planField: "homepageBanner",
@@ -471,6 +471,39 @@ const applyPlanBusinessFeatureLimits = (business = {}, businessFeatures = null) 
   return nextBusiness;
 };
 
+const getBusinessFeatureAccess = (plan = {}) => {
+  const businessFeatures = plan?.businessFeatures || {};
+  const legacyFeatures = plan?.features || {};
+
+  return {
+    websiteLink: Boolean(
+      businessFeatures.websiteLink ?? legacyFeatures.websiteLink ?? plan?.websiteLink
+    ),
+    socialMediaLinks: Boolean(
+      businessFeatures.socialMediaLinks ??
+        legacyFeatures.socialMediaLinks ??
+        plan?.socialMediaLinks
+    ),
+  };
+};
+
+const getDealerBusinessFeatureAccess = async (dealer) => {
+  if (!dealer?.subscription) {
+    return null;
+  }
+
+  const subscription = await DealerSubscription.findById(dealer.subscription)
+    .select("status plan")
+    .populate({ path: "plan", select: "businessFeatures features websiteLink socialMediaLinks" })
+    .lean();
+
+  if (!subscription || !["ACTIVE", "PENDING_ACTIVATION"].includes(subscription.status)) {
+    return null;
+  }
+
+  return getBusinessFeatureAccess(subscription.plan);
+};
+
 const hasActiveFeaturedDealerAddOn = (dealer) => {
   const now = new Date();
 
@@ -690,6 +723,7 @@ export const getBusinessPagePlans = async (countryIso) => {
         activeListingCount: 1,
         listingLimit: 1,
         listingDuration: 1,
+        themeColor: 1,
         maxPhotos: 1,
         maxVideos: 1,
         promotionType: 1,
@@ -750,6 +784,7 @@ export const getFeaturedAddOnPlans = async (countryIso) => {
         activeListingCount: 1,
         listingLimit: 1,
         listingDuration: 1,
+        themeColor: 1,
         maxPhotos: 1,
         maxVideos: 1,
         promotionType: 1,
@@ -797,6 +832,27 @@ const getActiveDealerSubscription = async (dealer, session = null) => {
     dealer: dealer._id,
     status: "ACTIVE",
     $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
+  });
+
+  return session ? query.session(session) : query;
+};
+
+const getRenewableDealerSubscription = async (dealer, session = null) => {
+  if (!dealer?.subscription) {
+    return null;
+  }
+
+  const now = new Date();
+  const query = DealerSubscription.findOne({
+    _id: dealer.subscription,
+    dealer: dealer._id,
+    status: { $in: ["ACTIVE", "EXPIRED"] },
+    $or: [
+      { endDate: null },
+      { endDate: { $gt: now } },
+      { endDate: { $lte: now } },
+      { status: "EXPIRED" },
+    ],
   });
 
   return session ? query.session(session) : query;
@@ -868,10 +924,10 @@ export const getRenewalReview = async (userId, planId) => {
     throw new ApiError(404, "Approved dealer profile not found");
   }
 
-  const currentSubscription = await getActiveDealerSubscription(dealer);
+  const currentSubscription = await getRenewableDealerSubscription(dealer);
 
   if (!currentSubscription) {
-    throw new ApiError(400, "No active dealer subscription is available for renewal");
+    throw new ApiError(400, "No dealer subscription is available for renewal");
   }
 
   const plan = await SubscriptionPlan.findById(planId);
@@ -942,12 +998,11 @@ const assertRenewalSelection = async ({
   selectedListingIds,
   selectedAdvertisementIdsByType,
 }) => {
-  const activeSubscription = await getActiveDealerSubscription(dealer);
+  const activeSubscription = await getRenewableDealerSubscription(dealer);
   const isRenewal = Boolean(
     renewalMode &&
       String(dealer.status || "").toUpperCase() === "APPROVED" &&
-      activeSubscription?.endDate &&
-      new Date(activeSubscription.endDate) > new Date(),
+      activeSubscription,
   );
 
   const normalizedListingIds = normalizeObjectIdStrings(selectedListingIds);
@@ -1116,6 +1171,7 @@ export const submitPlan = async (
     planNameSnapshot: plan.planName,
     durationDays: tier.durationDays,
     amount: selectedAmount,
+    themeColor: plan.themeColor || "",
   };
   dealer.pendingRenewal = renewalSelection;
   dealer.selectedAddOns = resolvedAddOnPlans.map((addOnPlan) => {
@@ -1480,7 +1536,13 @@ export const getStatus = async (userId) => {
     .sort({
       createdAt: -1,
     })
-    .populate("subscription")
+    .populate({
+      path: "subscription",
+      populate: {
+        path: "plan",
+        select: "themeColor",
+      },
+    })
     .populate("addOnSubscriptions")
     .populate("business.businessSubscriptionRef");
 
@@ -1732,6 +1794,13 @@ export const getProfile = async (userId) => {
     documents.push(tradeLicenseDocument);
   }
 
+  const planFeatures = dealer.subscription?.plan
+    ? getBusinessFeatureAccess(dealer.subscription.plan)
+    : {
+        websiteLink: true,
+        socialMediaLinks: true,
+      };
+
   return {
     _id: dealer._id,
     status: dealer.status,
@@ -1814,6 +1883,11 @@ export const getProfile = async (userId) => {
       dealer.selectedPlan?.planNameSnapshot ||
       "",
 
+    themeColor:
+      dealer.subscription?.plan?.themeColor ||
+      dealer.selectedPlan?.themeColor ||
+      "",
+
     subscription: dealer.subscription
       ? {
           _id: dealer.subscription._id,
@@ -1821,9 +1895,13 @@ export const getProfile = async (userId) => {
           startDate: dealer.subscription.startDate,
           endDate: dealer.subscription.endDate,
           status: dealer.subscription.status,
+          themeColor: dealer.subscription.plan?.themeColor || "",
+          businessFeatures: planFeatures,
           ...buildDealerSubscriptionDisplayMeta(dealer.subscription),
         }
       : null,
+
+    planFeatures,
 
     memberSince: new Date(
       dealer.createdAt
@@ -1883,6 +1961,29 @@ export const updateProfile = async (userId, payload) => {
     throw new ApiError(404, "Dealer profile not found");
   }
 
+  const requestedWebsite = payload.website !== undefined && String(payload.website || "").trim();
+  const requestedSocialMedia = ["instagram", "twitter", "facebook"].some(
+    (field) => payload[field] !== undefined && String(payload[field] || "").trim()
+  );
+
+  if (requestedWebsite || requestedSocialMedia) {
+    const businessFeatureAccess = await getDealerBusinessFeatureAccess(dealer);
+
+    if (requestedWebsite && businessFeatureAccess?.websiteLink === false) {
+      throw new ApiError(
+        403,
+        "Your business package does not include a website link"
+      );
+    }
+
+    if (requestedSocialMedia && businessFeatureAccess?.socialMediaLinks === false) {
+      throw new ApiError(
+        403,
+        "Your business package does not include social media links"
+      );
+    }
+  }
+
   if (isApprovedDealer(dealer) || dealer.pendingProfileChanges?.changes) {
     const user = payload.ownerName !== undefined
       ? await User.findById(userId).select("fullName").lean()
@@ -1926,27 +2027,6 @@ export const updateProfile = async (userId, payload) => {
       delete payload.ownerName;
     }
 
-    const changesSocialMedia = ["instagram", "twitter", "facebook"].some(
-      (field) => payload[field] !== undefined && String(payload[field] || "").trim()
-    );
-
-    if (changesSocialMedia) {
-      const subscription = dealer.subscription
-        ? await DealerSubscription.findById(dealer.subscription)
-            .populate({ path: "plan", select: "businessFeatures" })
-            .lean()
-        : null;
-
-      if (
-        subscription?.status === "ACTIVE" &&
-        !subscription.plan?.businessFeatures?.socialMediaLinks
-      ) {
-        throw new ApiError(
-          403,
-          "Your business package does not include social media links"
-        );
-      }
-    }
   }
 
   dealer.business = {

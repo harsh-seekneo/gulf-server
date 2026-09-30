@@ -133,6 +133,10 @@ const phaseOnePlanFields = {
   launchOfferEnabled: Joi.boolean(),
   launchOfferFreeMonths: Joi.number().integer().min(0),
   launchOfferFirstPurchaseOnly: Joi.boolean(),
+  themeColor: Joi.string()
+    .trim()
+    .pattern(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)
+    .allow(""),
   countryPricing: Joi.array()
     .items(countryPricingSchema)
     .unique((a, b) => a.countryIso === b.countryIso),

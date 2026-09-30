@@ -1450,6 +1450,36 @@ export const saveAdvertisementDraftService = async ({
   return attachCategoryLabel(advertisement.toObject());
 };
 
+export const deleteDealerAdvertisementDraftService = async ({
+  advertisementId,
+  userId,
+}) => {
+  const advertisement = await Advertisement.findOne({
+    _id: advertisementId,
+    createdByUser: userId,
+    status: "DRAFT",
+    isDeleted: false,
+  });
+
+  if (!advertisement) {
+    throw ApiError(404, "Advertisement draft not found");
+  }
+
+  if (advertisement.bundleParentAdvertisement && advertisement.paymentStatus === "PAID") {
+    throw ApiError(400, "Paid bundle slot drafts cannot be deleted");
+  }
+
+  const oldCreatives = advertisement.creatives?.toObject?.() || advertisement.creatives;
+
+  advertisement.isDeleted = true;
+  advertisement.status = "INACTIVE";
+
+  await advertisement.save();
+  await deleteCreativeFiles(oldCreatives);
+
+  return { id: advertisementId };
+};
+
 export const submitAdvertisementDraftService = async ({
   advertisementId,
   userId,
@@ -1788,6 +1818,10 @@ export const getPublicAdvertisementsService = async (query = {}, language = "en"
     filter.category = categoryValues[0];
   } else if (categoryValues.length > 1) {
     filter.category = { $in: categoryValues };
+  }
+
+  if (query.createdByUser && mongoose.Types.ObjectId.isValid(query.createdByUser)) {
+    filter.createdByUser = new mongoose.Types.ObjectId(query.createdByUser);
   }
 
   const businessCategoryValues = parseCsv(query.businessCategoryCode);

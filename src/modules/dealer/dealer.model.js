@@ -431,6 +431,12 @@ const dealerSchema = new mongoose.Schema(
         type: Number,
         default: null,
       },
+
+      themeColor: {
+        type: String,
+        trim: true,
+        default: "",
+      },
     },
 
     selectedAddOns: [

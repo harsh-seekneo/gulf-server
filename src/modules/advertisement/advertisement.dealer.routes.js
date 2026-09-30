@@ -10,6 +10,7 @@ import {
 } from "./advertisement.validation.js";
 import {
   createAdvertisement,
+  deleteDealerAdvertisementDraft,
   endUserAdvertisement,
   getDealerAdvertisementById,
   getDealerAdvertisementSummary,
@@ -50,6 +51,12 @@ router.patch(
   creativeUpload,
   validateRequest(saveAdvertisementDraftSchema, "body"),
   saveAdvertisementDraft,
+);
+
+router.delete(
+  "/:advertisementId/draft",
+  validateRequest(advertisementIdParamSchema, "params"),
+  deleteDealerAdvertisementDraft,
 );
 
 router.post(

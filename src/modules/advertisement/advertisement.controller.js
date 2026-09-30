@@ -6,6 +6,7 @@ import { resolveLanguage } from "../translation/translation.service.js";
 import {
   createAdvertisementService,
   approveAdvertisementService,
+  deleteDealerAdvertisementDraftService,
   deleteAdvertisementService,
   getAdvertisementBehalfDealerAvailabilityService,
   getAdvertisementByIdService,
@@ -287,6 +288,20 @@ export const saveAdvertisementDraft = asyncHandler(async (req, res) => {
     req.validated.params?.advertisementId ? 200 : 201,
     advertisement,
     "Advertisement draft saved successfully",
+  );
+});
+
+export const deleteDealerAdvertisementDraft = asyncHandler(async (req, res) => {
+  const result = await deleteDealerAdvertisementDraftService({
+    advertisementId: req.validated.params.advertisementId,
+    userId: req.auth?.userId,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Advertisement draft deleted successfully",
   );
 });
 

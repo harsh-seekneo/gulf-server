@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import VehicleListing, { LISTING_SOURCES } from "../vehicleListing/vehicleListing.model.js";
 import { ViewLog } from "../vehicleListing/vehicleListing.model.js";
 import { getListingDaysMeta } from "../vehicleListing/vehicleListing.service.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
@@ -318,6 +318,15 @@ export const getDealerDashboardSummary = async (userId) => {
     };
   }
 
+  const dealerSubscriptionId = dealer.subscription || null;
+  const dealerPlanListingMatch = {
+    owner: userId,
+    dealer: dealer._id,
+    listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+    dealerSubscriptionUsed: dealerSubscriptionId,
+    isDeleted: false,
+  };
+
   const [
     activeListings,
     totalListingsUsed,
@@ -341,8 +350,7 @@ export const getDealerDashboardSummary = async (userId) => {
       }),
 
       VehicleListing.countDocuments({
-        owner: userId,
-        isDeleted: false,
+        ...dealerPlanListingMatch,
         status: { $ne: "DRAFT" },
       }),
 
@@ -350,8 +358,11 @@ export const getDealerDashboardSummary = async (userId) => {
         {
           $match: {
             isDeleted: false,
-            $or: [{ createdByUser: userObjectId }, { dealerSubscription: dealer.subscription }],
-            status: { $ne: "DRAFT" },
+            createdByUser: userObjectId,
+            dealerSubscription: dealerSubscriptionId,
+            paymentMethod: "DEALER_PLAN",
+            paymentStatus: "PAID",
+            status: { $in: ["PENDING", "APPROVED", "ACTIVE"] },
           },
         },
         { $group: { _id: "$category", count: { $sum: 1 } } },

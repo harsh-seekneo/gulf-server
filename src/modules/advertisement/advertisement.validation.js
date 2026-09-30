@@ -162,11 +162,12 @@ export const userAdvertisementListQuerySchema = Joi.object({
 
 export const publicAdvertisementListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
-  limit: Joi.number().integer().min(1).max(20).default(10),
+  limit: Joi.number().integer().min(1).max(100).default(10),
   lang: Joi.string().valid("en", "ar").optional(),
   category: csvAdvertisementCategoriesSchema,
   countryIso: Joi.string().trim().uppercase().length(2).allow("", null),
   country: Joi.string().trim().uppercase().length(2).allow("", null),
+  createdByUser: mongoId.allow("", null),
   search: Joi.string().trim().max(120).allow("", null).default(""),
   businessCategoryCode: Joi.string().trim().max(1000).allow("", null).default(""),
   random: Joi.boolean().truthy("true").falsy("false").default(false),

@@ -105,6 +105,7 @@ const PLAN_PROJECTION = {
   activeListingCount: 1,
   listingLimit: 1,
   listingDuration: 1,
+  themeColor: 1,
   maxPhotos: 1,
   maxVideos: 1,
   promotionType: 1,

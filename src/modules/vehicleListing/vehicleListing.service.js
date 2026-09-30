@@ -481,8 +481,12 @@ const publicListingCardProject = {
       },
     ],
   },
+  vehicleType: { $ifNull: ["$vehicleInfo.vehicleType", ""] },
+  equipmentType: { $ifNull: ["$vehicleInfo.equipmentType", ""] },
+  bikeCategory: { $ifNull: ["$vehicleInfo.bikeCategory", ""] },
   year: "$vehicleInfo.manufacturingYear",
   mileage: "$vehicleInfo.mileage",
+  mileageMetric: { $ifNull: ["$vehicleInfo.mileageMetric", "KM"] },
   fuelType: { $ifNull: ["$vehicleInfo.fuelType", { $ifNull: ["$specs.fuelType", ""] }] },
   transmission: {
     $ifNull: ["$vehicleInfo.transmission", { $ifNull: ["$specs.transmission", ""] }],
@@ -493,9 +497,20 @@ const publicListingCardProject = {
     $ifNull: ["$vehicleInfo.engineCapacity", { $ifNull: ["$specs.engineCapacity", ""] }],
   },
   driveType: { $ifNull: ["$specs.driveType", ""] },
+  driveConfiguration: { $ifNull: ["$specs.driveConfiguration", ""] },
+  operatingHours: {
+    $ifNull: ["$vehicleInfo.operatingHours", { $ifNull: ["$specs.operatingHours", ""] }],
+  },
+  enginePower: { $ifNull: ["$specs.enginePower", ""] },
+  enginePowerHp: { $ifNull: ["$specs.enginePowerHp", ""] },
   seats: { $ifNull: ["$specs.seats", "$specs.seatingCapacity"] },
   seatingCapacity: { $ifNull: ["$specs.seatingCapacity", "$specs.seats"] },
   sleepingCapacity: { $ifNull: ["$specs.sleepingCapacity", ""] },
+  grossWeight: { $ifNull: ["$specs.grossWeight", ""] },
+  grossVehicleWeight: { $ifNull: ["$specs.grossVehicleWeight", ""] },
+  payloadCapacity: { $ifNull: ["$specs.payloadCapacity", ""] },
+  operatingWeight: { $ifNull: ["$specs.operatingWeight", ""] },
+  numberOfAxles: { $ifNull: ["$specs.numberOfAxles", ""] },
   axleType: { $ifNull: ["$specs.axleType", ""] },
   weight: { $ifNull: ["$specs.weight", ""] },
   plateNumber: { $ifNull: ["$vehicleInfo.plateNumber", ""] },
@@ -1480,17 +1495,30 @@ export const mapPublicListing = (listing) => {
       specs.vehicleClass ||
       specs.sampleEquipment ||
       "",
+    vehicleType: vehicleInfo.vehicleType || "",
+    equipmentType: vehicleInfo.equipmentType || "",
+    bikeCategory: vehicleInfo.bikeCategory || "",
     year: vehicleInfo.manufacturingYear,
     mileage: vehicleInfo.mileage,
+    mileageMetric: vehicleInfo.mileageMetric || "KM",
     fuelType: vehicleInfo.fuelType || specs.fuelType || "",
     transmission: vehicleInfo.transmission || specs.transmission || "",
     exteriorColor: vehicleInfo.exteriorColor || "",
     bodyType: vehicleInfo.bodyType || "",
     engineCapacity: vehicleInfo.engineCapacity || specs.engineCapacity || "",
     driveType: specs.driveType || "",
+    driveConfiguration: specs.driveConfiguration || "",
+    operatingHours: vehicleInfo.operatingHours || specs.operatingHours || "",
+    enginePower: specs.enginePower || "",
+    enginePowerHp: specs.enginePowerHp || "",
     seats: specs.seats || specs.seatingCapacity,
     seatingCapacity: specs.seatingCapacity || specs.seats,
     sleepingCapacity: specs.sleepingCapacity || "",
+    grossWeight: specs.grossWeight || "",
+    grossVehicleWeight: specs.grossVehicleWeight || "",
+    payloadCapacity: specs.payloadCapacity || "",
+    operatingWeight: specs.operatingWeight || "",
+    numberOfAxles: specs.numberOfAxles || "",
     axleType: specs.axleType || "",
     weight: specs.weight || "",
     plateNumber: vehicleInfo.plateNumber || "",
@@ -2772,9 +2800,14 @@ export const getPublicSellerProfileService = async ({
       })
         .populate({
           path: "plan",
-          select: "businessFeatures",
+          select: "businessFeatures themeColor",
         })
         .sort({ endDate: -1, createdAt: -1 })
+        .lean()
+    : null;
+  const selectedDealerPlan = publicDealer?.selectedPlan?.plan
+    ? await SubscriptionPlan.findById(publicDealer.selectedPlan.plan)
+        .select("businessFeatures themeColor")
         .lean()
     : null;
 
@@ -2784,7 +2817,17 @@ export const getPublicSellerProfileService = async ({
   const selectedPlanTier = getDealerPlanTier(selectedPlanSnapshot);
   const dealerPlanSnapshot = activePlanTier ? activePlanSnapshot : selectedPlanSnapshot || activePlanSnapshot;
   const dealerPlanTier = activePlanTier || selectedPlanTier;
-  const dealerBusinessFeatures = getDealerBusinessFeatureEntitlements(activeDealerSubscription);
+  const dealerBusinessFeatures = getDealerBusinessFeatureEntitlements(
+    activeDealerSubscription,
+  );
+  if (selectedDealerPlan?.businessFeatures) {
+    dealerBusinessFeatures.websiteLink =
+      dealerBusinessFeatures.websiteLink ||
+      Boolean(selectedDealerPlan.businessFeatures.websiteLink);
+    dealerBusinessFeatures.socialMediaLinks =
+      dealerBusinessFeatures.socialMediaLinks ||
+      Boolean(selectedDealerPlan.businessFeatures.socialMediaLinks);
+  }
   const canShowWebsite = Boolean(publicDealer && dealerBusinessFeatures.websiteLink);
   const canShowSocialMedia = Boolean(publicDealer && dealerBusinessFeatures.socialMediaLinks);
 
@@ -3007,6 +3050,7 @@ export const getPublicSellerProfileService = async ({
         ? {
             name: dealerPlanSnapshot,
             tier: dealerPlanTier,
+            themeColor: activeDealerSubscription?.plan?.themeColor || publicDealer?.selectedPlan?.themeColor || selectedDealerPlan?.themeColor || "",
             businessFeatures: dealerBusinessFeatures,
             startDate: activeDealerSubscription?.startDate || publicDealer?.submittedAt || publicDealer?.createdAt,
             endDate: activeDealerSubscription?.endDate || null,

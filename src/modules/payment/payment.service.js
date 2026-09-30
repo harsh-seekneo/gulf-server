@@ -63,6 +63,7 @@ const PLAN_AD_BENEFIT_TYPES = {
   LARGE_CATEGORY_BANNER: "LARGE_ADS_SPACE",
   SMALL_ADVERTISEMENT_SPACE: "SMALL_ADS_SPACE",
 };
+const RENEWABLE_DEALER_SUBSCRIPTION_STATUSES = ["ACTIVE", "EXPIRED"];
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
@@ -1599,8 +1600,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       ? await DealerSubscription.findOne({
           _id: dealer.subscription,
           dealer: dealer._id,
-          status: "ACTIVE",
-          endDate: { $ne: null, $gt: new Date() },
+          status: { $in: RENEWABLE_DEALER_SUBSCRIPTION_STATUSES },
         }).session(session)
       : null;
     const pendingRenewal = dealer.pendingRenewal || {};
@@ -1609,7 +1609,18 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
         currentActiveSubscription &&
         pendingRenewal.isRenewal &&
         String(pendingRenewal.previousSubscription || "") ===
-          String(currentActiveSubscription._id),
+          String(currentActiveSubscription._id) &&
+        currentActiveSubscription.status === "ACTIVE" &&
+        currentActiveSubscription.endDate &&
+        currentActiveSubscription.endDate > new Date(),
+    );
+    const isExpiredRenewal = Boolean(
+      wasApprovedDealer &&
+        currentActiveSubscription &&
+        pendingRenewal.isRenewal &&
+        String(pendingRenewal.previousSubscription || "") ===
+          String(currentActiveSubscription._id) &&
+        !isFutureRenewal,
     );
 
     const previousBusinessPurchaseCount = await DealerSubscription.countDocuments({
@@ -1649,11 +1660,11 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           endDate: activationWindow.endDate,
           amount: dealer.selectedPlan.amount,
           durationDaysSnapshot: dealer.selectedPlan.durationDays,
-          isRenewal: isFutureRenewal,
-          previousSubscription: isFutureRenewal
+          isRenewal: isFutureRenewal || isExpiredRenewal,
+          previousSubscription: isFutureRenewal || isExpiredRenewal
             ? currentActiveSubscription._id
             : null,
-          renewalSelection: isFutureRenewal
+          renewalSelection: isFutureRenewal || isExpiredRenewal
             ? {
                 listingIds: selectedRenewalListingIds,
                 advertisementIdsByType: selectedRenewalAdvertisementIdsByType,
@@ -1713,8 +1724,8 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
               paymentIntent: lockedIntent._id,
               isAddOn: true,
               promotionTypeSnapshot: addOn.promotionType || addOnPlan?.promotionType || "NONE",
-              isRenewal: isFutureRenewal,
-              previousSubscription: isFutureRenewal
+              isRenewal: isFutureRenewal || isExpiredRenewal,
+              previousSubscription: isFutureRenewal || isExpiredRenewal
                 ? currentActiveSubscription._id
                 : null,
               status: immediateActivation ? "ACTIVE" : "PENDING_ACTIVATION",
@@ -1741,8 +1752,10 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
         }).session(session);
 
+    let newBusinessSubscription = null;
+
     if (!existingBulkSubscription && resolvedPlanDoc) {
-      const [newBusinessSubscription] = await UserSubscription.create(
+      const [createdBusinessSubscription] = await UserSubscription.create(
         [
           {
             ...buildUserSubscriptionPayload({
@@ -1765,11 +1778,83 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
         ],
         { session },
       );
+      newBusinessSubscription = createdBusinessSubscription;
       if (!isFutureRenewal) {
         dealer.business.businessSubscriptionRef = newBusinessSubscription._id;
       }
     } else if (existingBulkSubscription) {
+      newBusinessSubscription = existingBulkSubscription;
       dealer.business.businessSubscriptionRef = existingBulkSubscription._id;
+    }
+
+    if (isExpiredRenewal && newBusinessSubscription) {
+      currentActiveSubscription.status = "EXPIRED";
+      await currentActiveSubscription.save({ session });
+
+      await UserSubscription.updateMany(
+        {
+          dealer: dealer._id,
+          dealerSubscription: currentActiveSubscription._id,
+          category: "BULK_LISTING",
+          subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+          status: { $in: ["ACTIVE", "EXHAUSTED", "PENDING_ACTIVATION"] },
+        },
+        { $set: { status: "CANCELLED" } },
+        { session },
+      );
+
+      if (selectedRenewalListingIds.length) {
+        await VehicleListing.updateMany(
+          {
+            dealer: dealer._id,
+            owner: lockedIntent.user,
+            listingSource: "DEALER_BUSINESS",
+            dealerSubscriptionUsed: currentActiveSubscription._id,
+            _id: { $in: selectedRenewalListingIds },
+            isDeleted: false,
+          },
+          {
+            $set: {
+              subscriptionUsed: newBusinessSubscription._id,
+              dealerSubscriptionUsed: subscription._id,
+              expiresAt: activationWindow.endDate,
+              status: "PUBLISHED",
+              isActive: true,
+            },
+          },
+          { session },
+        );
+      }
+
+      await Advertisement.updateMany(
+        {
+          createdByUser: lockedIntent.user,
+          dealerSubscription: currentActiveSubscription._id,
+          paymentMethod: "DEALER_PLAN",
+          paymentStatus: "PAID",
+          _id: { $in: Object.values(selectedRenewalAdvertisementIdsByType).flat() },
+          isDeleted: false,
+        },
+        {
+          $set: {
+            dealerSubscription: subscription._id,
+            endsAt: activationWindow.endDate,
+            status: "ACTIVE",
+          },
+        },
+        { session },
+      );
+
+      newBusinessSubscription.listingsUsed = selectedRenewalListingIds.length;
+      if (
+        newBusinessSubscription.activeListingCountSnapshot !== null &&
+        newBusinessSubscription.activeListingCountSnapshot !== undefined &&
+        newBusinessSubscription.listingsUsed >=
+          newBusinessSubscription.activeListingCountSnapshot
+      ) {
+        newBusinessSubscription.status = "EXHAUSTED";
+      }
+      await newBusinessSubscription.save({ session });
     }
 
     if (!dealer.appId) {

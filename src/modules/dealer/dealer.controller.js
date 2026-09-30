@@ -71,6 +71,17 @@ export const getSubscription = asyncHandler(async (req, res) => {
   );
 });
 
+export const getBillingHistory = asyncHandler(async (req, res) => {
+  const history = await dealerService.getBillingHistory(req.user._id);
+
+  return ApiResponse(
+    res,
+    200,
+    history,
+    "Billing history fetched successfully"
+  );
+});
+
 /*
 |--------------------------------------------------------------------------
 | UPDATE DEALER PROFILE

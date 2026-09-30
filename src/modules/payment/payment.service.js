@@ -1918,7 +1918,9 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           purpose: lockedIntent.purpose,
           targetId: subscription._id,
           amount: lockedIntent.amount,
-          link: wasApprovedDealer ? "/subscription" : "/become-a-dealer/setup",
+          link: wasApprovedDealer
+            ? `/subscription/billing?invoice=${subscription._id}`
+            : "/become-a-dealer/setup",
         }),
       "notification:payments:dealer-subscription-success",
     );

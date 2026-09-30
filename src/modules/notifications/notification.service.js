@@ -24,6 +24,21 @@ import Notification from "./notification.model.js";
 import NotificationToken from "./notificationToken.model.js";
 
 const FCM_BATCH_SIZE = 500;
+const getDealerFrontendUrl = () =>
+  (process.env.DEALER_FRONTEND_URL ||
+    process.env.DEALER_DASHBOARD_URL ||
+    "https://dealer.gulfincart.com").replace(/\/$/, "");
+
+const getUserFrontendUrl = () =>
+  (process.env.FRONTEND_URL || process.env.USER_FRONTEND_URL || "https://gulfincart.com")
+    .replace(/\/$/, "");
+
+const resolvePaymentLink = ({ purpose, link }) => {
+  if (!link) return "";
+  if (/^https?:\/\//i.test(link)) return link;
+  const base = purpose === "DEALER_SUBSCRIPTION" ? getDealerFrontendUrl() : getUserFrontendUrl();
+  return `${base}${link.startsWith("/") ? link : `/${link}`}`;
+};
 
 const removableFailureCodes = new Set([
   "messaging/invalid-registration-token",
@@ -1138,6 +1153,7 @@ export const sendPaymentStatusNotification = async ({
   if (status === "SUCCESSFUL") {
     const user = await User.findById(userId).select("fullName name email").lean();
     let vehicleTitle = "";
+    const invoiceUrl = resolvePaymentLink({ purpose, link });
 
     if (purpose === "LISTING_PLAN_PURCHASE" && targetId) {
       const listing = await VehicleListing.findById(targetId)
@@ -1175,7 +1191,7 @@ export const sendPaymentStatusNotification = async ({
         amountPaid: amount,
         transactionId: targetId,
         paymentDate: new Date(),
-        invoiceUrl: link,
+        invoiceUrl,
       }),
     });
   }

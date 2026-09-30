@@ -29,6 +29,11 @@ import UserSubscription, {
   USER_SUBSCRIPTION_SOURCES,
 } from "../userSubscription/userSubscription.model.js";
 import { initiateDealerSubscriptionPaymentService } from "../payment/payment.service.js";
+import { PaymentIntent } from "../payment/payment.model.js";
+import {
+  PAYMENT_PURPOSES,
+  PAYMENT_STATUSES,
+} from "../payment/payment.constants.js";
 import {
   addOfferDays,
   buildDealerSubscriptionDisplayMeta,
@@ -1236,10 +1241,7 @@ export const processPayment = async (
 
 
   // Prevent duplicate submission
-  if (
-    dealer.status === "PENDING_VERIFICATION" ||
-    dealer.status === "APPROVED"
-  ) {
+  if (dealer.status === "PENDING_VERIFICATION") {
 
     throw new ApiError(
       409,
@@ -1596,7 +1598,10 @@ export const getAllForAdmin = async ({ status, country, sort = "-createdAt" }) =
     filter.status = status;
   }
   if (country) filter["location.country"] = country;
-  return Dealer.find(filter).populate("user", "fullname email phone").sort(sort);
+  return Dealer.find(filter)
+    .populate("user", "fullname fullName email phone")
+    .populate("subscription")
+    .sort(sort);
 };
 
 export const getByIdForAdmin = async (id) => {
@@ -2211,6 +2216,72 @@ export const getSubscription = async (userId) => {
     pricingTiers:
       subscription.plan?.pricingTiers || [],
   };
+};
+
+export const getBillingHistory = async (userId) => {
+  const dealer = await Dealer.findOne({
+    user: userId,
+    isDeleted: { $ne: true },
+  }).select("_id business.name user");
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer profile not found");
+  }
+
+  const subscriptions = await DealerSubscription.find({
+    dealer: dealer._id,
+    isAddOn: { $ne: true },
+  })
+    .sort({ createdAt: -1 })
+    .populate("plan")
+    .lean();
+
+  const paymentIds = subscriptions
+    .map((subscription) => subscription.paymentIntent)
+    .filter(Boolean);
+
+  const payments = paymentIds.length
+    ? await PaymentIntent.find({
+        _id: { $in: paymentIds },
+        user: userId,
+        purpose: PAYMENT_PURPOSES.DEALER_SUBSCRIPTION,
+      })
+        .select("publicId status amount walletAmount onlineAmount currency provider paidAt createdAt metadata")
+        .lean()
+    : [];
+
+  const paymentsById = new Map(
+    payments.map((payment) => [String(payment._id), payment]),
+  );
+
+  return subscriptions.map((subscription) => {
+    const payment = paymentsById.get(String(subscription.paymentIntent || ""));
+    const paidAt = payment?.paidAt || subscription.activatedAt || subscription.createdAt;
+
+    return {
+      _id: subscription._id,
+      invoiceNumber: `INV-${String(subscription._id).slice(-8).toUpperCase()}`,
+      subscriptionId: subscription.subId,
+      planName: subscription.planNameSnapshot,
+      businessName: dealer.business?.name || "Dealer account",
+      status: subscription.status,
+      isRenewal: Boolean(subscription.isRenewal),
+      previousSubscription: subscription.previousSubscription || null,
+      startDate: subscription.startDate,
+      endDate: subscription.endDate,
+      amount: payment?.amount ?? subscription.amount,
+      walletAmount: payment?.walletAmount ?? subscription.walletAmountUsed ?? 0,
+      onlineAmount: payment?.onlineAmount ?? subscription.onlineAmountPaid ?? subscription.amount,
+      currency: payment?.currency || subscription.currency || "BHD",
+      paymentStatus: payment?.status || PAYMENT_STATUSES.CAPTURED,
+      paymentId: payment?.publicId || subscription.paymentReference || "",
+      paymentMethod: subscription.paymentMethod,
+      paidAt,
+      createdAt: subscription.createdAt,
+      metadata: payment?.metadata || {},
+      invoiceUrl: `/subscription/billing?invoice=${subscription._id}`,
+    };
+  });
 };
 
 export const updateLogo = async (userId, file) => {

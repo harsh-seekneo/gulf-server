@@ -123,6 +123,11 @@ router.get(
   dealerController.getSubscription
 );
 
+router.get(
+  "/billing-history",
+  dealerController.getBillingHistory
+);
+
 
 // Status
 router.patch(

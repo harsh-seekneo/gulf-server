@@ -128,6 +128,14 @@ const cleanupCreatives = async (creatives = {}) => {
   );
 };
 
+const getAdvertisementSourceFromRequest = (req) => {
+  if (req.auth?.adminId) return "ADMIN";
+  if (String(req.baseUrl || "").includes("/dealer/advertisements")) {
+    return "DEALER_DASHBOARD";
+  }
+  return "USER_INDIVIDUAL";
+};
+
 export const createAdvertisement = asyncHandler(async (req, res) => {
   const isBundlePackage = req.validated.body.packageType === "BUNDLE";
   const creatives = await uploadCreatives(req.files, !isBundlePackage);
@@ -151,6 +159,7 @@ export const createAdvertisement = asyncHandler(async (req, res) => {
       ),
       createdByAdmin: req.auth?.adminId,
       createdByUser: ownerUserId,
+      advertisementSource: getAdvertisementSourceFromRequest(req),
     });
   } catch (error) {
     await cleanupCreatives(creatives);
@@ -266,6 +275,7 @@ export const saveAdvertisementDraft = asyncHandler(async (req, res) => {
       userId: req.auth?.userId,
       payload: {
         ...req.validated.body,
+        advertisementSource: getAdvertisementSourceFromRequest(req),
         creatives: Object.keys(creatives).length ? creatives : undefined,
         bundleSlots: mergeBundleSlotCreatives(
           req.validated.body.bundleSlots,
@@ -317,6 +327,7 @@ export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
       userId: req.auth?.userId,
       payload: {
         ...req.validated.body,
+        advertisementSource: getAdvertisementSourceFromRequest(req),
         creatives: Object.keys(creatives).length ? creatives : undefined,
         bundleSlots: mergeBundleSlotCreatives(
           req.validated.body.bundleSlots,

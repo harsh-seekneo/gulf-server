@@ -8,6 +8,12 @@ import {
   ADVERTISEMENT_BUNDLE_CODES,
 } from "../advertisementPromotion/advertisementPromotion.defaults.js";
 
+export const ADVERTISEMENT_SOURCES = Object.freeze({
+  USER_INDIVIDUAL: "USER_INDIVIDUAL",
+  DEALER_DASHBOARD: "DEALER_DASHBOARD",
+  ADMIN: "ADMIN",
+});
+
 const imageSchema = new mongoose.Schema(
   {
     url: {
@@ -529,6 +535,12 @@ const advertisementSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       default: null,
+    },
+
+    advertisementSource: {
+      type: String,
+      enum: Object.values(ADVERTISEMENT_SOURCES),
+      default: ADVERTISEMENT_SOURCES.USER_INDIVIDUAL,
     },
 
     filledByAdmin: {

@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-import Advertisement from "./advertisement.model.js";
+import Advertisement, { ADVERTISEMENT_SOURCES } from "./advertisement.model.js";
 import AdvertisementSubscription from "../advertisementSubscription/advertisementSubscription.model.js";
 import { resolveAdvertisementSubscriptionForCountry } from "../advertisementSubscription/advertisementSubscription.service.js";
 import {
@@ -1106,6 +1106,13 @@ const applyAdvertisementPayload = (advertisement, payload, options = {}) => {
     advertisement.currentStep = payload.currentStep;
   }
 
+  if (
+    payload.advertisementSource &&
+    Object.values(ADVERTISEMENT_SOURCES).includes(payload.advertisementSource)
+  ) {
+    advertisement.advertisementSource = payload.advertisementSource;
+  }
+
   if (payload.details !== undefined) {
     advertisement.details = normalizeAdvertisementDetails(payload.details, options);
   }
@@ -1117,6 +1124,28 @@ const applyAdvertisementPayload = (advertisement, payload, options = {}) => {
       mobile: payload.creatives.mobile || advertisement.creatives?.mobile || null,
     };
   }
+};
+
+const getAdvertisementSellerType = (advertisement = {}) => {
+  if (
+    advertisement.advertisementSource === ADVERTISEMENT_SOURCES.DEALER_DASHBOARD ||
+    advertisement.paymentMethod === "DEALER_PLAN" ||
+    advertisement.dealerSubscription
+  ) {
+    return "dealer";
+  }
+
+  return "individual";
+};
+
+const attachAdvertisementSourceMeta = (advertisement = {}) => {
+  const sellerType = getAdvertisementSellerType(advertisement);
+
+  return {
+    ...advertisement,
+    sellerType,
+    sourceLabel: sellerType === "dealer" ? "Dealer" : "Individual",
+  };
 };
 
 const lockBundleSlotPayload = (advertisement, payload = {}) => {
@@ -1287,6 +1316,11 @@ export const createAdvertisementService = async (payload) => {
         {
           advertisementId,
           name: payload.name.trim(),
+          advertisementSource:
+            payload.advertisementSource ||
+            (isAdminDirectCreated
+              ? ADVERTISEMENT_SOURCES.ADMIN
+              : ADVERTISEMENT_SOURCES.USER_INDIVIDUAL),
           category: packageSnapshot.category,
           redirectTo: payload.redirectTo?.trim?.() || "",
           durationDays: packageSnapshot.durationDays,
@@ -2036,6 +2070,8 @@ export const getUserAdvertisementsService = async ({
               status: 1,
               paymentStatus: 1,
               paymentMethod: 1,
+              advertisementSource: 1,
+              dealerSubscription: 1,
               currentStep: 1,
               startsAt: 1,
               endsAt: 1,
@@ -2080,7 +2116,9 @@ export const getUserAdvertisementsService = async ({
   });
 
   return createPaginationResponse({
-    items: items.map((item) => attachCategoryLabel(item, language)),
+    items: items.map((item) =>
+      attachAdvertisementSourceMeta(attachCategoryLabel(item, language)),
+    ),
     page,
     limit,
     totalItems,

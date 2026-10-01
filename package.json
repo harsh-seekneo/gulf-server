@@ -31,6 +31,7 @@
     "seed:listing-attributes": "node src/scripts/seedListingAttributeMasters.js",
     "seed:dealer-profile-masters": "node src/scripts/seedDealerProfileMasters.js",
     "seed:buggy-caravan-catalog": "node src/scripts/seedBuggyCaravanCatalogData.js",
+    "demo:listings": "node src/scripts/createDemoDealerListings.js",
     "audit:category-form-types": "node src/scripts/auditCategoryFormTypes.js",
     "backfill:category-form-types": "node src/scripts/auditCategoryFormTypes.js --apply",
     "seed:master-data": "npm run seed:subscriptions && npm run seed:catalog && npm run seed:dealer-profile-masters && npm run seed:admin",

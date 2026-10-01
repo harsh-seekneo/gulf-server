@@ -192,6 +192,40 @@ export const unblock = asyncHandler(async(req,res)=>{
 
 });
 
+/*
+|--------------------------------------------------------------------------
+| Delete Dealer Account
+|--------------------------------------------------------------------------
+*/
+
+export const deleteAccount = asyncHandler(async(req,res)=>{
+
+  const {
+    reason,
+    note
+  } = req.body;
+
+
+  const result =
+    await dealerService.deleteDealerAccountByAdmin(
+      req.params.id,
+      req.admin._id,
+      {
+        reason,
+        note
+      }
+    );
+
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Dealer account deleted"
+  );
+
+});
+
 
 /*
 |--------------------------------------------------------------------------

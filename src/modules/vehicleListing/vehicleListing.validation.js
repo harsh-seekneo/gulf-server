@@ -441,7 +441,7 @@ export const publicListingSearchQuerySchema = Joi.object({
   featured: Joi.boolean().truthy("true").falsy("false").default(false),
 
   sort: Joi.string()
-    .valid("relevance", "featured", "newest", "price-low", "price-high", "mileage-low")
+    .valid("relevance", "featured", "newest", "price-low", "price-high", "mileage-low", "views")
     .default("relevance"),
 });
 

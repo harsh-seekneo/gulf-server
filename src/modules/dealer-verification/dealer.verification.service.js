@@ -5,6 +5,12 @@ import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import User from "../user/user.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
+import Advertisement from "../advertisement/advertisement.model.js";
+import Lead from "../leads/lead.model.js";
+import Notification from "../notifications/notification.model.js";
+import NotificationToken from "../notifications/notificationToken.model.js";
+import SavedVehicle from "../savedVehicle/savedVehicle.model.js";
+import VehicleListing, { ViewLog } from "../vehicleListing/vehicleListing.model.js";
 import ApiError from "../../utils/ApiError.js";
 import {
   sendDealerApprovalEmail,
@@ -554,6 +560,212 @@ export const updateReviewStatus = async (
 
 };
 
+export const deleteDealerAccountByAdmin = async (
+  id,
+  adminUserId,
+  {
+    reason = "",
+    note = "",
+  } = {}
+) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const dealer = await Dealer.findById(id).session(session);
+
+    if (!dealer) {
+      throw new ApiError(404, "Dealer not found");
+    }
+
+    const user = await User.findById(dealer.user)
+      .select(
+        "+password +emailVerificationTokenHash +emailVerificationExpiresAt +phoneOtpHash +phoneOtpVerificationId +phoneOtpProvider +phoneOtpExpiresAt +passwordResetOtpHash +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt userId fullName email countryCode countryIso phone profileImage accountType dealerProfile nationality preferredLanguage locationCity currentCountryIso currentCountryCode currentCity isEmailVerified isPhoneVerified lastLoginAt createdAt accountDeletion"
+      )
+      .session(session);
+
+    if (!user) {
+      throw new ApiError(404, "Dealer user account not found");
+    }
+
+    if (user.accountDeletion?.isDeleted) {
+      await Dealer.deleteOne({ _id: dealer._id }).session(session);
+      await session.commitTransaction();
+      return {
+        deleted: true,
+        alreadyDeleted: true,
+        deletedAt: user.accountDeletion.deletedAt,
+      };
+    }
+
+    const userObjectId = user._id;
+    const dealerId = dealer._id;
+    const listingFilter = { owner: userObjectId };
+    const advertisementFilter = { createdByUser: userObjectId };
+    const [listings, advertisements] = await Promise.all([
+      VehicleListing.find(listingFilter).select("+isDeleted").session(session).lean(),
+      Advertisement.find(advertisementFilter).select("+isDeleted").session(session).lean(),
+    ]);
+    const listingIds = listings.map((listing) => listing._id);
+    const deletedAt = new Date();
+
+    const snapshot = {
+      generatedAt: deletedAt,
+      deletedByAdmin: adminUserId,
+      user: {
+        id: String(user._id),
+        userId: user.userId,
+        fullName: user.fullName,
+        email: user.email,
+        countryCode: user.countryCode,
+        countryIso: user.countryIso,
+        phone: user.phone,
+        accountType: user.accountType,
+        profileImage: user.profileImage,
+        dealerProfile: user.dealerProfile,
+        nationality: user.nationality,
+        preferredLanguage: user.preferredLanguage,
+        locationCity: user.locationCity,
+        currentCountryIso: user.currentCountryIso,
+        currentCountryCode: user.currentCountryCode,
+        currentCity: user.currentCity,
+        isEmailVerified: user.isEmailVerified,
+        isPhoneVerified: user.isPhoneVerified,
+        lastLoginAt: user.lastLoginAt,
+        createdAt: user.createdAt,
+      },
+      dealer: {
+        id: String(dealer._id),
+        status: dealer.status,
+        isPublished: dealer.isPublished,
+        business: dealer.business,
+        branding: dealer.branding,
+        documents: dealer.documents,
+        location: dealer.location,
+        selectedPlan: dealer.selectedPlan,
+        subscription: dealer.subscription,
+        addOnSubscriptions: dealer.addOnSubscriptions,
+        createdAt: dealer.createdAt,
+        updatedAt: dealer.updatedAt,
+      },
+    };
+
+    const [
+      listingCleanup,
+      advertisementCleanup,
+      savedVehicleCleanup,
+      leadCleanup,
+      viewLogCleanup,
+      notificationCleanup,
+      tokenCleanup,
+      userSubscriptionCleanup,
+      dealerSubscriptionCleanup,
+      dealerCleanup,
+    ] = await Promise.all([
+      VehicleListing.deleteMany(listingFilter).session(session),
+      Advertisement.deleteMany(advertisementFilter).session(session),
+      SavedVehicle.deleteMany({
+        $or: [
+          { user: userObjectId },
+          ...(listingIds.length ? [{ listing: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      Lead.deleteMany({
+        $or: [
+          { buyerId: userObjectId },
+          { sellerId: userObjectId },
+          { dealerId },
+          ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      ViewLog.deleteMany({
+        $or: [
+          { userId: userObjectId },
+          { dealerId },
+          ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      Notification.deleteMany({ recipientUser: userObjectId }).session(session),
+      NotificationToken.deleteMany({ user: userObjectId }).session(session),
+      UserSubscription.updateMany(
+        { user: userObjectId, status: { $in: ["ACTIVE", "EXHAUSTED"] } },
+        { $set: { status: "CANCELLED" } }
+      ).session(session),
+      DealerSubscription.deleteMany({ dealer: dealerId }).session(session),
+      Dealer.deleteOne({ _id: dealerId }).session(session),
+    ]);
+
+    const cleanupSummary = {
+      listingsDeleted: listingCleanup.deletedCount || 0,
+      advertisementsDeleted: advertisementCleanup.deletedCount || 0,
+      savedVehiclesDeleted: savedVehicleCleanup.deletedCount || 0,
+      leadsDeleted: leadCleanup.deletedCount || 0,
+      viewLogsDeleted: viewLogCleanup.deletedCount || 0,
+      notificationsDeleted: notificationCleanup.deletedCount || 0,
+      notificationTokensDeleted: tokenCleanup.deletedCount || 0,
+      userSubscriptionsCancelled: userSubscriptionCleanup.modifiedCount || 0,
+      dealerSubscriptionsDeleted: dealerSubscriptionCleanup.deletedCount || 0,
+      dealerProfilesDeleted: dealerCleanup.deletedCount || 0,
+      completedAt: deletedAt,
+    };
+    const deletionReason = [reason, note].filter(Boolean).join(" - ").slice(0, 500);
+
+    user.accountDeletion = {
+      isDeleted: true,
+      requestedAt: deletedAt,
+      confirmedAt: deletedAt,
+      deletedAt,
+      reason: deletionReason,
+      originalEmail: user.email,
+      originalPhone: user.phone,
+      originalCountryCode: user.countryCode,
+      originalCountryIso: user.countryIso,
+      snapshot,
+      cleanupSummary,
+    };
+    user.isActive = false;
+    user.blockedAt = deletedAt;
+    user.blockedBy = adminUserId;
+    user.blockReason = "Dealer account deleted by admin";
+    user.fullName = "Deleted User";
+    user.email = `deleted+${String(user._id)}@gulfincart.deleted`;
+    user.phone = `deleted-${String(user._id)}`;
+    user.profileImage = { url: "", key: "" };
+    user.dealerProfile = {
+      dealer: null,
+      businessName: "",
+      tradeLicenseDocumentUrl: "",
+    };
+    user.isEmailVerified = false;
+    user.isPhoneVerified = false;
+    user.emailVerificationTokenHash = null;
+    user.emailVerificationExpiresAt = null;
+    user.phoneOtpHash = null;
+    user.phoneOtpVerificationId = null;
+    user.phoneOtpProvider = null;
+    user.phoneOtpExpiresAt = null;
+    user.passwordResetOtpHash = null;
+    user.passwordResetOtpExpiresAt = null;
+    user.passwordResetTokenHash = null;
+    user.passwordResetTokenExpiresAt = null;
+
+    await user.save({ session });
+    await session.commitTransaction();
+
+    return {
+      deleted: true,
+      deletedAt,
+      cleanupSummary,
+    };
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
 export const createVerifiedDealerByAdmin = async ({ payload, adminUserId }) => {
   const session = await mongoose.startSession();
   let emailVerificationToSend = null;
@@ -685,8 +897,11 @@ export const createVerifiedDealerByAdmin = async ({ payload, adminUserId }) => {
         document?.name === "Trade Licence Certificate"
     );
 
+    const selectedAddOnsForPlanSubmit = payload.dealer.selectedAddOns || [];
+
     await userDealerService.saveDraft(user._id, {
       ...payload.dealer,
+      selectedAddOns: [],
       currentStep: 7,
       documents: [
         {
@@ -704,7 +919,7 @@ export const createVerifiedDealerByAdmin = async ({ payload, adminUserId }) => {
 
     const planId = payload.dealer.selectedPlan.plan;
     const durationDays = Number(payload.dealer.selectedPlan.durationDays);
-    const addOnPlanIds = (payload.dealer.selectedAddOns || [])
+    const addOnPlanIds = selectedAddOnsForPlanSubmit
       .map((addOn) => addOn.plan)
       .filter(Boolean)
       .map(String);

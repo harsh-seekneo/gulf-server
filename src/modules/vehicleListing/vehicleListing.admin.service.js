@@ -143,6 +143,13 @@ const normalizeEmail = (value = "") => String(value || "").trim().toLowerCase();
 const normalizePhone = (value = "") =>
   String(value || "").replace(/[^\d+]/g, "").trim();
 
+const normalizePhoneContactWithCountryCode = (countryCode = "", phone = "") => {
+  const normalizedPhone = normalizePhone(phone);
+  if (!normalizedPhone) return "";
+  if (normalizedPhone.startsWith("+")) return normalizedPhone;
+  return `${countryCode || ""} ${normalizedPhone}`.trim();
+};
+
 const generateListingPaymentPublicId = () =>
   `PAY-${Date.now()}-${new mongoose.Types.ObjectId().toString().slice(-8)}`.toUpperCase();
 
@@ -302,6 +309,8 @@ export const searchListingBehalfDealersService = async ({ query = {} }) => {
         dealerId: "$_id",
         businessName: "$business.name",
         businessPhone: "$business.phone",
+        businessEmail: "$business.email",
+        businessWhatsapp: "$business.whatsapp",
       },
     },
   );
@@ -1332,6 +1341,35 @@ export const createListingByAdminService = async (adminId, payload) => {
       planLimitsSnapshot = buildDealerSubscriptionListingSnapshot(
         availability.userSubscription,
       );
+
+      const dealerBusiness = availability.dealer?.business || {};
+      const dealerName =
+        dealerBusiness.name ||
+        behalfUser.fullName ||
+        behalfUser.name ||
+        behalfUser.email ||
+        "";
+      const dealerPhone =
+        dealerBusiness.phone ||
+        behalfUser.phone ||
+        "";
+      const dealerWhatsapp =
+        dealerBusiness.whatsapp ||
+        dealerBusiness.phone ||
+        behalfUser.phone ||
+        "";
+
+      vehicleInfo.sellerName = dealerName;
+      vehicleInfo.companyName = dealerName;
+      vehicleInfo.mobileNumber = normalizePhoneContactWithCountryCode(
+        behalfUser.countryCode,
+        dealerPhone,
+      );
+      vehicleInfo.whatsappNumber = normalizePhoneContactWithCountryCode(
+        behalfUser.countryCode,
+        dealerWhatsapp,
+      );
+      vehicleInfo.contactEmail = dealerBusiness.email || behalfUser.email || "";
     } else {
       purchasePlan = await SubscriptionPlan.findOne({
         _id: payload.planId || payload.planLimitsSnapshot?.planId,

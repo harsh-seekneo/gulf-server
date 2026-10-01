@@ -1106,7 +1106,11 @@ const mapListingTypeFilters = (queryValues, conditionValues) => {
   };
 };
 
-const getSortForSearch = () => {
+const getSortForSearch = (sort = "relevance") => {
+  if (sort === "views") {
+    return { viewCount: -1, publishedAt: -1, createdAt: -1 };
+  }
+
   return { isBumpedToTop: -1, publishedAt: -1, createdAt: -1 };
 };
 

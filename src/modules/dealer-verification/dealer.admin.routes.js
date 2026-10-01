@@ -69,6 +69,11 @@ router.patch(
   adminController.block
 );
 router.patch("/:id/unblock", adminController.unblock);
+router.delete(
+  "/:id",
+  validateRequest(reviewActionSchema),
+  adminController.deleteAccount
+);
 router.patch(
   "/:id/incomplete",
   validateRequest(reviewActionSchema),

@@ -129,6 +129,9 @@ const cleanupCreatives = async (creatives = {}) => {
 };
 
 const getAdvertisementSourceFromRequest = (req) => {
+  if (req.auth?.adminId && req.validated?.body?.behalfUserType === "DEALER") {
+    return "DEALER_DASHBOARD";
+  }
   if (req.auth?.adminId) return "ADMIN";
   if (String(req.baseUrl || "").includes("/dealer/advertisements")) {
     return "DEALER_DASHBOARD";

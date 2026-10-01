@@ -572,6 +572,8 @@ export const searchAdvertisementBehalfDealersService = async ({
         dealerId: "$_id",
         businessName: "$business.name",
         businessPhone: "$business.phone",
+        businessEmail: "$business.email",
+        businessWhatsapp: "$business.whatsapp",
       },
     },
   );

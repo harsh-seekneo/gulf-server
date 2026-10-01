@@ -884,6 +884,8 @@ export const createVerifiedDealerByAdmin = async ({ payload, adminUserId }) => {
         to: user.email,
         fullName: user.fullName,
         verificationUrl: buildEmailVerificationUrl(emailVerificationToken),
+        extraMessage:
+          "Your Gulf In Cart account has been created. Please set your password to access your account and manage your dealer page.",
       };
     }
 

@@ -49,9 +49,11 @@ export const sendUserEmailVerification = async ({
   to,
   fullName,
   verificationUrl,
+  extraMessage,
 }) => {
   const safeName = escapeHtml(fullName || "there");
   const safeUrl = escapeHtml(verificationUrl);
+  const safeExtraMessage = extraMessage ? escapeHtml(extraMessage) : "";
 
   return sendEmail({
     to,
@@ -59,6 +61,7 @@ export const sendUserEmailVerification = async ({
     text:
       `Hi ${fullName || "there"}, thank you for joining GulfInCart.\n\n` +
       "You are just one step away from accessing our marketplace for buying, selling, and renting vehicles and heavy equipment across the Gulf.\n\n" +
+      (extraMessage ? `${extraMessage}\n\n` : "") +
       `Verify your account here: ${verificationUrl}\n\nThis link expires in 24 hours.`,
     html: createFigmaEmailTemplate({
       heroTitle: "Welcome to GulfInCart - Verify Your Email",
@@ -67,6 +70,7 @@ export const sendUserEmailVerification = async ({
         `Hi ${safeName},`,
         "Thank you for joining GulfInCart.",
         "You're just one step away from accessing our marketplace for buying, selling, and renting vehicles and heavy equipment across the Gulf.",
+        ...(safeExtraMessage ? [safeExtraMessage] : []),
         `Use the verification link to activate your account and start using all platform features.`,
         `<span style="font-size:14px;line-height:1.6;word-break:break-all;color:#2855df">${safeUrl}</span>`,
         "This link expires in 24 hours.",

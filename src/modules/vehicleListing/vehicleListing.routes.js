@@ -31,6 +31,8 @@ import {
   homeCategoryTypeCountsQuerySchema,
   createBulkDraftSchema,
   toggleBumpToTopSchema,
+  imageDirectUploadCompleteSchema,
+  imageDirectUploadStartSchema,
   videoMultipartAbortSchema,
   videoMultipartCompleteSchema,
   videoMultipartPartUrlSchema,
@@ -65,6 +67,8 @@ import {
   toggleBumpToTop,
   toggleListingSold,
   submitSingleBulkListing,
+  startListingImageDirectUpload,
+  completeListingImageDirectUpload,
   startListingVideoMultipartUpload,
   getListingVideoMultipartPartUrl,
   completeListingVideoMultipartUpload,
@@ -243,6 +247,20 @@ router.patch(
   validateRequest(listingIdWithStepParamSchema, "params"),
   validateStepBody,
   saveListingStep
+);
+
+router.post(
+  "/:listingId/images/direct/start",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(imageDirectUploadStartSchema, "body"),
+  startListingImageDirectUpload
+);
+
+router.post(
+  "/:listingId/images/direct/complete",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(imageDirectUploadCompleteSchema, "body"),
+  completeListingImageDirectUpload
 );
 
 router.post(

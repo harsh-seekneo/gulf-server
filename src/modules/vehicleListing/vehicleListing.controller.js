@@ -30,6 +30,8 @@ import {
   toggleBumpToTopService,
   toggleListingSoldService,
   submitSingleBulkListingService,
+  startListingImageDirectUploadService,
+  completeListingImageDirectUploadService,
   startListingVideoMultipartUploadService,
   getListingVideoMultipartPartUrlService,
   completeListingVideoMultipartUploadService,
@@ -203,6 +205,32 @@ export const saveListingMediaStep = asyncHandler(async (req, res) => {
     removedImageKeys,
   });
   return ApiResponse(res, 200, listing, "Media saved successfully");
+});
+
+export const startListingImageDirectUpload = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const upload = await startListingImageDirectUploadService(
+    listingId,
+    userId,
+    req.validated.body
+  );
+
+  return ApiResponse(res, 201, upload, "Image upload URL generated successfully");
+});
+
+export const completeListingImageDirectUpload = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const listing = await completeListingImageDirectUploadService(
+    listingId,
+    userId,
+    req.validated.body
+  );
+
+  return ApiResponse(res, 200, listing, "Images saved successfully");
 });
 
 export const startListingVideoMultipartUpload = asyncHandler(async (req, res) => {

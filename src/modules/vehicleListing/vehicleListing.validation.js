@@ -603,6 +603,36 @@ export const videoMultipartCompleteSchema = Joi.object({
     .messages({ "any.required": "Uploaded video parts are required" }),
 });
 
+const directImageSchema = Joi.object({
+  key: Joi.string().trim().min(1).required(),
+});
+
+export const imageDirectUploadStartSchema = Joi.object({
+  fileName: Joi.string().trim().min(1).max(255).required().messages({
+    "any.required": "Image file name is required",
+  }),
+  contentType: Joi.string()
+    .valid("image/jpeg", "image/jpg", "image/png", "image/webp")
+    .required()
+    .messages({ "any.required": "Image content type is required" }),
+  fileSize: Joi.number()
+    .integer()
+    .min(1)
+    .max(5 * 1024 * 1024)
+    .required()
+    .messages({
+      "any.required": "Image file size is required",
+      "number.max": "Each image must be 5MB or smaller",
+    }),
+});
+
+export const imageDirectUploadCompleteSchema = Joi.object({
+  featuredImage: directImageSchema.optional().allow(null),
+  images: Joi.array().items(directImageSchema).default([]),
+  secondaryImages: Joi.array().items(directImageSchema).default([]),
+  removedImageKeys: Joi.array().items(Joi.string().trim()).default([]),
+});
+
 export const videoMultipartAbortSchema = Joi.object({
   key: uploadKey,
   uploadId,

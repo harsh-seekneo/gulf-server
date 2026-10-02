@@ -43,6 +43,7 @@ import {
   completeMultipartUpload,
   createMultipartUpload,
   deleteFile,
+  getDirectPutUploadUrl,
   getMultipartPartUploadUrl,
 } from "../../utils/storage.service.js";
 
@@ -72,9 +73,11 @@ const getCurrencyForListingCountry = (country) =>
   COUNTRY_CURRENCY_MAP[String(country || "").trim()] || "BHD";
 
 const VEHICLE_VIDEO_UPLOAD_FOLDER = "vehicle-listings/media/videos";
+const VEHICLE_IMAGE_UPLOAD_FOLDER = "vehicle-listings/media/images";
 const ALLOWED_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
 const MAX_VIDEO_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024;
-const MIN_REQUIRED_LISTING_PHOTOS = 6;
+const MAX_IMAGE_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024;
 
 const getFileExtension = (fileName = "") => {
   const extension = String(fileName).split(".").pop()?.toLowerCase();
@@ -1213,11 +1216,6 @@ const isHomepageFeaturedPromotionType = (type) =>
 const isBumpToTopPromotionType = (plan = {}) =>
   inferPromotionType(plan.planNameSnapshot || plan.planName, plan.promotionTypeSnapshot || plan.promotionType) ===
   PROMOTION_TYPES.BUMP_TO_TOP;
-
-const getListingPhotoCount = (listing) =>
-  (listing.media?.featuredImage ? 1 : 0) +
-  (Array.isArray(listing.media?.images) ? listing.media.images.length : 0) +
-  (Array.isArray(listing.media?.secondaryImages) ? listing.media.secondaryImages.length : 0);
 
 const emptyPromotionDetail = () => ({
   isActive: false,
@@ -4832,6 +4830,123 @@ const findVideoUploadListingOrFail = async (listingId, userId) => {
   return listing;
 };
 
+const findImageUploadListingOrFail = async (listingId, userId) => {
+  const listing = await findOwnedDraftOrFail(listingId, userId);
+
+  if (!["DRAFT", "PENDING_REVIEW", "REJECTED"].includes(listing.status)) {
+    throw ApiError(400, "This listing can no longer be edited");
+  }
+
+  if (!listing.planLimitsSnapshot) {
+    throw ApiError(400, "Please select a plan before uploading media");
+  }
+
+  return listing;
+};
+
+const validateImageUploadRequest = ({ contentType, fileSize }) => {
+  if (!ALLOWED_IMAGE_TYPES.includes(contentType)) {
+    throw ApiError(400, "Only JPG, JPEG, PNG and WEBP images are allowed");
+  }
+
+  if (!Number.isFinite(fileSize) || fileSize <= 0) {
+    throw ApiError(400, "Image file size is required");
+  }
+
+  if (fileSize > MAX_IMAGE_UPLOAD_SIZE_BYTES) {
+    throw ApiError(400, "Each image must be 5MB or smaller");
+  }
+};
+
+const buildImageUploadKey = ({ listingId, fileName }) => {
+  const extension = getFileExtension(fileName || "image.jpg");
+  return `${VEHICLE_IMAGE_UPLOAD_FOLDER}/${listingId}/${Date.now()}-${new mongoose.Types.ObjectId().toString()}.${extension}`;
+};
+
+const normalizeDirectImage = (image, listingId) => {
+  if (!image?.key || !String(image.key).startsWith(`${VEHICLE_IMAGE_UPLOAD_FOLDER}/${listingId}/`)) {
+    throw ApiError(400, "Invalid image upload key");
+  }
+
+  return {
+    key: image.key,
+    url: buildStoragePublicUrl(image.key),
+  };
+};
+
+export const startListingImageDirectUploadService = async (
+  listingId,
+  userId,
+  { fileName, contentType, fileSize }
+) => {
+  await findImageUploadListingOrFail(listingId, userId);
+  validateImageUploadRequest({ contentType, fileSize });
+
+  const key = buildImageUploadKey({ listingId, fileName });
+  const uploadUrl = await getDirectPutUploadUrl({
+    key,
+    contentType,
+  });
+
+  return {
+    uploadUrl,
+    key,
+    url: buildStoragePublicUrl(key),
+    expiresIn: 900,
+  };
+};
+
+export const completeListingImageDirectUploadService = async (
+  listingId,
+  userId,
+  { featuredImage, images = [], secondaryImages = [], removedImageKeys = [] }
+) => {
+  const listing = await findImageUploadListingOrFail(listingId, userId);
+  const maxPhotos = listing.planLimitsSnapshot.maxPhotosSnapshot;
+
+  const remainingExistingImages = (listing.media.images || []).filter(
+    (image) => !removedImageKeys.includes(image.key)
+  );
+  const uploadedImages = images.map((image) => normalizeDirectImage(image, listingId));
+  const uploadedSecondaryImages = secondaryImages.map((image) =>
+    normalizeDirectImage(image, listingId)
+  );
+  const totalImagesAfterSave = remainingExistingImages.length + uploadedImages.length;
+
+  if (
+    maxPhotos !== null &&
+    maxPhotos !== undefined &&
+    totalImagesAfterSave > maxPhotos
+  ) {
+    throw ApiError(
+      403,
+      `Your plan (${listing.planLimitsSnapshot.planNameSnapshot}) allows a maximum of ${maxPhotos} photos`
+    );
+  }
+
+  if (featuredImage) {
+    listing.media.featuredImage = normalizeDirectImage(featuredImage, listingId);
+  }
+
+  listing.media.images = [...remainingExistingImages, ...uploadedImages];
+  listing.media.secondaryImages = [
+    ...(listing.media.secondaryImages || []),
+    ...uploadedSecondaryImages,
+  ];
+  listing.markModified("media");
+
+  if (listing.currentStep <= 7) {
+    listing.currentStep = 8;
+  }
+
+  await listing.save();
+
+  return VehicleListing.findById(listing._id)
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name");
+};
+
 const validateVideoUploadRequest = ({ contentType, fileSize }) => {
   if (!ALLOWED_VIDEO_TYPES.includes(contentType)) {
     throw ApiError(400, "Only MP4, MOV or WEBM videos are allowed");
@@ -5817,12 +5932,6 @@ const validateBulkDraftForSubmit = (draft) => {
   if (!draft.media?.featuredImage) {
     throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a featured image`);
   }
-  if (getListingPhotoCount(draft) < MIN_REQUIRED_LISTING_PHOTOS) {
-    throw ApiError(
-      400,
-      `"${draft.vehicleInfo.title}" needs at least ${MIN_REQUIRED_LISTING_PHOTOS} photos`
-    );
-  }
   if (!draft.location?.country) {
     throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a location`);
   }
@@ -6122,8 +6231,8 @@ export const submitSingleBulkListingService = async (listingId, userId) => {
     if (!isListingPricingComplete(listing)) {
       throw ApiError(400, "Price is required before submitting");
     }
-    if (getListingPhotoCount(listing) < MIN_REQUIRED_LISTING_PHOTOS) {
-      throw ApiError(400, `At least ${MIN_REQUIRED_LISTING_PHOTOS} photos are required before submitting`);
+    if (!listing.media?.featuredImage) {
+      throw ApiError(400, "Featured image is required before submitting");
     }
     if (!listing.location?.country) {
       throw ApiError(400, "Location is required before submitting");

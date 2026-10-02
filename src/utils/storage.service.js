@@ -256,6 +256,23 @@ export const getMultipartPartUploadUrl = async ({
   return getSignedUrl(createS3Client(), command, { expiresIn });
 };
 
+export const getDirectPutUploadUrl = async ({
+  key,
+  contentType,
+  expiresIn = 900,
+}) => {
+  requireS3Config();
+
+  const command = new PutObjectCommand({
+    Bucket: getBucketName(),
+    Key: key,
+    ContentType: contentType,
+    CacheControl: "public, max-age=31536000, immutable",
+  });
+
+  return getSignedUrl(createS3Client(), command, { expiresIn });
+};
+
 export const completeMultipartUpload = async ({
   key,
   uploadId,

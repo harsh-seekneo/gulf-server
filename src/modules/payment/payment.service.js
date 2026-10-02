@@ -66,7 +66,6 @@ const PLAN_AD_BENEFIT_TYPES = {
   SMALL_ADVERTISEMENT_SPACE: "SMALL_ADS_SPACE",
 };
 const RENEWABLE_DEALER_SUBSCRIPTION_STATUSES = ["ACTIVE", "EXPIRED"];
-const MIN_REQUIRED_LISTING_PHOTOS = 6;
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
@@ -420,11 +419,6 @@ const attachBulkDraftsToSubscription = async ({
   );
 };
 
-const getBulkListingPhotoCount = (listing) =>
-  (listing.media?.featuredImage ? 1 : 0) +
-  (Array.isArray(listing.media?.images) ? listing.media.images.length : 0) +
-  (Array.isArray(listing.media?.secondaryImages) ? listing.media.secondaryImages.length : 0);
-
 const isBulkListingPricingComplete = (listing) => {
   if (listing.listingType === "RENT") {
     const rental = listing.pricing?.rentalPrices || {};
@@ -443,12 +437,6 @@ const validatePaidBulkDraftForSubmit = (listing) => {
   }
   if (!listing.media?.featuredImage) {
     throw ApiError(400, `"${listing.vehicleInfo.title}" is missing a featured image`);
-  }
-  if (getBulkListingPhotoCount(listing) < MIN_REQUIRED_LISTING_PHOTOS) {
-    throw ApiError(
-      400,
-      `"${listing.vehicleInfo.title}" needs at least ${MIN_REQUIRED_LISTING_PHOTOS} photos`
-    );
   }
   if (!listing.location?.country) {
     throw ApiError(400, `"${listing.vehicleInfo.title}" is missing a location`);

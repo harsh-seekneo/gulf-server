@@ -193,6 +193,36 @@ const dispatchPaymentNotification = (task, context) => {
   void notifySafely(task, context);
 };
 
+const wait = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const isRetryablePaymentTransactionError = (error) =>
+  error?.hasErrorLabel?.("TransientTransactionError") ||
+  error?.code === 112 ||
+  /Write conflict|finalization is still in progress/i.test(error?.message || "");
+
+const retryPaymentTransaction = async (operation, attempts = 5) => {
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+
+      if (!isRetryablePaymentTransactionError(error) || attempt === attempts) {
+        throw error;
+      }
+
+      await wait(250 * attempt);
+    }
+  }
+
+  throw lastError;
+};
+
 const claimPaymentIntentForFinalization = async ({
   paymentIntentId,
   session,
@@ -1441,7 +1471,7 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
   }
 };
 
-const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null }) => {
+const finalizeUserSubscriptionPaymentOnce = async ({ paymentIntent, charge = null }) => {
   const session = await mongoose.startSession();
 
   try {
@@ -1458,6 +1488,13 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
     }
 
     if (alreadyFinalized) {
+      if (
+        lockedIntent.status === PAYMENT_STATUSES.INITIATED &&
+        lockedIntent.targetModel !== "UserSubscription"
+      ) {
+        throw ApiError(409, "Payment finalization is still in progress");
+      }
+
       const existing = await UserSubscription.findOne({
         paymentIntent: lockedIntent._id,
         isAddOn: { $ne: true },
@@ -1657,6 +1694,9 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
     session.endSession();
   }
 };
+
+const finalizeUserSubscriptionPayment = async (args) =>
+  retryPaymentTransaction(() => finalizeUserSubscriptionPaymentOnce(args));
 
 const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null }) => {
   const session = await mongoose.startSession();

@@ -150,6 +150,33 @@ const dealerSubscriptionSchema = new mongoose.Schema(
       default: null,
     },
 
+    cycleStartDate: {
+      type: Date,
+      default: null,
+    },
+
+    cycleEndDate: {
+      type: Date,
+      default: null,
+    },
+
+    cycleNumber: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+
+    totalCycles: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+
+    lastCycleProcessedAt: {
+      type: Date,
+      default: null,
+    },
+
     paymentMethod: {
       type: String,
       enum: ["CARD", "WALLET", "MIXED", "ADMIN_GRANT", "OFFLINE", "MANUAL"],

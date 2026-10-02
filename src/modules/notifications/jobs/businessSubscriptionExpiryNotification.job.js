@@ -1,18 +1,71 @@
 import Dealer from "../../dealer/dealer.model.js";
 import DealerSubscription from "../../dealerSubscription/dealerSubscription.model.js";
+import {
+  buildDealerSubscriptionCycleWindow,
+  getDealerSubscriptionCycleEndDate,
+  initializeDealerSubscriptionCycle,
+} from "../../dealerSubscription/dealerSubscription.utils.js";
 import Advertisement from "../../advertisement/advertisement.model.js";
 import UserSubscription from "../../userSubscription/userSubscription.model.js";
 import VehicleListing, {
   LISTING_SOURCES,
 } from "../../vehicleListing/vehicleListing.model.js";
+import User from "../../user/user.model.js";
 import { sendNotificationToUser } from "../notification.service.js";
 import {
   getDayWindowFromNow,
   hasNotificationForEntity,
 } from "./notificationJob.utils.js";
+import { sendEmail } from "../../../utils/email.service.js";
 
-const RENEWAL_LISTING_STATUSES = ["PUBLISHED", "PENDING_REVIEW"];
+const RENEWAL_LISTING_STATUSES = ["PUBLISHED", "PENDING_REVIEW", "EXPIRED"];
 const RENEWAL_AD_STATUSES = ["PENDING", "APPROVED", "ACTIVE"];
+
+const getCycleMessage = (subscription) => {
+  const cycleNumber = Number(subscription.cycleNumber || 1);
+  const totalCycles = Number(subscription.totalCycles || 1);
+
+  if (cycleNumber === 1 && totalCycles > 1) {
+    return {
+      title: "Dealer plan month ends soon",
+      body:
+        "Your paid dealer plan month is about to end. Listings and dealer-plan ads in this cycle will expire, quota will reset, and your launch offer month will begin.",
+    };
+  }
+
+  if (cycleNumber < totalCycles) {
+    return {
+      title: "Launch offer month ends soon",
+      body:
+        "Your launch offer month is about to end. Listings and dealer-plan ads in this cycle will expire, and your next cycle quota will reset.",
+    };
+  }
+
+  return {
+    title: "Business subscription expires soon",
+    body: "Your GulfInCart Business plan expires soon. Renew to continue selected listings and ads.",
+  };
+};
+
+const sendCycleEmail = async ({ userId, subscription }) => {
+  const user = await User.findById(userId).select("email fullName name");
+  if (!user?.email) return null;
+
+  const { title, body } = getCycleMessage(subscription);
+  const cycleLabel = `Cycle ${subscription.cycleNumber || 1} of ${subscription.totalCycles || 1}`;
+
+  return sendEmail({
+    to: user.email,
+    subject: title,
+    text: `${body}\n\n${cycleLabel} ends on ${new Date(subscription.cycleEndDate || subscription.endDate).toLocaleDateString()}.`,
+    html: `
+      <p>Hi ${user.fullName || user.name || "Dealer"},</p>
+      <p>${body}</p>
+      <p><strong>${cycleLabel}</strong> ends on <strong>${new Date(subscription.cycleEndDate || subscription.endDate).toLocaleDateString()}</strong>.</p>
+      <p>You can add new listings/ads after quota reset, or renew old expired items into the new cycle.</p>
+    `,
+  });
+};
 
 const flattenAdvertisementIds = (selection = {}) =>
   Object.values(selection || {})
@@ -63,6 +116,7 @@ const activatePendingRenewal = async ({ expiredSubscription, now }) => {
 
   renewal.status = "ACTIVE";
   renewal.activatedAt = renewal.startDate || now;
+  initializeDealerSubscriptionCycle(renewal);
   await renewal.save();
 
   const addOnSubscriptions = await DealerSubscription.find({
@@ -77,11 +131,13 @@ const activatePendingRenewal = async ({ expiredSubscription, now }) => {
   for (const addOnSubscription of addOnSubscriptions) {
     addOnSubscription.status = "ACTIVE";
     addOnSubscription.activatedAt = addOnSubscription.startDate || now;
+    initializeDealerSubscriptionCycle(addOnSubscription);
     await addOnSubscription.save();
   }
 
   businessSubscription.activatedAt = renewal.startDate || now;
   businessSubscription.expiresAt = renewal.endDate;
+  const renewalCycleEndDate = getDealerSubscriptionCycleEndDate(renewal) || renewal.endDate;
 
   await UserSubscription.updateMany(
     {
@@ -114,7 +170,7 @@ const activatePendingRenewal = async ({ expiredSubscription, now }) => {
         $set: {
           subscriptionUsed: businessSubscription._id,
           dealerSubscriptionUsed: renewal._id,
-          expiresAt: renewal.endDate,
+          expiresAt: renewalCycleEndDate,
           isActive: true,
         },
       },
@@ -166,7 +222,7 @@ const activatePendingRenewal = async ({ expiredSubscription, now }) => {
       {
         $set: {
           dealerSubscription: renewal._id,
-          endsAt: renewal.endDate,
+          endsAt: renewalCycleEndDate,
         },
       },
     );
@@ -206,13 +262,27 @@ export const sendBusinessSubscriptionExpiryRemindersJob = async () => {
   const { start, end } = getDayWindowFromNow(7);
   const subscriptions = await DealerSubscription.find({
     status: "ACTIVE",
-    endDate: { $gte: start, $lte: end },
-  }).select("dealer subId planNameSnapshot endDate");
+    $or: [
+      { cycleEndDate: { $gte: start, $lte: end } },
+      { cycleEndDate: null, endDate: { $gte: start, $lte: end } },
+    ],
+  }).select("dealer subId planNameSnapshot endDate cycleStartDate cycleEndDate cycleNumber totalCycles durationDaysSnapshot launchOfferApplied launchOfferFreeMonthsSnapshot");
 
   let sent = 0;
   let skipped = 0;
 
   for (const subscription of subscriptions) {
+    if (!subscription.cycleEndDate && subscription.startDate && subscription.endDate) {
+      initializeDealerSubscriptionCycle(subscription);
+      await subscription.save();
+    }
+
+    const reminderDate = subscription.cycleEndDate || subscription.endDate;
+    if (!reminderDate || reminderDate < start || reminderDate > end) {
+      skipped += 1;
+      continue;
+    }
+
     const dealer = await Dealer.findById(subscription.dealer).select("user");
 
     if (!dealer?.user) {
@@ -220,10 +290,13 @@ export const sendBusinessSubscriptionExpiryRemindersJob = async () => {
       continue;
     }
 
+    const cycleKey = `${subscription._id}:cycle:${subscription.cycleNumber || 1}`;
+    const { title, body } = getCycleMessage(subscription);
+
     const alreadySent = await hasNotificationForEntity({
-      type: "BUSINESS_SUBSCRIPTION_EXPIRING_SOON",
-      entityKey: "dealerSubscriptionId",
-      entityId: subscription._id,
+      type: "BUSINESS_SUBSCRIPTION_CYCLE_EXPIRING_SOON",
+      entityKey: "cycleKey",
+      entityId: cycleKey,
     });
 
     if (alreadySent) {
@@ -233,21 +306,158 @@ export const sendBusinessSubscriptionExpiryRemindersJob = async () => {
 
     await sendNotificationToUser({
       userId: dealer.user,
-      type: "BUSINESS_SUBSCRIPTION_EXPIRING_SOON",
-      title: "Business subscription expires soon",
-      body: "Your GulfInCart Business plan expires soon. Renew to avoid downtime.",
+      type: "BUSINESS_SUBSCRIPTION_CYCLE_EXPIRING_SOON",
+      title,
+      body,
       link: "/become-a-dealer/setup",
       data: {
         dealerSubscriptionId: subscription._id,
         publicSubscriptionId: subscription.subId,
-        endDate: subscription.endDate,
+        cycleKey,
+        cycleNumber: subscription.cycleNumber || 1,
+        totalCycles: subscription.totalCycles || 1,
+        endDate: reminderDate,
       },
     });
+
+    try {
+      await sendCycleEmail({ userId: dealer.user, subscription });
+    } catch (error) {
+      console.error("[business-cycle-email]", error);
+    }
 
     sent += 1;
   }
 
   return { scanned: subscriptions.length, sent, skipped };
+};
+
+export const rolloverBusinessSubscriptionCyclesJob = async () => {
+  const now = new Date();
+  const subscriptions = await DealerSubscription.find({
+    status: "ACTIVE",
+    endDate: { $gt: now },
+    $or: [
+      { cycleEndDate: { $ne: null, $lte: now } },
+      { cycleEndDate: null, startDate: { $ne: null } },
+    ],
+  }).select("dealer subId planNameSnapshot startDate endDate cycleStartDate cycleEndDate cycleNumber totalCycles durationDaysSnapshot launchOfferApplied launchOfferFreeMonthsSnapshot");
+
+  let rolledOver = 0;
+  let skipped = 0;
+
+  for (const subscription of subscriptions) {
+    if (!subscription.cycleEndDate && subscription.startDate && subscription.endDate) {
+      initializeDealerSubscriptionCycle(subscription);
+      await subscription.save();
+    }
+
+    if (!subscription.cycleEndDate || subscription.cycleEndDate > now) {
+      skipped += 1;
+      continue;
+    }
+
+    const totalCycles = Number(subscription.totalCycles || 1);
+    const cycleNumber = Number(subscription.cycleNumber || 1);
+
+    if (cycleNumber >= totalCycles) {
+      skipped += 1;
+      continue;
+    }
+
+    const dealer = await Dealer.findOne({
+      _id: subscription.dealer,
+      isDeleted: { $ne: true },
+    }).select("_id user business.businessSubscriptionRef");
+
+    if (!dealer?.business?.businessSubscriptionRef) {
+      skipped += 1;
+      continue;
+    }
+
+    await VehicleListing.updateMany(
+      {
+        dealer: dealer._id,
+        listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+        dealerSubscriptionUsed: subscription._id,
+        status: { $in: ["PUBLISHED", "PENDING_REVIEW"] },
+        isDeleted: false,
+      },
+      {
+        $set: {
+          status: "EXPIRED",
+          isActive: false,
+          expiresAt: subscription.cycleEndDate || now,
+        },
+      },
+    );
+
+    await Advertisement.updateMany(
+      {
+        createdByUser: dealer.user,
+        dealerSubscription: subscription._id,
+        paymentMethod: "DEALER_PLAN",
+        paymentStatus: "PAID",
+        status: { $in: ["PENDING", "APPROVED", "ACTIVE"] },
+        isDeleted: false,
+      },
+      {
+        $set: {
+          status: "EXPIRED",
+          endsAt: subscription.cycleEndDate || now,
+        },
+      },
+    );
+
+    await UserSubscription.updateOne(
+      {
+        _id: dealer.business.businessSubscriptionRef,
+        dealer: dealer._id,
+        dealerSubscription: subscription._id,
+        subscriptionSource: "DEALER_BUSINESS",
+      },
+      {
+        $set: {
+          listingsUsed: 0,
+          status: "ACTIVE",
+          activatedAt: subscription.cycleEndDate || now,
+        },
+      },
+    );
+
+    const nextCycleNumber = cycleNumber + 1;
+    const { cycleStartDate, cycleEndDate } = buildDealerSubscriptionCycleWindow({
+      startDate: subscription.startDate,
+      endDate: subscription.endDate,
+      cycleNumber: nextCycleNumber,
+    });
+
+    subscription.cycleNumber = nextCycleNumber;
+    subscription.totalCycles = totalCycles;
+    subscription.cycleStartDate = cycleStartDate;
+    subscription.cycleEndDate = cycleEndDate;
+    subscription.lastCycleProcessedAt = now;
+    await subscription.save();
+
+    await sendNotificationToUser({
+      userId: dealer.user,
+      type: "BUSINESS_SUBSCRIPTION_CYCLE_RESET",
+      title: "Dealer quota reset",
+      body: "Your dealer listings and ads quota has reset for the new monthly cycle. You can add new items or renew expired ones.",
+      link: "/subscription",
+      data: {
+        dealerSubscriptionId: subscription._id,
+        publicSubscriptionId: subscription.subId,
+        cycleNumber: subscription.cycleNumber,
+        totalCycles: subscription.totalCycles,
+        cycleEndDate: subscription.cycleEndDate,
+      },
+    });
+
+    rolledOver += 1;
+  }
+
+  return { scanned: subscriptions.length, rolledOver, skipped };
 };
 
 export const expireBusinessSubscriptionsJob = async () => {

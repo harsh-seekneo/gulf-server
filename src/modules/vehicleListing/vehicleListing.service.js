@@ -18,6 +18,7 @@ import {
   extractObjectIdFromSlug,
 } from "../../utils/seoSlug.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import { getDealerSubscriptionCycleEndDate } from "../dealerSubscription/dealerSubscription.utils.js";
 import Dealer from "../dealer/dealer.model.js";
 import DealerRating from "../dealer/dealerRating.model.js";
 import VehicleListing, {
@@ -73,6 +74,7 @@ const getCurrencyForListingCountry = (country) =>
 const VEHICLE_VIDEO_UPLOAD_FOLDER = "vehicle-listings/media/videos";
 const ALLOWED_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
 const MAX_VIDEO_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024;
+const MIN_REQUIRED_LISTING_PHOTOS = 6;
 
 const getFileExtension = (fileName = "") => {
   const extension = String(fileName).split(".").pop()?.toLowerCase();
@@ -1207,6 +1209,15 @@ const inferPromotionType = (name = "", explicitType = PROMOTION_TYPES.NONE) => {
 
 const isHomepageFeaturedPromotionType = (type) =>
   type === PROMOTION_TYPES.HOMEPAGE_FEATURED;
+
+const isBumpToTopPromotionType = (plan = {}) =>
+  inferPromotionType(plan.planNameSnapshot || plan.planName, plan.promotionTypeSnapshot || plan.promotionType) ===
+  PROMOTION_TYPES.BUMP_TO_TOP;
+
+const getListingPhotoCount = (listing) =>
+  (listing.media?.featuredImage ? 1 : 0) +
+  (Array.isArray(listing.media?.images) ? listing.media.images.length : 0) +
+  (Array.isArray(listing.media?.secondaryImages) ? listing.media.secondaryImages.length : 0);
 
 const emptyPromotionDetail = () => ({
   isActive: false,
@@ -3910,8 +3921,11 @@ export const getMyListingsService = async (userId, query) => {
             $project: {
               listingId: 1,
               listingSource: 1,
+              isBulkListing: 1,
               listingType: 1,
               condition: 1,
+              currentStep: 1,
+              subscriptionUsed: 1,
               source: 1,
               sourceName: 1,
               importSource: 1,
@@ -5320,6 +5334,106 @@ export const resubmitListingService = async (listingId, userId) => {
   }
 };
 
+export const renewDealerExpiredListingService = async (listingId, userId) => {
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    owner: userId,
+    isDeleted: false,
+    listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+    status: "EXPIRED",
+  });
+
+  if (!listing) {
+    throw ApiError(404, "Expired dealer listing not found");
+  }
+
+  const dealer = await Dealer.findOne({
+    user: userId,
+    status: "APPROVED",
+    isDeleted: { $ne: true },
+  }).select("_id subscription business.businessSubscriptionRef");
+
+  if (!dealer?.subscription || !dealer?.business?.businessSubscriptionRef) {
+    throw ApiError(400, "Active dealer package is required to renew this listing");
+  }
+
+  const dealerSubscription = await DealerSubscription.findOne({
+    _id: dealer.subscription,
+    dealer: dealer._id,
+    status: "ACTIVE",
+    $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
+  });
+
+  if (!dealerSubscription) {
+    throw ApiError(400, "Dealer package is not active");
+  }
+
+  const cycleEndDate = getDealerSubscriptionCycleEndDate(dealerSubscription);
+
+  if (!cycleEndDate || cycleEndDate <= new Date()) {
+    throw ApiError(400, "Current dealer package cycle has ended");
+  }
+
+  const subscription = await UserSubscription.findOne({
+    _id: dealer.business.businessSubscriptionRef,
+    user: userId,
+    dealer: dealer._id,
+    dealerSubscription: dealerSubscription._id,
+    subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+    category: "BULK_LISTING",
+    status: "ACTIVE",
+  });
+
+  if (!subscription) {
+    throw ApiError(400, "Dealer listing quota is not active");
+  }
+
+  const maxListings = subscription.activeListingCountSnapshot;
+  const pendingCount = await VehicleListing.countDocuments({
+    owner: userId,
+    dealer: dealer._id,
+    dealerSubscriptionUsed: dealerSubscription._id,
+    listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+    status: "PENDING_REVIEW",
+    isDeleted: false,
+  });
+
+  const hasQuota =
+    maxListings === null ||
+    maxListings === undefined ||
+    subscription.listingsUsed + pendingCount < maxListings;
+
+  if (!hasQuota) {
+    throw ApiError(403, "Your current dealer cycle has no remaining listing quota");
+  }
+
+  listing.dealer = dealer._id;
+  listing.subscriptionUsed = subscription._id;
+  listing.dealerSubscriptionUsed = dealerSubscription._id;
+  listing.expiresAt = cycleEndDate;
+  listing.status = "PENDING_REVIEW";
+  listing.isActive = true;
+  listing.submittedAt = new Date();
+  listing.currentStep = 11;
+  listing.rejectionReason = null;
+  listing.rejectionReasonCategory = null;
+  listing.resubmissionPaymentRequired = false;
+  syncListingPromotions(listing);
+
+  await listing.save();
+
+  await notifySafely(
+    () => sendListingSubmittedNotification({ listingId: listing._id }),
+    "notification:listings:dealer-cycle-renewed"
+  );
+
+  return VehicleListing.findById(listing._id)
+    .populate("category", "name parentCategory categoryImage vehicleFormType")
+    .populate("vehicleInfo.brand", "name brandLogo")
+    .populate("vehicleInfo.catalogModel", "name")
+    .populate("owner", "fullName email phone countryCode accountType dealerProfile");
+};
+
 /*
 |--------------------------------------------------------------------------
 | Delete a draft (before submission only)
@@ -5476,14 +5590,34 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
   const sourceContext = await getBulkListingSourceContext(userId, subscriptionId, subscription);
   const isExpired = subscription?.expiresAt && new Date(subscription.expiresAt) <= new Date();
 
-  const reservedCount = await VehicleListing.countDocuments({
-    owner: userId,
-    subscriptionUsed: subscriptionId,
-    isBulkListing: true,
-    listingSource: sourceContext.listingSource,
-    status: { $in: ["DRAFT", "PENDING_REVIEW"] },
-    isDeleted: false,
-  });
+  const [draftCount, pendingReviewCount, selectedBumpCount] = await Promise.all([
+    VehicleListing.countDocuments({
+      owner: userId,
+      subscriptionUsed: subscriptionId,
+      isBulkListing: true,
+      listingSource: sourceContext.listingSource,
+      status: "DRAFT",
+      isDeleted: false,
+    }),
+    VehicleListing.countDocuments({
+      owner: userId,
+      subscriptionUsed: subscriptionId,
+      isBulkListing: true,
+      listingSource: sourceContext.listingSource,
+      status: "PENDING_REVIEW",
+      isDeleted: false,
+    }),
+    VehicleListing.countDocuments({
+      owner: userId,
+      subscriptionUsed: subscriptionId,
+      isBulkListing: true,
+      listingSource: sourceContext.listingSource,
+      "bumpToTop.isActive": true,
+      status: { $in: ["DRAFT", "PENDING_REVIEW"] },
+      isDeleted: false,
+    }),
+  ]);
+  const reservedCount = draftCount + pendingReviewCount;
 
   const maxListings = subscription
     ? subscription.activeListingCountSnapshot
@@ -5506,8 +5640,10 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
     maxListings,
     planName,
     alreadyUsed,
-    draftCount: reservedCount,
+    draftCount,
+    pendingReviewCount,
     reservedCount,
+    selectedBumpCount,
     remaining,
     activatedAt: subscription?.activatedAt || null,
     expiresAt: subscription?.expiresAt || null,
@@ -5644,6 +5780,8 @@ export const getBulkSessionListingsService = async (userId, subscriptionId) => {
         dealerSubscriptionUsed: 1,
         currentStep: 1,
         subscriptionUsed: 1,
+        bumpToTop: 1,
+        promotions: 1,
         rejectionReason: 1,
         createdAt: 1,
         updatedAt: 1,
@@ -5657,11 +5795,97 @@ export const getBulkSessionListingsService = async (userId, subscriptionId) => {
     planName: quotaInfo.planName,
     alreadyUsed: quotaInfo.alreadyUsed,
     draftCount: quotaInfo.draftCount,
+    pendingReviewCount: quotaInfo.pendingReviewCount,
     reservedCount: quotaInfo.reservedCount,
+    selectedBumpCount: quotaInfo.selectedBumpCount,
     remaining: quotaInfo.remaining,
     activatedAt: quotaInfo.activatedAt,
     expiresAt: quotaInfo.expiresAt,
   };
+};
+
+const validateBulkDraftForSubmit = (draft) => {
+  if (!draft.vehicleInfo?.title) {
+    throw ApiError(
+      400,
+      `Draft listing #${draft.listingId} is missing a listing title. Please complete or delete it before submitting.`
+    );
+  }
+  if (!isListingPricingComplete(draft)) {
+    throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a price`);
+  }
+  if (!draft.media?.featuredImage) {
+    throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a featured image`);
+  }
+  if (getListingPhotoCount(draft) < MIN_REQUIRED_LISTING_PHOTOS) {
+    throw ApiError(
+      400,
+      `"${draft.vehicleInfo.title}" needs at least ${MIN_REQUIRED_LISTING_PHOTOS} photos`
+    );
+  }
+  if (!draft.location?.country) {
+    throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a location`);
+  }
+};
+
+const resolveBulkBumpAddOnSubscription = async ({ userId, subscription, session }) => {
+  const query = {
+    user: userId,
+    status: "ACTIVE",
+    isAddOn: true,
+    category: "BULK_LISTING",
+    promotionTypeSnapshot: PROMOTION_TYPES.BUMP_TO_TOP,
+  };
+
+  if (subscription.paymentIntent) {
+    query.paymentIntent = subscription.paymentIntent;
+  }
+
+  return UserSubscription.findOne(query).session(session);
+};
+
+const consumeBulkBumpSelections = async ({ userId, subscription, drafts, session }) => {
+  const selectedDrafts = drafts.filter((draft) => draft.bumpToTop?.isActive);
+
+  if (!selectedDrafts.length) {
+    return null;
+  }
+
+  const addOnSubscription = await resolveBulkBumpAddOnSubscription({
+    userId,
+    subscription,
+    session,
+  });
+
+  if (!addOnSubscription || !isBumpToTopPromotionType(addOnSubscription)) {
+    throw ApiError(400, "Bump to Top add-on is not active for this bulk package");
+  }
+
+  const maxUses = addOnSubscription.activeListingCountSnapshot;
+  const remaining =
+    maxUses === null || maxUses === undefined
+      ? selectedDrafts.length
+      : maxUses - addOnSubscription.listingsUsed;
+
+  if (remaining < selectedDrafts.length) {
+    throw ApiError(403, "This Bump to Top add-on has already been used on its allowed number of listings");
+  }
+
+  addOnSubscription.listingsUsed += selectedDrafts.length;
+  if (maxUses !== null && maxUses !== undefined && addOnSubscription.listingsUsed >= maxUses) {
+    addOnSubscription.status = "EXHAUSTED";
+  }
+  await addOnSubscription.save({ session });
+
+  selectedDrafts.forEach((draft) => {
+    draft.bumpToTop = {
+      isActive: true,
+      subscriptionId: addOnSubscription._id,
+      activatedAt: new Date(),
+    };
+  });
+
+  return addOnSubscription;
 };
 
 export const submitBulkSessionService = async (userId, subscriptionId) => {
@@ -5715,23 +5939,15 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
       );
     }
 
-    for (const draft of drafts) {
-      if (!draft.vehicleInfo?.title) {
-        throw ApiError(
-          400,
-          `Draft listing #${draft.listingId} is missing a listing title. Please complete or delete it before submitting.`
-        );
-      }
-      if (!isListingPricingComplete(draft)) {
-        throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a price`);
-      }
-      if (!draft.media?.featuredImage) {
-        throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a featured image`);
-      }
-      if (!draft.location?.country) {
-        throw ApiError(400, `"${draft.vehicleInfo.title}" is missing a location`);
-      }
+    drafts.forEach(validateBulkDraftForSubmit);
+    await consumeBulkBumpSelections({
+      userId,
+      subscription,
+      drafts,
+      session,
+    });
 
+    for (const draft of drafts) {
       draft.status = "PENDING_REVIEW";
       draft.subscriptionUsed = subscription._id;
       draft.listingSource = sourceContext.listingSource;
@@ -5754,7 +5970,11 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
     session.endSession();
   }
 };
-export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptionId) => {
+export const toggleBumpToTopService = async (
+  listingId,
+  userId,
+  { addOnSubscriptionId = null, addOnPlanId = null } = {}
+) => {
   const listing = await VehicleListing.findOne({
     _id: listingId,
     owner: userId,
@@ -5767,6 +5987,68 @@ export const toggleBumpToTopService = async (listingId, userId, addOnSubscriptio
 
   if (listing.bumpToTop?.isActive || listing.promotions?.isBumpedToTop) {
     listing.bumpToTop = { isActive: false, subscriptionId: null, activatedAt: null };
+    syncListingPromotions(listing);
+    await listing.save();
+    return listing;
+  }
+
+  if (listing.isBulkListing && listing.status === "DRAFT") {
+    let maxUses = 2;
+    let usedUses = 0;
+    let subscriptionForSelection = null;
+
+    if (addOnSubscriptionId) {
+      subscriptionForSelection = await UserSubscription.findOne({
+        _id: addOnSubscriptionId,
+        user: userId,
+        status: { $in: ["ACTIVE", "EXHAUSTED"] },
+        isAddOn: true,
+      });
+
+      if (!subscriptionForSelection || !isBumpToTopPromotionType(subscriptionForSelection)) {
+        throw ApiError(404, "Bump to Top add-on not found or not active");
+      }
+
+      maxUses = subscriptionForSelection.activeListingCountSnapshot;
+      usedUses = subscriptionForSelection.listingsUsed || 0;
+    } else {
+      const addOnPlan = await SubscriptionPlan.findOne({
+        _id: addOnPlanId,
+        category: "BULK_LISTING",
+        status: "ACTIVE",
+        isAddOn: true,
+      });
+
+      if (!addOnPlan || !isBumpToTopPromotionType(addOnPlan)) {
+        throw ApiError(404, "Bump to Top add-on not found or not active");
+      }
+
+      maxUses = addOnPlan.activeListingCount;
+    }
+
+    const selectedDraftCount = await VehicleListing.countDocuments({
+      _id: { $ne: listing._id },
+      owner: userId,
+      subscriptionUsed: listing.subscriptionUsed,
+      isBulkListing: true,
+      status: "DRAFT",
+      "bumpToTop.isActive": true,
+      isDeleted: false,
+    });
+    const hasQuota =
+      maxUses === null ||
+      maxUses === undefined ||
+      usedUses + selectedDraftCount < maxUses;
+
+    if (!hasQuota) {
+      throw ApiError(403, "This Bump to Top add-on has already been used on its allowed number of listings");
+    }
+
+    listing.bumpToTop = {
+      isActive: true,
+      subscriptionId: subscriptionForSelection?._id || null,
+      activatedAt: null,
+    };
     syncListingPromotions(listing);
     await listing.save();
     return listing;
@@ -5840,8 +6122,8 @@ export const submitSingleBulkListingService = async (listingId, userId) => {
     if (!isListingPricingComplete(listing)) {
       throw ApiError(400, "Price is required before submitting");
     }
-    if (!listing.media?.featuredImage) {
-      throw ApiError(400, "Featured image is required before submitting");
+    if (getListingPhotoCount(listing) < MIN_REQUIRED_LISTING_PHOTOS) {
+      throw ApiError(400, `At least ${MIN_REQUIRED_LISTING_PHOTOS} photos are required before submitting`);
     }
     if (!listing.location?.country) {
       throw ApiError(400, "Location is required before submitting");

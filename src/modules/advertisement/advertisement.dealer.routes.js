@@ -14,6 +14,7 @@ import {
   endUserAdvertisement,
   getDealerAdvertisementById,
   getDealerAdvertisementSummary,
+  renewDealerCycleAdvertisement,
   saveAdvertisementDraft,
   submitAdvertisementDraft,
 } from "./advertisement.controller.js";
@@ -71,6 +72,12 @@ router.patch(
   "/:advertisementId/end",
   validateRequest(advertisementIdParamSchema, "params"),
   endUserAdvertisement,
+);
+
+router.post(
+  "/:advertisementId/renew-dealer-cycle",
+  validateRequest(advertisementIdParamSchema, "params"),
+  renewDealerCycleAdvertisement,
 );
 
 export default router;

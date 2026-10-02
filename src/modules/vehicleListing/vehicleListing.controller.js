@@ -21,6 +21,7 @@ import {
   saveAsDraftService,
   submitListingService,
   resubmitListingService,
+  renewDealerExpiredListingService,
   deleteDraftListingService,
   toggleListingActiveService,
   createBulkDraftListingService,
@@ -118,6 +119,20 @@ export const ratePublicDealer = asyncHandler(async (req, res) => {
   });
 
   return ApiResponse(res, 201, result, "Dealer rating saved successfully");
+});
+
+export const renewDealerExpiredListing = asyncHandler(async (req, res) => {
+  const listing = await renewDealerExpiredListingService(
+    req.validated.params.listingId,
+    req.user._id,
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    listing,
+    "Listing sent for renewal review"
+  );
 });
 
 export const createDraftListing = asyncHandler(async (req, res) => {
@@ -336,9 +351,12 @@ export const submitBulkSession = asyncHandler(async (req, res) => {
 export const toggleBumpToTop = asyncHandler(async (req, res) => {
   const userId = req.user._id;
   const { listingId } = req.validated.params;
-  const { addOnSubscriptionId } = req.validated.body;
+  const { addOnSubscriptionId, addOnPlanId } = req.validated.body;
 
-  const listing = await toggleBumpToTopService(listingId, userId, addOnSubscriptionId);
+  const listing = await toggleBumpToTopService(listingId, userId, {
+    addOnSubscriptionId,
+    addOnPlanId,
+  });
 
   return ApiResponse(
     res,

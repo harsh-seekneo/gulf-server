@@ -24,6 +24,7 @@ import {
 import {
   addOfferDays,
   getOfferDays,
+  initializeDealerSubscriptionCycle,
 } from "../dealerSubscription/dealerSubscription.utils.js";
 import { getNormalizedAdminCountry } from "../../utils/adminCountryFilter.js";
 import * as userDealerService from "../dealer/dealer.service.js";
@@ -307,6 +308,7 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
   subscription.activatedAt = activationWindow.startDate;
   subscription.launchOfferApplied = activationWindow.launchOfferApplied;
   subscription.status = "ACTIVE";
+  initializeDealerSubscriptionCycle(subscription);
 
   await subscription.save();
 
@@ -340,6 +342,7 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
         activationWindow.endDate
       );
       businessListingSubscription.status = "ACTIVE";
+      businessListingSubscription.listingsUsed = 0;
       await businessListingSubscription.save();
     }
   }

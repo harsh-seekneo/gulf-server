@@ -32,6 +32,7 @@ import {
   getNormalizedAdminCountry,
 } from "../../utils/adminCountryFilter.js";
 import { assertPlanCountryActiveForUser } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
+import { getDealerSubscriptionCycleEndDate } from "../dealerSubscription/dealerSubscription.utils.js";
 
 const COUNTRY_CURRENCY_MAP = {
   Bahrain: "BHD",
@@ -237,6 +238,25 @@ const getListingDurationDays = (listing) => {
   return Number.isFinite(durationDays) && durationDays > 0
     ? durationDays
     : null;
+};
+
+const getDealerBusinessListingExpiry = async (listing) => {
+  if (
+    listing.listingSource !== LISTING_SOURCES.DEALER_BUSINESS ||
+    !listing.dealerSubscriptionUsed
+  ) {
+    return null;
+  }
+
+  const subscription = await DealerSubscription.findById(
+    listing.dealerSubscriptionUsed,
+  ).select("cycleEndDate endDate startDate cycleNumber durationDaysSnapshot launchOfferApplied launchOfferFreeMonthsSnapshot status");
+
+  if (!subscription || subscription.status !== "ACTIVE") {
+    return null;
+  }
+
+  return getDealerSubscriptionCycleEndDate(subscription);
 };
 
 export const searchListingBehalfDealersService = async ({ query = {} }) => {
@@ -683,12 +703,14 @@ export const approveListingService = async (listingId, adminId) => {
   listing.status = "PUBLISHED";
   
   listing.publishedAt = approvedAt;
+  const dealerCycleExpiry = await getDealerBusinessListingExpiry(listing);
   const durationDays = getListingDurationDays(listing);
-  listing.expiresAt = durationDays
-    ? new Date(
-        listing.publishedAt.getTime() + durationDays * 24 * 60 * 60 * 1000
-      )
-    : listing.expiresAt;
+  listing.expiresAt = dealerCycleExpiry ||
+    (durationDays
+      ? new Date(
+          listing.publishedAt.getTime() + durationDays * 24 * 60 * 60 * 1000
+        )
+      : listing.expiresAt);
   listing.reviewedBy = adminId;
   listing.reviewedAt = approvedAt;
   listing.rejectionReason = null;

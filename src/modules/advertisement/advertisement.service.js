@@ -9,6 +9,7 @@ import {
 } from "../advertisementPromotion/advertisementPromotion.service.js";
 import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
+import { getDealerSubscriptionCycleEndDate } from "../dealerSubscription/dealerSubscription.utils.js";
 import User from "../user/user.model.js";
 import Admin from "../admin/admin.model.js";
 import {
@@ -918,7 +919,7 @@ const getAdvertisementEndDateForApproval = async (advertisement) => {
 
   const dealerSubscription = await DealerSubscription.findById(
     advertisement.dealerSubscription,
-  ).select("endDate status");
+  ).select("cycleEndDate endDate startDate cycleNumber durationDaysSnapshot launchOfferApplied launchOfferFreeMonthsSnapshot status");
 
   if (!dealerSubscription) {
     throw ApiError(400, "Dealer subscription is no longer available for this advertisement");
@@ -928,15 +929,17 @@ const getAdvertisementEndDateForApproval = async (advertisement) => {
     throw ApiError(400, "Dealer subscription is not active for this advertisement");
   }
 
-  if (!dealerSubscription.endDate) {
+  const cycleEndDate = getDealerSubscriptionCycleEndDate(dealerSubscription);
+
+  if (!cycleEndDate && !dealerSubscription.endDate) {
     return durationEndDate;
   }
 
-  if (dealerSubscription.endDate <= advertisement.startsAt) {
+  if ((cycleEndDate || dealerSubscription.endDate) <= advertisement.startsAt) {
     throw ApiError(400, "Dealer subscription has expired for this advertisement");
   }
 
-  return dealerSubscription.endDate;
+  return cycleEndDate || dealerSubscription.endDate;
 };
 
 const deleteCreativeFiles = async (creatives, devices = ["desktop", "tablet", "mobile"]) => {
@@ -2215,6 +2218,102 @@ export const endUserAdvertisementService = async ({
       advertisement,
     });
   }
+
+  return attachCategoryLabel(advertisement.toObject());
+};
+
+export const renewDealerCycleAdvertisementService = async ({
+  advertisementId,
+  userId,
+}) => {
+  const advertisement = await Advertisement.findOne({
+    _id: advertisementId,
+    createdByUser: userId,
+    paymentMethod: "DEALER_PLAN",
+    status: "EXPIRED",
+    isDeleted: false,
+  });
+
+  if (!advertisement) {
+    throw ApiError(404, "Expired dealer advertisement not found");
+  }
+
+  const dealer = await Dealer.findOne({
+    user: userId,
+    status: "APPROVED",
+    isDeleted: { $ne: true },
+  }).select("_id subscription");
+
+  if (!dealer?.subscription) {
+    throw ApiError(400, "Active dealer package is required to renew this advertisement");
+  }
+
+  const dealerSubscription = await DealerSubscription.findOne({
+    _id: dealer.subscription,
+    dealer: dealer._id,
+    status: "ACTIVE",
+    $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
+  });
+
+  if (!dealerSubscription) {
+    throw ApiError(400, "Dealer package is not active");
+  }
+
+  const cycleEndDate = getDealerSubscriptionCycleEndDate(dealerSubscription);
+
+  if (!cycleEndDate || cycleEndDate <= new Date()) {
+    throw ApiError(400, "Current dealer package cycle has ended");
+  }
+
+  const benefitConfig = PLAN_BENEFIT_BY_AD_CATEGORY[advertisement.category];
+
+  if (!benefitConfig) {
+    throw ApiError(400, "This advertisement type is not included in dealer package benefits");
+  }
+
+  const includedQuantity = Number(
+    dealerSubscription[benefitConfig.field] || 0,
+  );
+
+  if (includedQuantity <= 0) {
+    throw ApiError(403, "Your dealer package does not include this advertisement slot");
+  }
+
+  const usedQuantity = await Advertisement.countDocuments({
+    createdByUser: userId,
+    dealerSubscription: dealerSubscription._id,
+    planBenefitType: benefitConfig.type,
+    paymentMethod: "DEALER_PLAN",
+    paymentStatus: "PAID",
+    isDeleted: false,
+    status: { $in: ["PENDING", "APPROVED", "ACTIVE"] },
+  });
+
+  if (usedQuantity >= includedQuantity) {
+    throw ApiError(403, "Your current dealer cycle has no remaining advertisement quota");
+  }
+
+  advertisement.dealerSubscription = dealerSubscription._id;
+  advertisement.planBenefitType = benefitConfig.type;
+  advertisement.paymentStatus = "PAID";
+  advertisement.paymentReference = `DEALER_PLAN-${dealerSubscription.subId}`;
+  advertisement.status = "PENDING";
+  advertisement.startsAt = null;
+  advertisement.endsAt = cycleEndDate;
+  advertisement.reviewedAt = null;
+  advertisement.reviewedByAdmin = null;
+  advertisement.rejectionReason = null;
+  advertisement.rejectionRemark = null;
+
+  await advertisement.save();
+
+  await notifySafely(
+    () => sendAdvertisementStatusNotification({
+      advertisementId: advertisement._id,
+      status: "PENDING",
+    }),
+    "notification:advertisements:dealer-cycle-renewed",
+  );
 
   return attachCategoryLabel(advertisement.toObject());
 };

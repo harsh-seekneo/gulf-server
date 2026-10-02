@@ -19,6 +19,7 @@ import {
   incrementAdvertisementViewService,
   rejectAdvertisementService,
   endUserAdvertisementService,
+  renewDealerCycleAdvertisementService,
   renewAdvertisementService,
   saveAdvertisementDraftService,
   searchAdvertisementBehalfDealersService,
@@ -485,6 +486,20 @@ export const endUserAdvertisement = asyncHandler(async (req, res) => {
     200,
     advertisement,
     "Advertisement ended successfully",
+  );
+});
+
+export const renewDealerCycleAdvertisement = asyncHandler(async (req, res) => {
+  const advertisement = await renewDealerCycleAdvertisementService({
+    advertisementId: req.validated.params.advertisementId,
+    userId: req.auth?.userId,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    advertisement,
+    "Advertisement sent for renewal review",
   );
 });
 

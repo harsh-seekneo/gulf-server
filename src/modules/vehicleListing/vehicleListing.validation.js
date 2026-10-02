@@ -527,9 +527,8 @@ export const createBulkDraftSchema = Joi.object({
 });
 
 export const toggleBumpToTopSchema = Joi.object({
-  addOnSubscriptionId: objectId.required().messages({
-    "any.required": "Add-on subscription is required",
-  }),
+  addOnSubscriptionId: objectId.optional().allow(null, ""),
+  addOnPlanId: objectId.optional().allow(null, ""),
 });
 
 const videoMimeType = Joi.string()

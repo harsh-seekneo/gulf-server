@@ -56,6 +56,7 @@ import {
   saveAsDraft,
   submitListing,
   resubmitListing,
+  renewDealerExpiredListing,
   deleteDraftListing,
   toggleListingActive,
   createBulkDraftListing,
@@ -212,6 +213,12 @@ router.post(
   "/:listingId/resubmit",
   validateRequest(vehicleListingIdParamSchema, "params"),
   resubmitListing
+);
+
+router.post(
+  "/:listingId/renew-dealer-cycle",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  renewDealerExpiredListing
 );
 
 router.post(

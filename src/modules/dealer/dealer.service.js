@@ -38,6 +38,7 @@ import {
   addOfferDays,
   buildDealerSubscriptionDisplayMeta,
   getOfferDays,
+  initializeDealerSubscriptionCycle,
 } from "../dealerSubscription/dealerSubscription.utils.js";
 import {
   assertPlanCountryActiveForUser,
@@ -207,6 +208,7 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
   subscription.activatedAt = activationWindow.startDate;
   subscription.launchOfferApplied = activationWindow.launchOfferApplied;
   subscription.status = "ACTIVE";
+  initializeDealerSubscriptionCycle(subscription);
 
   await subscription.save();
 
@@ -240,6 +242,7 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
         activationWindow.endDate
       );
       businessListingSubscription.status = "ACTIVE";
+      businessListingSubscription.listingsUsed = 0;
       await businessListingSubscription.save();
     }
   }
@@ -1350,6 +1353,9 @@ export const processPayment = async (
       featuresSnapshot: planDoc.features,
       pricePaid: dealer.selectedPlan.amount,
       paymentReference: `DEALER-${subscription.subId}`,
+      activatedAt: subscription.cycleStartDate || subscription.startDate,
+      expiresAt: subscription.endDate,
+      validityDaysSnapshot: diffDays(subscription.startDate, subscription.endDate),
       status: "ACTIVE",
     });
     dealer.business.businessSubscriptionRef = newBusinessSubscription._id;

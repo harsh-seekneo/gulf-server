@@ -4,6 +4,7 @@ import {
 } from "./advertisementExpiryNotification.job.js";
 import {
   expireBusinessSubscriptionsJob,
+  rolloverBusinessSubscriptionCyclesJob,
   sendBusinessSubscriptionExpiryRemindersJob,
 } from "./businessSubscriptionExpiryNotification.job.js";
 import {
@@ -23,6 +24,7 @@ const notificationJobs = [
     "business-subscription-expiry-reminders",
     sendBusinessSubscriptionExpiryRemindersJob,
   ],
+  ["rollover-business-subscription-cycles", rolloverBusinessSubscriptionCyclesJob],
   ["expire-business-subscriptions", expireBusinessSubscriptionsJob],
 ];
 

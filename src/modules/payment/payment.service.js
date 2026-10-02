@@ -42,7 +42,9 @@ import {
 } from "../notifications/notification.service.js";
 import {
   addOfferDays,
+  getDealerSubscriptionCycleEndDate,
   getOfferDays,
+  initializeDealerSubscriptionCycle,
 } from "../dealerSubscription/dealerSubscription.utils.js";
 import { assertPlanCountryActiveForUser } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
@@ -64,6 +66,7 @@ const PLAN_AD_BENEFIT_TYPES = {
   SMALL_ADVERTISEMENT_SPACE: "SMALL_ADS_SPACE",
 };
 const RENEWABLE_DEALER_SUBSCRIPTION_STATUSES = ["ACTIVE", "EXPIRED"];
+const MIN_REQUIRED_LISTING_PHOTOS = 6;
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(3));
 
@@ -415,6 +418,191 @@ const attachBulkDraftsToSubscription = async ({
     },
     { session },
   );
+};
+
+const getBulkListingPhotoCount = (listing) =>
+  (listing.media?.featuredImage ? 1 : 0) +
+  (Array.isArray(listing.media?.images) ? listing.media.images.length : 0) +
+  (Array.isArray(listing.media?.secondaryImages) ? listing.media.secondaryImages.length : 0);
+
+const isBulkListingPricingComplete = (listing) => {
+  if (listing.listingType === "RENT") {
+    const rental = listing.pricing?.rentalPrices || {};
+    return Boolean(rental.daily || rental.weekly || rental.monthly);
+  }
+
+  return Boolean(listing.pricing?.price);
+};
+
+const validatePaidBulkDraftForSubmit = (listing) => {
+  if (!listing.vehicleInfo?.title) {
+    throw ApiError(400, `Draft listing #${listing.listingId} is missing a listing title`);
+  }
+  if (!isBulkListingPricingComplete(listing)) {
+    throw ApiError(400, `"${listing.vehicleInfo.title}" is missing a price`);
+  }
+  if (!listing.media?.featuredImage) {
+    throw ApiError(400, `"${listing.vehicleInfo.title}" is missing a featured image`);
+  }
+  if (getBulkListingPhotoCount(listing) < MIN_REQUIRED_LISTING_PHOTOS) {
+    throw ApiError(
+      400,
+      `"${listing.vehicleInfo.title}" needs at least ${MIN_REQUIRED_LISTING_PHOTOS} photos`
+    );
+  }
+  if (!listing.location?.country) {
+    throw ApiError(400, `"${listing.vehicleInfo.title}" is missing a location`);
+  }
+};
+
+const assertBulkDraftsReadyForPurchase = async ({
+  userId,
+  plan,
+  addOnPlanIds = [],
+  draftListingIds = [],
+}) => {
+  const normalizedDraftIds = normalizeObjectIdStrings(draftListingIds);
+
+  if (!normalizedDraftIds.length || plan.category !== "BULK_LISTING" || plan.isAddOn) {
+    return;
+  }
+
+  const drafts = await VehicleListing.find({
+    _id: { $in: normalizedDraftIds },
+    owner: userId,
+    subscriptionUsed: plan._id,
+    isBulkListing: true,
+    status: "DRAFT",
+    isDeleted: false,
+  });
+
+  if (drafts.length !== normalizedDraftIds.length) {
+    throw ApiError(400, "One or more bulk draft listings are no longer available");
+  }
+
+  drafts.forEach(validatePaidBulkDraftForSubmit);
+
+  const selectedBumpCount = drafts.filter((draft) => draft.bumpToTop?.isActive).length;
+  if (!selectedBumpCount) {
+    return;
+  }
+
+  const bumpAddOnPlan = await SubscriptionPlan.findOne({
+    _id: { $in: normalizeObjectIdStrings(addOnPlanIds) },
+    category: "BULK_LISTING",
+    status: "ACTIVE",
+    isAddOn: true,
+    promotionType: "BUMP_TO_TOP",
+  });
+
+  if (!bumpAddOnPlan) {
+    throw ApiError(400, "Bump to Top add-on is required for selected bulk listings");
+  }
+
+  const bumpLimit = bumpAddOnPlan.activeListingCount;
+  if (bumpLimit !== null && bumpLimit !== undefined && selectedBumpCount > bumpLimit) {
+    throw ApiError(403, "Bump to Top can be applied to the allowed number of vehicles only");
+  }
+};
+
+const applyBulkPromotionSnapshot = (listing) => {
+  const bumpActive = Boolean(listing.bumpToTop?.isActive);
+  listing.promotions = {
+    ...(listing.promotions || {}),
+    isBumpedToTop: bumpActive,
+    bumpToTop: bumpActive
+      ? {
+          isActive: true,
+          source: "ADD_ON",
+          planId: null,
+          subscriptionId: listing.bumpToTop?.subscriptionId || null,
+          activatedAt: listing.bumpToTop?.activatedAt || listing.submittedAt || new Date(),
+          expiresAt: null,
+        }
+      : {
+          isActive: false,
+          source: "",
+          planId: null,
+          subscriptionId: null,
+          activatedAt: null,
+          expiresAt: null,
+        },
+  };
+};
+
+const submitPaidBulkDraftsForReview = async ({
+  userId,
+  subscription,
+  addOnSubscriptions = [],
+  draftListingIds = [],
+  session,
+}) => {
+  const normalizedDraftIds = normalizeObjectIdStrings(draftListingIds);
+
+  if (!normalizedDraftIds.length) {
+    return { submittedCount: 0 };
+  }
+
+  const drafts = await VehicleListing.find({
+    _id: { $in: normalizedDraftIds },
+    owner: userId,
+    subscriptionUsed: subscription._id,
+    isBulkListing: true,
+    status: "DRAFT",
+    isDeleted: false,
+  }).session(session);
+
+  if (!drafts.length) {
+    return { submittedCount: 0 };
+  }
+
+  drafts.forEach(validatePaidBulkDraftForSubmit);
+
+  const selectedBumpDrafts = drafts.filter((draft) => draft.bumpToTop?.isActive);
+  if (selectedBumpDrafts.length) {
+    const bumpAddOn = addOnSubscriptions.find((subscriptionDoc) =>
+      isBumpToTopAddOn(subscriptionDoc)
+    );
+
+    if (!bumpAddOn) {
+      throw ApiError(400, "Bump to Top add-on is not active for this bulk package");
+    }
+
+    const maxUses = bumpAddOn.activeListingCountSnapshot;
+    const remaining =
+      maxUses === null || maxUses === undefined
+        ? selectedBumpDrafts.length
+        : maxUses - bumpAddOn.listingsUsed;
+
+    if (remaining < selectedBumpDrafts.length) {
+      throw ApiError(403, "This Bump to Top add-on has already been used on its allowed number of listings");
+    }
+
+    bumpAddOn.listingsUsed += selectedBumpDrafts.length;
+    if (maxUses !== null && maxUses !== undefined && bumpAddOn.listingsUsed >= maxUses) {
+      bumpAddOn.status = "EXHAUSTED";
+    }
+    await bumpAddOn.save({ session });
+
+    selectedBumpDrafts.forEach((draft) => {
+      draft.bumpToTop = {
+        isActive: true,
+        subscriptionId: bumpAddOn._id,
+        activatedAt: new Date(),
+      };
+    });
+  }
+
+  for (const draft of drafts) {
+    draft.status = "PENDING_REVIEW";
+    draft.subscriptionUsed = subscription._id;
+    draft.submittedAt = new Date();
+    draft.currentStep = 11;
+    applyBulkPromotionSnapshot(draft);
+    await draft.save({ session });
+  }
+
+  return { submittedCount: drafts.length };
 };
 
 const buildListingPlanPurchasePayload = ({
@@ -1284,7 +1472,23 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
     if (alreadyFinalized) {
       const existing = await UserSubscription.findOne({
         paymentIntent: lockedIntent._id,
+        isAddOn: { $ne: true },
       }).session(session);
+
+      if (existing && lockedIntent.metadata?.category === "BULK_LISTING") {
+        const addOnSubscriptions = await UserSubscription.find({
+          paymentIntent: lockedIntent._id,
+          isAddOn: true,
+        }).session(session);
+
+        await submitPaidBulkDraftsForReview({
+          userId: lockedIntent.user,
+          subscription: existing,
+          addOnSubscriptions,
+          draftListingIds: lockedIntent.metadata?.bulkDraftListingIds,
+          session,
+        });
+      }
 
       await session.commitTransaction();
       return { paymentIntent: lockedIntent, subscription: existing };
@@ -1394,8 +1598,9 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
       session,
     });
 
+    let addOnSubscriptions = [];
     if (resolvedBundledAddOnPlans.length) {
-      await UserSubscription.create(
+      addOnSubscriptions = await UserSubscription.create(
         resolvedBundledAddOnPlans.map((addOnPlan) =>
           buildUserSubscriptionPayload({
             userId: lockedIntent.user,
@@ -1408,6 +1613,14 @@ const finalizeUserSubscriptionPayment = async ({ paymentIntent, charge = null })
         { session },
       );
     }
+
+    await submitPaidBulkDraftsForReview({
+      userId: lockedIntent.user,
+      subscription,
+      addOnSubscriptions,
+      draftListingIds: lockedIntent.metadata?.bulkDraftListingIds,
+      session,
+    });
 
     if (walletPayment?.transaction) {
       walletPayment.transaction.referenceId = subscription._id;
@@ -1691,6 +1904,8 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
       ],
       { session },
     );
+    initializeDealerSubscriptionCycle(subscription);
+    await subscription.save({ session });
 
     const addOnSubscriptions = selectedDealerAddOns.length
       ? await DealerSubscription.create(
@@ -1734,6 +1949,11 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           { session },
         )
       : [];
+
+    for (const addOnSubscription of addOnSubscriptions) {
+      initializeDealerSubscriptionCycle(addOnSubscription);
+      await addOnSubscription.save({ session });
+    }
 
     if (walletPayment?.transaction) {
       walletPayment.transaction.referenceId = subscription._id;
@@ -1788,6 +2008,8 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
     }
 
     if (isExpiredRenewal && newBusinessSubscription) {
+      const renewalCycleEndDate =
+        getDealerSubscriptionCycleEndDate(subscription) || activationWindow.endDate;
       currentActiveSubscription.status = "EXPIRED";
       await currentActiveSubscription.save({ session });
 
@@ -1817,7 +2039,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
             $set: {
               subscriptionUsed: newBusinessSubscription._id,
               dealerSubscriptionUsed: subscription._id,
-              expiresAt: activationWindow.endDate,
+              expiresAt: renewalCycleEndDate,
               status: "PUBLISHED",
               isActive: true,
             },
@@ -1838,7 +2060,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
         {
           $set: {
             dealerSubscription: subscription._id,
-            endsAt: activationWindow.endDate,
+            endsAt: renewalCycleEndDate,
             status: "ACTIVE",
           },
         },
@@ -2594,6 +2816,13 @@ export const initiateUserSubscriptionPaymentService = async ({
 
   const resolvedPlan = await assertUserCanPurchasePlan({ userId, plan });
 
+  await assertBulkDraftsReadyForPurchase({
+    userId,
+    plan: resolvedPlan,
+    addOnPlanIds,
+    draftListingIds: bulkDraftListingIds,
+  });
+
   const corePrice = roundMoney(getPlanPriceSnapshot(resolvedPlan).finalPrice);
   const user = await User.findById(userId).select("fullName name email phone countryCode countryIso");
 
@@ -2642,6 +2871,14 @@ export const initiateUserSubscriptionPaymentService = async ({
         userId,
         planId: resolvedPlan._id,
         subscriptionId: subscription._id,
+        draftListingIds: bulkDraftListingIds,
+        session,
+      });
+
+      await submitPaidBulkDraftsForReview({
+        userId,
+        subscription,
+        addOnSubscriptions: [],
         draftListingIds: bulkDraftListingIds,
         session,
       });

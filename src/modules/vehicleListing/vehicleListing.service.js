@@ -5753,6 +5753,59 @@ const getBulkListingSourceContext = async (userId, subscriptionId, subscription 
   };
 };
 
+const getBulkBumpAddOnUsage = async ({ userId, subscription, subscriptionId, listingSource }) => {
+  const addOnQuery = {
+    user: userId,
+    category: "BULK_LISTING",
+    isAddOn: true,
+    status: { $in: ["ACTIVE", "EXHAUSTED"] },
+    $or: [
+      { promotionTypeSnapshot: PROMOTION_TYPES.BUMP_TO_TOP },
+      { planNameSnapshot: bumpAddOnRegex },
+    ],
+  };
+
+  if (subscription?.paymentIntent) {
+    addOnQuery.paymentIntent = subscription.paymentIntent;
+  }
+
+  const [addOnSubscription, selectedDraftCount] = await Promise.all([
+    subscription
+      ? UserSubscription.findOne(addOnQuery)
+          .sort({ purchasedAt: -1 })
+          .select("_id status activeListingCountSnapshot listingsUsed planNameSnapshot promotionTypeSnapshot")
+          .lean()
+      : null,
+    VehicleListing.countDocuments({
+      owner: userId,
+      subscriptionUsed: subscriptionId,
+      isBulkListing: true,
+      listingSource,
+      "bumpToTop.isActive": true,
+      status: "DRAFT",
+      isDeleted: false,
+    }),
+  ]);
+
+  const limit = addOnSubscription?.activeListingCountSnapshot ?? null;
+  const used = addOnSubscription?.listingsUsed || 0;
+  const selected = selectedDraftCount || 0;
+  const totalChosen = used + selected;
+
+  return {
+    subscriptionId: addOnSubscription?._id || null,
+    status: addOnSubscription?.status || null,
+    limit,
+    used,
+    selected,
+    totalChosen,
+    remaining:
+      limit === null || limit === undefined
+        ? null
+        : Math.max(limit - totalChosen, 0),
+  };
+};
+
 const getBulkQuotaInfo = async (userId, subscriptionId) => {
   let subscription = await UserSubscription.findOne({
     _id: subscriptionId,
@@ -5777,7 +5830,7 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
   const sourceContext = await getBulkListingSourceContext(userId, subscriptionId, subscription);
   const isExpired = subscription?.expiresAt && new Date(subscription.expiresAt) <= new Date();
 
-  const [draftCount, pendingReviewCount, selectedBumpCount] = await Promise.all([
+  const [draftCount, pendingReviewCount, selectedBumpCount, bumpToTopUsage] = await Promise.all([
     VehicleListing.countDocuments({
       owner: userId,
       subscriptionUsed: subscriptionId,
@@ -5802,6 +5855,12 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
       "bumpToTop.isActive": true,
       status: { $in: ["DRAFT", "PENDING_REVIEW"] },
       isDeleted: false,
+    }),
+    getBulkBumpAddOnUsage({
+      userId,
+      subscription,
+      subscriptionId,
+      listingSource: sourceContext.listingSource,
     }),
   ]);
   const reservedCount = draftCount + pendingReviewCount;

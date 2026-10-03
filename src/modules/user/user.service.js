@@ -734,7 +734,7 @@ export const getUsersService = async (query = {}) => {
 };
 
 const getDeletedAccountPaymentSummary = async (userId) => {
-  const [summary] = await PaymentIntent.aggregate([
+  const summaryByCurrency = await PaymentIntent.aggregate([
     {
       $match: {
         user: new mongoose.Types.ObjectId(userId),
@@ -743,7 +743,7 @@ const getDeletedAccountPaymentSummary = async (userId) => {
     },
     {
       $group: {
-        _id: null,
+        _id: "$currency",
         totalPaid: { $sum: "$amount" },
         walletAmount: { $sum: "$walletAmount" },
         onlineAmount: { $sum: "$onlineAmount" },
@@ -757,15 +757,41 @@ const getDeletedAccountPaymentSummary = async (userId) => {
         walletAmount: { $round: ["$walletAmount", 3] },
         onlineAmount: { $round: ["$onlineAmount", 3] },
         paymentCount: 1,
+        currency: "$_id",
       },
     },
+    { $sort: { currency: 1 } },
   ]);
 
+  const totals = summaryByCurrency.reduce(
+    (result, item) => ({
+      totalPaid: Number((result.totalPaid + Number(item.totalPaid || 0)).toFixed(3)),
+      walletAmount: Number((result.walletAmount + Number(item.walletAmount || 0)).toFixed(3)),
+      onlineAmount: Number((result.onlineAmount + Number(item.onlineAmount || 0)).toFixed(3)),
+      paymentCount: result.paymentCount + Number(item.paymentCount || 0),
+    }),
+    {
+      totalPaid: 0,
+      walletAmount: 0,
+      onlineAmount: 0,
+      paymentCount: 0,
+    },
+  );
+
+  const currencies = summaryByCurrency
+    .map((item) => String(item.currency || "").trim().toUpperCase())
+    .filter(Boolean);
+
   return {
-    totalPaid: summary?.totalPaid || 0,
-    walletAmount: summary?.walletAmount || 0,
-    onlineAmount: summary?.onlineAmount || 0,
-    paymentCount: summary?.paymentCount || 0,
+    ...totals,
+    currency: currencies.length === 1 ? currencies[0] : "",
+    byCurrency: summaryByCurrency.map((item) => ({
+      currency: String(item.currency || "").trim().toUpperCase(),
+      totalPaid: item.totalPaid || 0,
+      walletAmount: item.walletAmount || 0,
+      onlineAmount: item.onlineAmount || 0,
+      paymentCount: item.paymentCount || 0,
+    })),
   };
 };
 

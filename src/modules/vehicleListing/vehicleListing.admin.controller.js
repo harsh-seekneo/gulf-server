@@ -1,8 +1,7 @@
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
-import { createListingByAdminService } from "./vehicleListing.admin.service.js";
-
 import {
+  createListingByAdminService,
   getReportOverviewService,
   getListingReportsService,
   getListingOverviewService,
@@ -14,8 +13,15 @@ import {
   approveListingService,
   rejectListingService,
   toggleListingBlockService,
+  startAdminListingMediaDirectUploadService,
   updateListingReportStatusService,
 } from "./vehicleListing.admin.service.js";
+
+export const startAdminListingMediaDirectUpload = asyncHandler(async (req, res) => {
+  const upload = await startAdminListingMediaDirectUploadService(req.validated.body);
+
+  return ApiResponse(res, 201, upload, "Media upload URL generated successfully");
+});
 
 export const getReportOverview = asyncHandler(async (req, res) => {
   const overview = await getReportOverviewService(req.validated.query);
@@ -117,12 +123,15 @@ export const toggleListingBlock = asyncHandler(async (req, res) => {
 export const createListingByAdmin = asyncHandler(async (req, res) => {
   const adminId = req.admin._id;
 
+  const directMedia = req.validated.body.media || {};
   const media = {
-    featuredImage: req.uploadedFeaturedImage || null,
-    images: req.uploadedImages || [],
-    secondaryImages: req.uploadedSecondaryImages || [],
-    video: req.uploadedVideo || null,
-    brochure: req.uploadedBrochure || null,
+    featuredImage: req.uploadedFeaturedImage || directMedia.featuredImage || null,
+    images: req.uploadedImages?.length ? req.uploadedImages : directMedia.images || [],
+    secondaryImages: req.uploadedSecondaryImages?.length
+      ? req.uploadedSecondaryImages
+      : directMedia.secondaryImages || [],
+    video: req.uploadedVideo || directMedia.video || null,
+    brochure: req.uploadedBrochure || directMedia.brochure || null,
   };
 
   const listing = await createListingByAdminService(adminId, {

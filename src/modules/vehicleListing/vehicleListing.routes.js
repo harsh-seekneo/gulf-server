@@ -31,6 +31,7 @@ import {
   homeCategoryTypeCountsQuerySchema,
   createBulkDraftSchema,
   toggleBumpToTopSchema,
+  brochureDirectUploadStartSchema,
   imageDirectUploadCompleteSchema,
   imageDirectUploadStartSchema,
   videoMultipartAbortSchema,
@@ -68,6 +69,7 @@ import {
   toggleListingSold,
   submitSingleBulkListing,
   startListingImageDirectUpload,
+  startListingBrochureDirectUpload,
   completeListingImageDirectUpload,
   startListingVideoMultipartUpload,
   getListingVideoMultipartPartUrl,
@@ -254,6 +256,13 @@ router.post(
   validateRequest(vehicleListingIdParamSchema, "params"),
   validateRequest(imageDirectUploadStartSchema, "body"),
   startListingImageDirectUpload
+);
+
+router.post(
+  "/:listingId/brochure/direct/start",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(brochureDirectUploadStartSchema, "body"),
+  startListingBrochureDirectUpload
 );
 
 router.post(

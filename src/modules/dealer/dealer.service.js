@@ -54,6 +54,8 @@ const DEALER_TOUR_VIDEO_PART_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TOUR_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
 const RENEWAL_LISTING_STATUSES = ["PUBLISHED", "PENDING_REVIEW", "EXPIRED"];
 const RENEWAL_AD_STATUSES = ["PENDING", "APPROVED", "ACTIVE", "EXPIRED"];
+const RENEWAL_WINDOW_DAYS = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const PLAN_AD_BENEFITS = {
   HOME_PAGE_BANNER: {
     planField: "homepageBanner",
@@ -866,6 +868,28 @@ const getRenewableDealerSubscription = async (dealer, session = null) => {
   return session ? query.session(session) : query;
 };
 
+const assertDealerSubscriptionInRenewalWindow = (subscription) => {
+  if (!subscription || !subscription.endDate) {
+    return;
+  }
+
+  const status = String(subscription.status || "").toUpperCase();
+  const endDate = new Date(subscription.endDate);
+
+  if (Number.isNaN(endDate.getTime()) || status === "EXPIRED") {
+    return;
+  }
+
+  const daysUntilExpiry = Math.ceil((endDate.getTime() - Date.now()) / DAY_MS);
+
+  if (daysUntilExpiry > RENEWAL_WINDOW_DAYS) {
+    throw new ApiError(
+      400,
+      "Renewal is not available yet. You will be able to renew your subscription closer to the expiry date.",
+    );
+  }
+};
+
 const getRenewableListingsQuery = ({ dealer, subscriptionId }) => ({
   dealer: dealer._id,
   owner: dealer.user,
@@ -937,6 +961,8 @@ export const getRenewalReview = async (userId, planId) => {
   if (!currentSubscription) {
     throw new ApiError(400, "No dealer subscription is available for renewal");
   }
+
+  assertDealerSubscriptionInRenewalWindow(currentSubscription);
 
   const plan = await SubscriptionPlan.findById(planId);
   const user = await User.findById(userId).select("countryIso countryCode");
@@ -1026,6 +1052,8 @@ const assertRenewalSelection = async ({
       selectedAdvertisementIdsByType: normalizeAdvertisementSelection({}),
     };
   }
+
+  assertDealerSubscriptionInRenewalWindow(activeSubscription);
 
   const listingLimit = Number(plan.activeListingCount || 0);
 
@@ -2285,7 +2313,9 @@ export const getBillingHistory = async (userId) => {
       paidAt,
       createdAt: subscription.createdAt,
       metadata: payment?.metadata || {},
-      invoiceUrl: `/subscription/billing?invoice=${subscription._id}`,
+      invoiceUrl: payment?.publicId
+        ? `/invoices/${payment.publicId}`
+        : `/subscription/billing?invoice=${subscription._id}`,
     };
   });
 };

@@ -31,6 +31,7 @@ import {
   toggleListingSoldService,
   submitSingleBulkListingService,
   startListingImageDirectUploadService,
+  startListingBrochureDirectUploadService,
   completeListingImageDirectUploadService,
   startListingVideoMultipartUploadService,
   getListingVideoMultipartPartUrlService,
@@ -218,6 +219,19 @@ export const startListingImageDirectUpload = asyncHandler(async (req, res) => {
   );
 
   return ApiResponse(res, 201, upload, "Image upload URL generated successfully");
+});
+
+export const startListingBrochureDirectUpload = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { listingId } = req.validated.params;
+
+  const upload = await startListingBrochureDirectUploadService(
+    listingId,
+    userId,
+    req.validated.body
+  );
+
+  return ApiResponse(res, 201, upload, "Brochure upload URL generated successfully");
 });
 
 export const completeListingImageDirectUpload = asyncHandler(async (req, res) => {

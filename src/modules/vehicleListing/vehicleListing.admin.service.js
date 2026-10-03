@@ -33,6 +33,10 @@ import {
 } from "../../utils/adminCountryFilter.js";
 import { assertPlanCountryActiveForUser } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 import { getDealerSubscriptionCycleEndDate } from "../dealerSubscription/dealerSubscription.utils.js";
+import {
+  buildStoragePublicUrl,
+  getDirectPutUploadUrl,
+} from "../../utils/storage.service.js";
 
 const COUNTRY_CURRENCY_MAP = {
   Bahrain: "BHD",
@@ -60,6 +64,27 @@ const getCurrencyForListingCountry = (country) =>
   COUNTRY_CURRENCY_MAP[String(country || "").trim()] || "BHD";
 
 const RENTAL_PERIODS = ["daily", "weekly", "monthly"];
+const ADMIN_DIRECT_UPLOAD_FOLDER = "vehicle-listings/media/admin-direct";
+const ALLOWED_ADMIN_DIRECT_UPLOADS = {
+  image: {
+    folder: "images",
+    types: ["image/jpeg", "image/jpg", "image/png", "image/webp"],
+    maxSize: 5 * 1024 * 1024,
+    message: "Each image must be 5MB or smaller",
+  },
+  video: {
+    folder: "videos",
+    types: ["video/mp4", "video/quicktime", "video/webm"],
+    maxSize: 100 * 1024 * 1024,
+    message: "Video must be 100MB or smaller",
+  },
+  brochure: {
+    folder: "brochures",
+    types: ["application/pdf"],
+    maxSize: 20 * 1024 * 1024,
+    message: "Brochure must be 20MB or smaller",
+  },
+};
 
 const normalizePositiveNumber = (value) => {
   const number = Number(value);
@@ -153,6 +178,61 @@ const normalizePhoneContactWithCountryCode = (countryCode = "", phone = "") => {
 
 const generateListingPaymentPublicId = () =>
   `PAY-${Date.now()}-${new mongoose.Types.ObjectId().toString().slice(-8)}`.toUpperCase();
+
+const getFileExtension = (fileName = "") => {
+  const extension = String(fileName).split(".").pop()?.toLowerCase();
+  return extension && extension !== fileName.toLowerCase() ? extension : "bin";
+};
+
+const normalizeDirectMediaItem = (item) => {
+  if (!item?.key) return null;
+  if (!String(item.key).startsWith("vehicle-listings/media/")) {
+    throw ApiError(400, "Invalid media upload key");
+  }
+
+  return {
+    key: item.key,
+    url: item.url || buildStoragePublicUrl(item.key),
+  };
+};
+
+const normalizeDirectMediaList = (items = []) =>
+  (Array.isArray(items) ? items : []).map(normalizeDirectMediaItem).filter(Boolean);
+
+export const startAdminListingMediaDirectUploadService = async ({
+  mediaType,
+  fileName,
+  contentType,
+  fileSize,
+}) => {
+  const config = ALLOWED_ADMIN_DIRECT_UPLOADS[mediaType];
+
+  if (!config) {
+    throw ApiError(400, "Invalid media upload type");
+  }
+
+  if (!config.types.includes(contentType)) {
+    throw ApiError(400, "Invalid media file type");
+  }
+
+  if (!Number.isFinite(fileSize) || fileSize <= 0) {
+    throw ApiError(400, "Media file size is required");
+  }
+
+  if (fileSize > config.maxSize) {
+    throw ApiError(400, config.message);
+  }
+
+  const key = `${ADMIN_DIRECT_UPLOAD_FOLDER}/${config.folder}/${Date.now()}-${new mongoose.Types.ObjectId().toString()}.${getFileExtension(fileName)}`;
+  const uploadUrl = await getDirectPutUploadUrl({ key, contentType });
+
+  return {
+    uploadUrl,
+    key,
+    url: buildStoragePublicUrl(key),
+    expiresIn: 900,
+  };
+};
 
 const mapListingCategoryToSubscriptionCategory = (category = {}) => {
   const formType = String(category.vehicleFormType || "").toUpperCase();
@@ -1265,7 +1345,14 @@ export const createListingByAdminService = async (adminId, payload) => {
     payload.listingType,
     location.country
   );
-  const media = { ...(payload.media || {}) };
+  const mediaPayload = payload.media || {};
+  const media = {
+    featuredImage: normalizeDirectMediaItem(mediaPayload.featuredImage),
+    images: normalizeDirectMediaList(mediaPayload.images),
+    secondaryImages: normalizeDirectMediaList(mediaPayload.secondaryImages),
+    video: normalizeDirectMediaItem(mediaPayload.video),
+    brochure: normalizeDirectMediaItem(mediaPayload.brochure),
+  };
   if (String(category?.vehicleFormType || "").toUpperCase() === "SPECIAL_NUMBER") {
     delete media.brochure;
   }

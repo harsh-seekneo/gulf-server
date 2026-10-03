@@ -2139,7 +2139,9 @@ export const getUserAdvertisementByIdService = async ({
     _id: advertisementId,
     createdByUser: userId,
     isDeleted: false,
-  }).lean();
+  })
+    .populate("paymentIntent", "publicId")
+    .lean();
 
   if (!advertisement) {
     throw ApiError(404, "Advertisement not found");
@@ -2324,6 +2326,7 @@ export const getAdvertisementByIdService = async (advertisementId) => {
     isDeleted: false,
     status: { $ne: "DRAFT" },
   })
+    .populate("paymentIntent", "publicId")
     .populate("createdByUser", "fullName name email accountType")
     .populate("createdByAdmin", "name email role")
     .lean();

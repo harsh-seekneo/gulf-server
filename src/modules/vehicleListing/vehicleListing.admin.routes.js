@@ -24,6 +24,7 @@ import {
   updateReportStatusSchema,
   listingBehalfAccountQuerySchema,
   listingBehalfUserParamSchema,
+  adminMediaDirectUploadStartSchema,
   createListingByAdminSchema
 } from "./vehicleListing.admin.validation.js";
 
@@ -40,11 +41,12 @@ import {
   rejectListing,
   toggleListingBlock,
   createListingByAdmin,
+  startAdminListingMediaDirectUpload,
   updateListingReportStatus,
 } from "./vehicleListing.admin.controller.js";
 
 const parseJsonFields = (req, res, next) => {
-  const jsonFields = ["vehicleInfo", "specs", "features", "location", "pricing"];
+  const jsonFields = ["vehicleInfo", "specs", "features", "location", "pricing", "media"];
 
   jsonFields.forEach((field) => {
     if (typeof req.body[field] === "string") {
@@ -115,6 +117,13 @@ router.get(
   "/",
   validateRequest(listingListQuerySchema, "query"),
   getAllListings
+);
+
+router.post(
+  "/media/direct/start",
+  allowListingWrite,
+  validateRequest(adminMediaDirectUploadStartSchema, "body"),
+  startAdminListingMediaDirectUpload
 );
 
 router.post(

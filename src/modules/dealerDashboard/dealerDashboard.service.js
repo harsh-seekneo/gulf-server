@@ -299,6 +299,8 @@ export const getDealerDashboardSummary = async (userId) => {
     return {
       stats: {
         activeListings: 0,
+        draftListings: 0,
+        pendingApprovalListings: 0,
         totalViews: 0,
         leadsReceived: 0,
         totalListingsUsed: 0,
@@ -326,9 +328,12 @@ export const getDealerDashboardSummary = async (userId) => {
     dealerSubscriptionUsed: dealerSubscriptionId,
     isDeleted: false,
   };
+  const now = new Date();
 
   const [
     activeListings,
+    draftListings,
+    pendingApprovalListings,
     totalListingsUsed,
     advertisementsUsedByPlacement,
     viewResult,
@@ -340,13 +345,29 @@ export const getDealerDashboardSummary = async (userId) => {
   ] =
     await Promise.all([
       // Matches the same "counts as active" definition getMyListingsService
-      // uses for its PUBLISHED filter (no separate isActive requirement) so
-      // both screens report a consistent number.
+      // uses for public active listings while keeping the dashboard scoped to
+      // dealer business listings only.
       VehicleListing.countDocuments({
-        owner: userId,
+        ...dealerPlanListingMatch,
         status: "PUBLISHED",
-        isDeleted: false,
+        isActive: true,
+        isBlocked: false,
         isSold: { $ne: true },
+        $or: [
+          { expiresAt: null },
+          { expiresAt: { $exists: false } },
+          { expiresAt: { $gt: now } },
+        ],
+      }),
+
+      VehicleListing.countDocuments({
+        ...dealerPlanListingMatch,
+        status: "DRAFT",
+      }),
+
+      VehicleListing.countDocuments({
+        ...dealerPlanListingMatch,
+        status: "PENDING_REVIEW",
       }),
 
       VehicleListing.countDocuments({
@@ -397,6 +418,8 @@ export const getDealerDashboardSummary = async (userId) => {
   return {
     stats: {
       activeListings,
+      draftListings,
+      pendingApprovalListings,
       totalViews,
       leadsReceived,
       totalListingsUsed,

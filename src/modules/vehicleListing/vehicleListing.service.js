@@ -74,10 +74,13 @@ const getCurrencyForListingCountry = (country) =>
 
 const VEHICLE_VIDEO_UPLOAD_FOLDER = "vehicle-listings/media/videos";
 const VEHICLE_IMAGE_UPLOAD_FOLDER = "vehicle-listings/media/images";
+const VEHICLE_BROCHURE_UPLOAD_FOLDER = "vehicle-listings/media/brochures";
 const ALLOWED_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
+const ALLOWED_BROCHURE_TYPES = ["application/pdf"];
 const MAX_VIDEO_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024;
 const MAX_IMAGE_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_BROCHURE_UPLOAD_SIZE_BYTES = 20 * 1024 * 1024;
 
 const getFileExtension = (fileName = "") => {
   const extension = String(fileName).split(".").pop()?.toLowerCase();
@@ -4863,6 +4866,11 @@ const buildImageUploadKey = ({ listingId, fileName }) => {
   return `${VEHICLE_IMAGE_UPLOAD_FOLDER}/${listingId}/${Date.now()}-${new mongoose.Types.ObjectId().toString()}.${extension}`;
 };
 
+const buildBrochureUploadKey = ({ listingId, fileName }) => {
+  const extension = getFileExtension(fileName || "brochure.pdf");
+  return `${VEHICLE_BROCHURE_UPLOAD_FOLDER}/${listingId}/${Date.now()}-${new mongoose.Types.ObjectId().toString()}.${extension}`;
+};
+
 const normalizeDirectImage = (image, listingId) => {
   if (!image?.key || !String(image.key).startsWith(`${VEHICLE_IMAGE_UPLOAD_FOLDER}/${listingId}/`)) {
     throw ApiError(400, "Invalid image upload key");
@@ -4871,6 +4879,34 @@ const normalizeDirectImage = (image, listingId) => {
   return {
     key: image.key,
     url: buildStoragePublicUrl(image.key),
+  };
+};
+
+const validateBrochureUploadRequest = ({ contentType, fileSize }) => {
+  if (!ALLOWED_BROCHURE_TYPES.includes(contentType)) {
+    throw ApiError(400, "Only PDF brochures are allowed");
+  }
+
+  if (!Number.isFinite(fileSize) || fileSize <= 0) {
+    throw ApiError(400, "Brochure file size is required");
+  }
+
+  if (fileSize > MAX_BROCHURE_UPLOAD_SIZE_BYTES) {
+    throw ApiError(400, "Brochure must be 20MB or smaller");
+  }
+};
+
+const normalizeDirectBrochure = (brochure, listingId) => {
+  if (
+    !brochure?.key ||
+    !String(brochure.key).startsWith(`${VEHICLE_BROCHURE_UPLOAD_FOLDER}/${listingId}/`)
+  ) {
+    throw ApiError(400, "Invalid brochure upload key");
+  }
+
+  return {
+    key: brochure.key,
+    url: buildStoragePublicUrl(brochure.key),
   };
 };
 
@@ -4896,13 +4932,42 @@ export const startListingImageDirectUploadService = async (
   };
 };
 
+export const startListingBrochureDirectUploadService = async (
+  listingId,
+  userId,
+  { fileName, contentType, fileSize }
+) => {
+  const listing = await findImageUploadListingOrFail(listingId, userId);
+  const isSpecialNumber = await isSpecialNumberCategory(listing.category);
+
+  if (isSpecialNumber) {
+    throw ApiError(400, "Brochure is not available for this category");
+  }
+
+  validateBrochureUploadRequest({ contentType, fileSize });
+
+  const key = buildBrochureUploadKey({ listingId, fileName });
+  const uploadUrl = await getDirectPutUploadUrl({
+    key,
+    contentType,
+  });
+
+  return {
+    uploadUrl,
+    key,
+    url: buildStoragePublicUrl(key),
+    expiresIn: 900,
+  };
+};
+
 export const completeListingImageDirectUploadService = async (
   listingId,
   userId,
-  { featuredImage, images = [], secondaryImages = [], removedImageKeys = [] }
+  { featuredImage, images = [], secondaryImages = [], brochure, removedImageKeys = [] }
 ) => {
   const listing = await findImageUploadListingOrFail(listingId, userId);
   const maxPhotos = listing.planLimitsSnapshot.maxPhotosSnapshot;
+  const isSpecialNumber = await isSpecialNumberCategory(listing.category);
 
   const remainingExistingImages = (listing.media.images || []).filter(
     (image) => !removedImageKeys.includes(image.key)
@@ -4933,6 +4998,13 @@ export const completeListingImageDirectUploadService = async (
     ...(listing.media.secondaryImages || []),
     ...uploadedSecondaryImages,
   ];
+
+  if (isSpecialNumber) {
+    listing.media.brochure = undefined;
+  } else if (brochure) {
+    listing.media.brochure = normalizeDirectBrochure(brochure, listingId);
+  }
+
   listing.markModified("media");
 
   if (listing.currentStep <= 7) {

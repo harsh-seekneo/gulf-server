@@ -955,7 +955,7 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
             purpose: lockedIntent.purpose,
             targetId: notificationAdvertisement._id,
             amount: lockedIntent.amount,
-            link: `/profile/advertisements/${notificationAdvertisement._id}`,
+            link: `/profile/invoices/${lockedIntent.publicId}`,
           }),
         "notification:payments:advertisement-success"
       );
@@ -1457,7 +1457,7 @@ const finalizeListingPlanPurchasePayment = async ({ paymentIntent, charge = null
           purpose: lockedIntent.purpose,
           targetId: listing._id,
           amount: lockedIntent.amount,
-          link: "/profile/my-listings",
+          link: `/profile/invoices/${lockedIntent.publicId}`,
         }),
       "notification:payments:listing-plan-success",
     );
@@ -1681,7 +1681,7 @@ const finalizeUserSubscriptionPaymentOnce = async ({ paymentIntent, charge = nul
           purpose: lockedIntent.purpose,
           targetId: subscription._id,
           amount: lockedIntent.amount,
-          link: "/pricing-plans",
+          link: `/profile/invoices/${lockedIntent.publicId}`,
         }),
       "notification:payments:user-subscription-success",
     );
@@ -2168,9 +2168,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           purpose: lockedIntent.purpose,
           targetId: subscription._id,
           amount: lockedIntent.amount,
-          link: wasApprovedDealer
-            ? `/subscription/billing?invoice=${subscription._id}`
-            : "/become-a-dealer/setup",
+          link: `/invoices/${lockedIntent.publicId}`,
         }),
       "notification:payments:dealer-subscription-success",
     );

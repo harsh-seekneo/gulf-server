@@ -147,6 +147,29 @@ export const updateReportStatusSchema = Joi.object({
   }),
 });
 
+export const adminMediaDirectUploadStartSchema = Joi.object({
+  mediaType: Joi.string().valid("image", "video", "brochure").required(),
+  fileName: Joi.string().trim().min(1).max(255).required(),
+  contentType: Joi.string()
+    .valid(
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "image/webp",
+      "video/mp4",
+      "video/quicktime",
+      "video/webm",
+      "application/pdf"
+    )
+    .required(),
+  fileSize: Joi.number().integer().min(1).max(100 * 1024 * 1024).required(),
+});
+
+const directMediaItemSchema = Joi.object({
+  key: Joi.string().trim().min(1).required(),
+  url: Joi.string().trim().uri({ scheme: ["http", "https"] }).allow("", null),
+});
+
 export const createListingByAdminSchema = Joi.object({
   behalfUserId: objectId.allow("", null),
   behalfUserType: Joi.string()
@@ -209,6 +232,13 @@ export const createListingByAdminSchema = Joi.object({
     currency: Joi.string().trim().uppercase().length(3).allow("", null),
     isNegotiable: Joi.boolean().default(false),
   }).required(),
+  media: Joi.object({
+    featuredImage: directMediaItemSchema.allow(null),
+    images: Joi.array().items(directMediaItemSchema).default([]),
+    secondaryImages: Joi.array().items(directMediaItemSchema).default([]),
+    video: directMediaItemSchema.allow(null),
+    brochure: directMediaItemSchema.allow(null),
+  }).default({}),
 }).custom((value, helpers) => {
   const pricing = value.pricing || {};
   const rentalPrices = pricing.rentalPrices || {};

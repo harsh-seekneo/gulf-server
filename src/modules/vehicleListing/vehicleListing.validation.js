@@ -626,10 +626,29 @@ export const imageDirectUploadStartSchema = Joi.object({
     }),
 });
 
+export const brochureDirectUploadStartSchema = Joi.object({
+  fileName: Joi.string().trim().min(1).max(255).required().messages({
+    "any.required": "Brochure file name is required",
+  }),
+  contentType: Joi.string().valid("application/pdf").required().messages({
+    "any.required": "Brochure content type is required",
+  }),
+  fileSize: Joi.number()
+    .integer()
+    .min(1)
+    .max(20 * 1024 * 1024)
+    .required()
+    .messages({
+      "any.required": "Brochure file size is required",
+      "number.max": "Brochure must be 20MB or smaller",
+    }),
+});
+
 export const imageDirectUploadCompleteSchema = Joi.object({
   featuredImage: directImageSchema.optional().allow(null),
   images: Joi.array().items(directImageSchema).default([]),
   secondaryImages: Joi.array().items(directImageSchema).default([]),
+  brochure: directImageSchema.optional().allow(null),
   removedImageKeys: Joi.array().items(Joi.string().trim()).default([]),
 });
 

@@ -1,6 +1,9 @@
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import {
+  getPaymentInvoiceService,
+} from "./invoice.service.js";
+import {
   getPaymentStatusService,
   processTapReturnService,
   processTapWebhookService,
@@ -28,4 +31,22 @@ export const getPaymentStatus = asyncHandler(async (req, res) => {
   });
 
   return ApiResponse(res, 200, result, "Payment status fetched");
+});
+
+export const getPaymentInvoice = asyncHandler(async (req, res) => {
+  const invoice = await getPaymentInvoiceService({
+    paymentId: req.validated.params.paymentId,
+    userId: req.auth.userId,
+  });
+
+  return ApiResponse(res, 200, invoice, "Invoice fetched");
+});
+
+export const getAdminPaymentInvoice = asyncHandler(async (req, res) => {
+  const invoice = await getPaymentInvoiceService({
+    paymentId: req.validated.params.paymentId,
+    allowAdmin: true,
+  });
+
+  return ApiResponse(res, 200, invoice, "Invoice fetched");
 });

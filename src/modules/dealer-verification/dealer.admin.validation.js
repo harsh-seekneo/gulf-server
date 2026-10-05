@@ -189,6 +189,20 @@ export const adminCreateVerifiedDealerSchema = Joi.object({
       logoKey: Joi.string().trim().allow("").default(""),
       coverBannerUrl: Joi.string().trim().required(),
       coverBannerKey: Joi.string().trim().allow("").default(""),
+      showroomGallery: Joi.array()
+        .items(
+          Joi.object({
+            url: Joi.string().trim().required(),
+            key: Joi.string().trim().allow("").default(""),
+            fileName: Joi.string().trim().allow("").default(""),
+          })
+        )
+        .default([]),
+      showroomTourVideo: Joi.object({
+        url: Joi.string().trim().required(),
+        key: Joi.string().trim().allow("").default(""),
+        fileName: Joi.string().trim().allow("").default(""),
+      }).allow(null).default(null),
     }).required(),
 
     documents: Joi.array()

@@ -134,6 +134,8 @@ export const uploadAdminDealerAsset = async ({
     logo: "Company Logo",
     cover: "Cover Banner",
     tradeLicense: "Trade License Certificate",
+    showroomGallery: "Showroom Image",
+    showroomTourVideo: "Showroom Tour Video",
   };
 
   if (!allowedTypes[assetType]) {

@@ -4,6 +4,7 @@ import {
   authenticateAdmin,
 } from "../../middlewares/authAdmin.middleware.js";
 import upload from "../../middlewares/upload.middleware.js";
+import uploadVehicleMedia from "../../middlewares/uploadVehicleMedia.middleware.js";
 import { uploadSingleFile } from "../../middlewares/fileStorage.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import * as adminController from "./dealer.admin.controller.js";
@@ -34,6 +35,16 @@ router.post(
   "/create-verified",
   validateRequest(adminCreateVerifiedDealerSchema),
   adminController.createVerifiedDealer
+);
+router.post(
+  "/assets/showroomTourVideo",
+  uploadVehicleMedia.single("video"),
+  uploadSingleFile({ folder: "dealer-admin-assets" }),
+  (req, _res, next) => {
+    req.params.assetType = "showroomTourVideo";
+    next();
+  },
+  adminController.uploadDealerAsset
 );
 router.post(
   "/assets/:assetType",

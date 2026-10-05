@@ -15,6 +15,8 @@ import {
   WalletWithdrawalRequest,
 } from "./wallet.model.js";
 import { PaymentIntent } from "../payment/payment.model.js";
+import Advertisement from "../advertisement/advertisement.model.js";
+import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import { createTapRefund } from "../payment/providers/tap.provider.js";
 import {
   notifySafely,
@@ -460,6 +462,21 @@ const buildListingRefundSources = async ({
   return sources;
 };
 
+const getListingAddOnRefundAmount = (listing = {}) =>
+  roundMoney(
+    (Array.isArray(listing.addOns) ? listing.addOns : []).reduce(
+      (sum, addOn) =>
+        sum +
+        Number(
+          addOn.finalPriceSnapshot ?? addOn.priceSnapshot ?? addOn.pricePaid ?? 0,
+        ),
+      0,
+    ),
+  );
+
+const getListingRefundAmount = ({ listing, purchase }) =>
+  roundMoney(Number(purchase?.finalPrice || 0) + getListingAddOnRefundAmount(listing));
+
 const isTapRefundSuccessful = (refund = {}) =>
   ["REFUNDED", "SUCCESS", "SUCCEEDED", "COMPLETED", "CAPTURED"].includes(
     String(refund.status || "").toUpperCase(),
@@ -547,16 +564,19 @@ export const getOrCreateWalletService = async (userId, options = {}) => {
 
 export const getMyWalletService = async (userId) => {
   const wallet = await getOrCreateWalletService(userId);
-  const withdrawableBalance = await getWithdrawableWalletBalance({
+  const sourceWithdrawableBalance = await getWithdrawableWalletBalance({
     userId,
     currency: wallet.currency,
   });
 
   const walletData = await Wallet.findById(wallet._id).lean();
+  const availableBalance = roundMoney(Math.max(0, Number(walletData?.balance || 0)));
 
   return {
     ...walletData,
-    withdrawableBalance,
+    withdrawableBalance: roundMoney(
+      Math.min(sourceWithdrawableBalance, availableBalance),
+    ),
   };
 };
 
@@ -665,6 +685,124 @@ export const getWalletTransactionsService = async ({ userId, query = {}, languag
   });
 };
 
+const getReferenceUserSummary = (user = {}) => ({
+  name: user.businessName || user.fullName || user.name || user.email || "",
+  email: user.email || "",
+  phone: [user.countryCode, user.phone].filter(Boolean).join(" "),
+  accountType: user.accountType || "",
+});
+
+const enrichWalletTransactionReferences = async (items = []) => {
+  const advertisementIds = new Set();
+  const listingIds = new Set();
+
+  items.forEach((item) => {
+    const metadata = item.metadata || {};
+
+    if (metadata.advertisementObjectId) {
+      advertisementIds.add(String(metadata.advertisementObjectId));
+    }
+
+    if (item.referenceModel === "Advertisement" && item.referenceId) {
+      advertisementIds.add(String(item.referenceId));
+    }
+
+    if (metadata.listing) {
+      listingIds.add(String(metadata.listing));
+    }
+
+    if (metadata.listingObjectId) {
+      listingIds.add(String(metadata.listingObjectId));
+    }
+
+    if (item.referenceModel === "VehicleListing" && item.referenceId) {
+      listingIds.add(String(item.referenceId));
+    }
+  });
+
+  const [advertisements, listings] = await Promise.all([
+    advertisementIds.size
+      ? Advertisement.find({ _id: { $in: [...advertisementIds] } })
+          .select(
+            "advertisementId name category status rejectionReason rejectionRemark totalAmount createdByUser details reviewedAt",
+          )
+          .populate("createdByUser", "fullName name email phone countryCode accountType")
+          .lean()
+      : [],
+    listingIds.size
+      ? VehicleListing.find({ _id: { $in: [...listingIds] } })
+          .select(
+            "listingId category status vehicleInfo.title owner rejectionReason rejectionReasonCategory planLimitsSnapshot addOns pricing reviewedAt",
+          )
+          .populate("owner", "fullName name email phone countryCode accountType")
+          .lean()
+      : [],
+  ]);
+  const advertisementById = new Map(
+    advertisements.map((advertisement) => [String(advertisement._id), advertisement]),
+  );
+  const listingById = new Map(
+    listings.map((listing) => [String(listing._id), listing]),
+  );
+
+  return items.map((item) => {
+    const metadata = item.metadata || {};
+    const advertisement =
+      advertisementById.get(String(metadata.advertisementObjectId || "")) ||
+      (item.referenceModel === "Advertisement"
+        ? advertisementById.get(String(item.referenceId || ""))
+        : null);
+    const listing =
+      listingById.get(String(metadata.listing || metadata.listingObjectId || "")) ||
+      (item.referenceModel === "VehicleListing"
+        ? listingById.get(String(item.referenceId || ""))
+        : null);
+
+    if (advertisement) {
+      return {
+        ...item,
+        referenceSummary: {
+          type: "Advertisement",
+          publicId: advertisement.advertisementId || metadata.advertisementId || "",
+          title: advertisement.name || advertisement.details?.businessName || "",
+          category: advertisement.category || "",
+          status: advertisement.status || "",
+          amount: metadata.refundAmount ?? metadata.totalAmount ?? item.amount,
+          reason: advertisement.rejectionReason || "",
+          remark: advertisement.rejectionRemark || "",
+          reviewedAt: advertisement.reviewedAt || null,
+          user: getReferenceUserSummary(advertisement.createdByUser),
+        },
+      };
+    }
+
+    if (listing) {
+      return {
+        ...item,
+        referenceSummary: {
+          type: "Listing",
+          publicId: listing.listingId || metadata.listingId || "",
+          title: listing.vehicleInfo?.title || "",
+          category: listing.category || "",
+          status: listing.status || "",
+          amount: metadata.refundAmount ?? item.amount,
+          reason: listing.rejectionReason || "",
+          reasonCategory: listing.rejectionReasonCategory || "",
+          reviewedAt: listing.reviewedAt || null,
+          planName: listing.planLimitsSnapshot?.planNameSnapshot || metadata.planName || "",
+          addOns: (listing.addOns || []).map((addOn) => ({
+            name: addOn.planNameSnapshot || "",
+            amount: addOn.finalPriceSnapshot ?? addOn.priceSnapshot ?? 0,
+          })),
+          user: getReferenceUserSummary(listing.owner),
+        },
+      };
+    }
+
+    return item;
+  });
+};
+
 export const getAdminWalletTransactionsService = async (query = {}) => {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 50);
@@ -737,6 +875,9 @@ export const getAdminWalletTransactionsService = async (query = {}) => {
           balanceAfter: 1,
           status: 1,
           description: 1,
+          referenceModel: 1,
+          referenceId: 1,
+          metadata: 1,
           createdAt: 1,
         },
       },
@@ -744,7 +885,7 @@ export const getAdminWalletTransactionsService = async (query = {}) => {
   });
 
   return createPaginationResponse({
-    items,
+    items: await enrichWalletTransactionReferences(items),
     page,
     limit,
     totalItems,
@@ -944,7 +1085,9 @@ export const creditListingRefundService = async ({
   adminId,
   session = null,
 }) => {
-  if (!purchase?.user || Number(purchase.finalPrice || 0) <= 0) {
+  const refundAmount = getListingRefundAmount({ listing, purchase });
+
+  if (!purchase?.user || refundAmount <= 0) {
     return null;
   }
 
@@ -959,7 +1102,7 @@ export const creditListingRefundService = async ({
   });
   const creditResult = await creditWalletService({
     userId: purchase.user,
-    amount: purchase.finalPrice,
+    amount: refundAmount,
     currency:
       paymentIntent?.currency ||
       listing?.pricing?.currency ||
@@ -977,6 +1120,8 @@ export const creditListingRefundService = async ({
       basePrice: purchase.basePrice,
       vatAmount: purchase.vatAmount,
       finalPrice: purchase.finalPrice,
+      addOnAmount: getListingAddOnRefundAmount(listing),
+      refundAmount,
       originalPaymentMethod: purchase.paymentMethod,
       walletAmountUsed: purchase.walletAmountUsed,
       onlineAmountPaid: purchase.onlineAmountPaid,
@@ -1399,6 +1544,23 @@ export const getAdminWalletsService = async (query = {}) => {
   const limit = Number(query.limit || 20);
   const skip = (page - 1) * limit;
   const filter = {};
+  const preFacetStages = getAdminWalletUserLookupStages(query.country);
+  const search = query.search?.trim();
+
+  if (search) {
+    const escapedSearch = escapeRegex(search);
+    preFacetStages.push({
+      $match: {
+        $or: [
+          { "user.fullName": { $regex: escapedSearch, $options: "i" } },
+          { "user.name": { $regex: escapedSearch, $options: "i" } },
+          { "user.email": { $regex: escapedSearch, $options: "i" } },
+          { "user.phone": { $regex: escapedSearch, $options: "i" } },
+          { "user.countryCode": { $regex: escapedSearch, $options: "i" } },
+        ],
+      },
+    });
+  }
 
   const { items, totalItems } = await getFacetPage({
     model: Wallet,
@@ -1406,7 +1568,7 @@ export const getAdminWalletsService = async (query = {}) => {
     sort: { updatedAt: -1 },
     skip,
     limit,
-    preFacetStages: getAdminWalletUserLookupStages(query.country),
+    preFacetStages,
     itemStages: [
       {
         $project: {
@@ -1424,9 +1586,25 @@ export const getAdminWalletsService = async (query = {}) => {
       },
     ],
   });
+  const enrichedItems = await Promise.all(
+    items.map(async (wallet) => {
+      const sourceWithdrawableBalance = await getWithdrawableWalletBalance({
+        userId: wallet.user?._id || wallet.user,
+        currency: wallet.currency,
+      });
+      const availableBalance = roundMoney(Math.max(0, Number(wallet.balance || 0)));
+
+      return {
+        ...wallet,
+        withdrawableBalance: roundMoney(
+          Math.min(sourceWithdrawableBalance, availableBalance),
+        ),
+      };
+    }),
+  );
 
   return createPaginationResponse({
-    items,
+    items: enrichedItems,
     page,
     limit,
     totalItems,

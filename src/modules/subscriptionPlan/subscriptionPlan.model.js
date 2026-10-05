@@ -396,6 +396,12 @@ const subscriptionPlanSchema = new mongoose.Schema(
       default: false,
     },
 
+    launchOfferLabel: {
+      type: String,
+      trim: true,
+      default: "Launch Offer",
+    },
+
     launchOfferFreeMonths: {
       type: Number,
       min: 0,

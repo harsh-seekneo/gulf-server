@@ -130,6 +130,12 @@ const dealerSubscriptionSchema = new mongoose.Schema(
       default: false,
     },
 
+    launchOfferLabelSnapshot: {
+      type: String,
+      trim: true,
+      default: "Launch Offer",
+    },
+
     launchOfferFreeMonthsSnapshot: {
       type: Number,
       default: 0,

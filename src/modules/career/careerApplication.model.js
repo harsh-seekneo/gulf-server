@@ -17,6 +17,7 @@ const careerApplicationSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, trim: true, lowercase: true },
     mobile: { type: String, trim: true },
+    governmentId: { type: String, required: true, trim: true },
     message: { type: String, trim: true },
     isDeleted: { type: Boolean, default: false },
   },

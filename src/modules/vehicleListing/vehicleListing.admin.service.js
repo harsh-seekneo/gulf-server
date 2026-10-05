@@ -280,6 +280,55 @@ const buildListingPlanSnapshot = (plan) => {
   };
 };
 
+const buildListingAddOnSnapshot = (plan) => {
+  const price = getPlanPriceSnapshot(plan);
+
+  return {
+    subscriptionId: null,
+    planId: plan._id,
+    planNameSnapshot: plan.planName,
+    priceSnapshot: price.finalPrice,
+    currencySnapshot: plan.currency || "BHD",
+    basePriceSnapshot: price.basePrice,
+    vatEnabledSnapshot: price.vatEnabled,
+    vatPercentageSnapshot: price.vatPercentage,
+    taxNameSnapshot: price.taxName,
+    vatAmountSnapshot: price.vatAmount,
+    finalPriceSnapshot: price.finalPrice,
+    promotionTypeSnapshot: plan.promotionType || "NONE",
+  };
+};
+
+const isHomepageFeaturedAddOn = (addOn = {}) =>
+  addOn.promotionTypeSnapshot === "HOMEPAGE_FEATURED" ||
+  /homepage|featured/i.test(addOn.planNameSnapshot || "");
+
+const isBumpToTopAddOn = (addOn = {}) =>
+  addOn.promotionTypeSnapshot === "BUMP_TO_TOP" ||
+  /bump/i.test(addOn.planNameSnapshot || "");
+
+const isSelectableListingAddOnPlan = (plan = {}) =>
+  ["BUMP_TO_TOP", "HOMEPAGE_FEATURED"].includes(plan.promotionType) ||
+  /bump|homepage/i.test(plan.planName || "");
+
+const emptyListingPromotionDetail = () => ({
+  isActive: false,
+  source: "",
+  planId: null,
+  subscriptionId: null,
+  activatedAt: null,
+  expiresAt: null,
+});
+
+const buildAdminAddOnPromotionDetail = (addOn, activatedAt) => ({
+  isActive: true,
+  source: "ADD_ON",
+  planId: addOn.planId || null,
+  subscriptionId: null,
+  activatedAt,
+  expiresAt: null,
+});
+
 const buildDealerSubscriptionListingSnapshot = (subscription) => ({
   planId: subscription.plan || null,
   planNameSnapshot: subscription.planNameSnapshot,
@@ -1103,7 +1152,12 @@ export const rejectListingService = async (
         .populate("paymentIntent", "currency providerChargeId onlineAmount walletAmount metadata publicId")
         .session(session);
 
-      if (purchase?.status === "PAID" && Number(purchase.finalPrice || 0) > 0) {
+      const paidAmount =
+        Number(purchase?.onlineAmountPaid || 0) +
+        Number(purchase?.walletAmountUsed || 0) ||
+        Number(purchase?.finalPrice || 0);
+
+      if (purchase?.status === "PAID" && paidAmount > 0) {
         walletRefund = await creditListingRefundService({
           listing,
           purchase,
@@ -1423,6 +1477,8 @@ export const createListingByAdminService = async (adminId, payload) => {
   let purchasePlan = null;
   let planPrice = null;
   let dealerUserSubscription = null;
+  let selectedAddOnPlan = null;
+  let selectedAddOn = null;
 
   if (isFilledByAdmin) {
     owner = behalfUser._id;
@@ -1502,6 +1558,37 @@ export const createListingByAdminService = async (adminId, payload) => {
     }
   }
 
+  if (!dealerUserSubscription && payload.addOnPlanId) {
+    selectedAddOnPlan = await SubscriptionPlan.findOne({
+      _id: payload.addOnPlanId,
+      category: mapListingCategoryToSubscriptionCategory(category),
+      status: "ACTIVE",
+      isAddOn: true,
+    });
+
+    if (!selectedAddOnPlan) {
+      throw ApiError(400, "Please select an active listing add-on");
+    }
+
+    if (!isSelectableListingAddOnPlan(selectedAddOnPlan)) {
+      throw ApiError(400, "Only Bump to Top or Homepage Featured add-on can be selected");
+    }
+
+    if (behalfUser) {
+      selectedAddOnPlan = assertPlanCountryActiveForUser({
+        plan: selectedAddOnPlan,
+        user: behalfUser,
+      });
+    }
+
+    selectedAddOn = buildListingAddOnSnapshot(selectedAddOnPlan);
+  }
+
+  const now = new Date();
+  const featuredAddOn = selectedAddOn && isHomepageFeaturedAddOn(selectedAddOn) ? selectedAddOn : null;
+  const bumpAddOn = selectedAddOn && isBumpToTopAddOn(selectedAddOn) ? selectedAddOn : null;
+  const addOns = selectedAddOn ? [selectedAddOn] : [];
+
   const listing = await VehicleListing.create({
     listingId,
 
@@ -1533,16 +1620,35 @@ export const createListingByAdminService = async (adminId, payload) => {
     dealerSubscriptionUsed,
     subscriptionUsed,
     listingPlanPurchase,
+    addOns,
+    promotions: {
+      isFeatured: Boolean(featuredAddOn),
+      isBumpedToTop: Boolean(bumpAddOn),
+      featured: featuredAddOn
+        ? buildAdminAddOnPromotionDetail(featuredAddOn, now)
+        : emptyListingPromotionDetail(),
+      bumpToTop: bumpAddOn
+        ? buildAdminAddOnPromotionDetail(bumpAddOn, now)
+        : emptyListingPromotionDetail(),
+    },
+    bumpToTop: bumpAddOn
+      ? { isActive: true, subscriptionId: null, activatedAt: now }
+      : undefined,
 
     reviewedBy: adminId,
-    reviewedAt: new Date(),
-    publishedAt: new Date(),
+    reviewedAt: now,
+    publishedAt: now,
 
     isActive: true,
     isBlocked: false,
   });
 
   if (purchasePlan) {
+    const addOnAmount = addOns.reduce(
+      (sum, addOn) => sum + Number(addOn.finalPriceSnapshot ?? addOn.priceSnapshot ?? 0),
+      0,
+    );
+    const paymentAmount = Number((planPrice.finalPrice + addOnAmount).toFixed(3));
     const [paymentIntent] = await PaymentIntent.create([
       {
         publicId: generateListingPaymentPublicId(),
@@ -1552,9 +1658,9 @@ export const createListingByAdminService = async (adminId, payload) => {
         targetModel: "VehicleListing",
         targetId: listing._id,
         currency: purchasePlan.currency || "BHD",
-        amount: planPrice.finalPrice,
+        amount: paymentAmount,
         walletAmount: 0,
-        onlineAmount: planPrice.finalPrice,
+        onlineAmount: paymentAmount,
         status: PAYMENT_STATUSES.CAPTURED,
         providerChargeId: `ADMIN-LISTING-${listing._id}`,
         providerStatus: "CAPTURED",
@@ -1563,6 +1669,8 @@ export const createListingByAdminService = async (adminId, payload) => {
         metadata: {
           adminUserId: String(adminId),
           reason: "Listing created by admin on behalf of user",
+          addOnPlanIds: addOns.map((addOn) => String(addOn.planId)).filter(Boolean),
+          addOnAmount,
         },
       },
     ]);

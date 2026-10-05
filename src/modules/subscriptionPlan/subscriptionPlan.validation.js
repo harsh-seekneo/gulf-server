@@ -131,6 +131,7 @@ const phaseOnePlanFields = {
   isMostPopular: Joi.boolean(),
   displayOrder: Joi.number().integer().min(0),
   launchOfferEnabled: Joi.boolean(),
+  launchOfferLabel: Joi.string().trim().max(80).allow(""),
   launchOfferFreeMonths: Joi.number().integer().min(0),
   launchOfferFirstPurchaseOnly: Joi.boolean(),
   themeColor: Joi.string()

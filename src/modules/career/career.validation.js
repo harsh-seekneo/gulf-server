@@ -36,6 +36,9 @@ export const submitApplicationSchema = Joi.object({
     "string.empty": "Email is required",
   }),
   phone: Joi.string().trim().allow("").optional(),
+  governmentId: Joi.string().trim().min(1).required().messages({
+    "string.empty": "Ministry ID / Government ID is required",
+  }),
   jobRole: Joi.string().trim().min(1).required().messages({
     "string.empty": "Please enter a job role",
   }),

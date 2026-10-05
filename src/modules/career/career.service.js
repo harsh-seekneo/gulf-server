@@ -114,7 +114,9 @@ export const getApplications = async (page, limit) => {
               name: 1,
               email: 1,
               mobile: 1,
+              governmentId: 1,
               positionTitle: 1,
+              message: 1,
               createdAt: 1,
             },
           },
@@ -138,7 +140,7 @@ export const getApplications = async (page, limit) => {
 };
 
 // Public: create an application from the "Join Our Team" form
-export const createApplication = async ({ fullName, email, phone, jobRole, message }) => {
+export const createApplication = async ({ fullName, email, phone, governmentId, jobRole, message }) => {
   // Best-effort match against a real open position by title; falls back to freeform text
   const matchedPosition = await CareerPosition.findOne({
     isDeleted: false,
@@ -155,6 +157,7 @@ export const createApplication = async ({ fullName, email, phone, jobRole, messa
     name: fullName,
     email,
     mobile: phone,
+    governmentId,
     message,
   });
 };

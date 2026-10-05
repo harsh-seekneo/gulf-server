@@ -761,6 +761,7 @@ export const getBusinessPagePlans = async (countryIso) => {
         finalPrice: 1,
         isMostPopular: 1,
         launchOfferEnabled: 1,
+        launchOfferLabel: 1,
         launchOfferFreeMonths: 1,
         launchOfferFirstPurchaseOnly: 1,
         countryPricing: 1,
@@ -822,6 +823,7 @@ export const getFeaturedAddOnPlans = async (countryIso) => {
         finalPrice: 1,
         isMostPopular: 1,
         launchOfferEnabled: 1,
+        launchOfferLabel: 1,
         launchOfferFreeMonths: 1,
         launchOfferFirstPurchaseOnly: 1,
         countryPricing: 1,
@@ -2188,6 +2190,7 @@ export const getSubscription = async (userId) => {
       ...displayMeta,
       status: subscription.status,
       launchOfferApplied: subscription.launchOfferApplied,
+      launchOfferLabel: subscription.launchOfferLabelSnapshot || "Launch Offer",
       launchOfferFreeMonths: subscription.launchOfferFreeMonthsSnapshot || 0,
       homepageBanner:
         subscription.homepageBannerSnapshot ?? subscription.plan?.homepageBanner ?? null,
@@ -2229,6 +2232,7 @@ export const getSubscription = async (userId) => {
     status: subscription.status,
 
     launchOfferApplied: subscription.launchOfferApplied,
+    launchOfferLabel: subscription.launchOfferLabelSnapshot || "Launch Offer",
 
     launchOfferFreeMonths:
       subscription.launchOfferApplied ? subscription.launchOfferFreeMonthsSnapshot || 0 : 0,

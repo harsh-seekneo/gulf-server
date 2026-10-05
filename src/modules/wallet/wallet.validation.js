@@ -5,6 +5,7 @@ const mongoId = Joi.string().hex().length(24);
 export const walletListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(20),
+  search: Joi.string().trim().max(120).allow("", null).default(""),
   country: Joi.string().trim().allow("", "ALL"),
 });
 

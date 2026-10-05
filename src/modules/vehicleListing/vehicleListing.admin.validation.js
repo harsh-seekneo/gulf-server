@@ -180,6 +180,7 @@ export const createListingByAdminSchema = Joi.object({
       otherwise: Joi.optional().allow("", null),
     }),
   planId: objectId.allow("", null),
+  addOnPlanId: objectId.allow("", null),
   category: objectId.required().messages({ "any.required": "Category is required" }),
   listingType: Joi.string().valid("SALE", "RENT").required(),
   condition: Joi.string().valid("NEW", "USED", "CERTIFIED").allow("", null),

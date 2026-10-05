@@ -22,6 +22,14 @@ const hasProvidedValue = (payload, key) =>
   payload[key] !== undefined &&
   payload[key] !== "";
 
+const normalizeLaunchOfferLabel = (updates = {}) => {
+  if (Object.prototype.hasOwnProperty.call(updates, "launchOfferLabel")) {
+    updates.launchOfferLabel =
+      String(updates.launchOfferLabel || "Launch Offer").trim() || "Launch Offer";
+  }
+  return updates;
+};
+
 const assertPlanFieldRules = ({ existingPlan = null, payload }) => {
   const category = payload.category || existingPlan?.category;
   const isAddOn =
@@ -69,6 +77,7 @@ const assertPlanFieldRules = ({ existingPlan = null, payload }) => {
 
 export const createSubscriptionPlanService = async (payload) => {
   try {
+    normalizeLaunchOfferLabel(payload);
     assertPlanFieldRules({ payload });
 
     const existingPlan = await SubscriptionPlan.findOne({
@@ -133,6 +142,7 @@ const PLAN_PROJECTION = {
   finalPrice: 1,
   isMostPopular: 1,
   launchOfferEnabled: 1,
+  launchOfferLabel: 1,
   launchOfferFreeMonths: 1,
   launchOfferFirstPurchaseOnly: 1,
   countryPricing: 1,
@@ -177,6 +187,7 @@ export const getPlanByIdService = async (planId) => {
 
 export const updateSubscriptionPlanService = async (planId, updates) => {
   try {
+    normalizeLaunchOfferLabel(updates);
     const plan = await SubscriptionPlan.findById(planId);
 
     if (!plan) {
@@ -214,6 +225,7 @@ export const bulkUpdateSubscriptionPlansService = async (plans) => {
       }
 
       const { id, ...updates } = item;
+      normalizeLaunchOfferLabel(updates);
       assertPlanFieldRules({ existingPlan: plan, payload: updates });
       Object.assign(plan, updates);
       await plan.save({ session });

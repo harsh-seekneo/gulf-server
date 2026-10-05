@@ -20,6 +20,10 @@ export const getOfferDays = (freeMonths = 0) =>
 export const addDealerCycleDays = (date, days = CYCLE_DAYS) =>
   addOfferDays(date, days);
 
+const getLaunchOfferLabel = (subscription = {}) =>
+  String(subscription?.launchOfferLabelSnapshot || "Launch Offer").trim() ||
+  "Launch Offer";
+
 export const getDealerSubscriptionTotalCycles = (subscription = {}) => {
   const paidDurationDays = Number(subscription?.durationDaysSnapshot || CYCLE_DAYS);
   const paidCycles = Math.max(1, Math.ceil(paidDurationDays / CYCLE_DAYS));
@@ -92,6 +96,7 @@ export const getDealerSubscriptionCycleEndDate = (subscription) => {
 export const buildDealerSubscriptionDisplayMeta = (subscription, now = new Date()) => {
   const paidDurationDays = Number(subscription?.durationDaysSnapshot || 0);
   const launchOfferFreeMonths = Number(subscription?.launchOfferFreeMonthsSnapshot || 0);
+  const launchOfferLabel = getLaunchOfferLabel(subscription);
   const offerDays =
     subscription?.launchOfferApplied && launchOfferFreeMonths > 0
       ? getOfferDays(launchOfferFreeMonths)
@@ -123,9 +128,10 @@ export const buildDealerSubscriptionDisplayMeta = (subscription, now = new Date(
       paidDurationDays,
       offerDays,
       offerMonths: launchOfferFreeMonths,
+      offerLabel: launchOfferLabel,
       offerReason:
         offerDays > 0
-          ? `${paidDurationDays} days plan + ${offerDays} days launch offer = ${daysTotal} days`
+          ? `${paidDurationDays} days plan + ${offerDays} days ${launchOfferLabel} = ${daysTotal} days`
           : "",
       cycleNumber,
       totalCycles,
@@ -150,9 +156,10 @@ export const buildDealerSubscriptionDisplayMeta = (subscription, now = new Date(
     paidDurationDays,
     offerDays,
     offerMonths: launchOfferFreeMonths,
+    offerLabel: launchOfferLabel,
     offerReason:
       offerDays > 0
-        ? `${paidDurationDays} days plan + ${offerDays} days launch offer = ${daysTotal} days`
+        ? `${paidDurationDays} days plan + ${offerDays} days ${launchOfferLabel} = ${daysTotal} days`
         : "",
     cycleNumber,
     totalCycles,

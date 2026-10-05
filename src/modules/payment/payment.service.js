@@ -1916,6 +1916,9 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
           largeAdsSpaceSnapshot: resolvedPlanDoc?.largeAdsSpace ?? null,
           smallAdsSpaceSnapshot: resolvedPlanDoc?.smallAdsSpace ?? null,
           launchOfferEnabledSnapshot: Boolean(resolvedPlanDoc?.launchOfferEnabled),
+          launchOfferLabelSnapshot:
+            String(resolvedPlanDoc?.launchOfferLabel || "Launch Offer").trim() ||
+            "Launch Offer",
           launchOfferFreeMonthsSnapshot: Number(resolvedPlanDoc?.launchOfferFreeMonths || 0),
           launchOfferFirstPurchaseOnlySnapshot:
             resolvedPlanDoc?.launchOfferFirstPurchaseOnly !== false,
@@ -1955,6 +1958,7 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
               amount: Number(addOn.amount || 0),
               durationDaysSnapshot: addOn.durationDays || dealer.selectedPlan.durationDays,
               launchOfferEnabledSnapshot: false,
+              launchOfferLabelSnapshot: "Launch Offer",
               launchOfferFreeMonthsSnapshot: 0,
               launchOfferFirstPurchaseOnlySnapshot: true,
               launchOfferApplied: false,

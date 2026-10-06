@@ -17,6 +17,10 @@ import {
 import { PaymentIntent } from "../payment/payment.model.js";
 import Advertisement from "../advertisement/advertisement.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
+import {
+  ADVERTISEMENT_CATEGORY_LABELS,
+} from "../advertisementSubscription/advertisementSubscription.constants.js";
 import { createTapRefund } from "../payment/providers/tap.provider.js";
 import {
   notifySafely,
@@ -692,57 +696,111 @@ const getReferenceUserSummary = (user = {}) => ({
   accountType: user.accountType || "",
 });
 
+const isValidObjectId = (value) =>
+  value && mongoose.Types.ObjectId.isValid(String(value));
+
+const getListingCategoryName = (category) => {
+  if (!category) return "";
+  if (typeof category === "object") return category.name || "";
+  return String(category);
+};
+
 const enrichWalletTransactionReferences = async (items = []) => {
   const advertisementIds = new Set();
   const listingIds = new Set();
+  const listingPublicIds = new Set();
+  const listingPlanPurchaseIds = new Set();
 
   items.forEach((item) => {
     const metadata = item.metadata || {};
 
-    if (metadata.advertisementObjectId) {
+    if (isValidObjectId(metadata.advertisementObjectId)) {
       advertisementIds.add(String(metadata.advertisementObjectId));
     }
 
-    if (item.referenceModel === "Advertisement" && item.referenceId) {
+    if (item.referenceModel === "Advertisement" && isValidObjectId(item.referenceId)) {
       advertisementIds.add(String(item.referenceId));
     }
 
-    if (metadata.listing) {
+    if (isValidObjectId(metadata.listing)) {
       listingIds.add(String(metadata.listing));
     }
 
-    if (metadata.listingObjectId) {
+    if (isValidObjectId(metadata.listingObjectId)) {
       listingIds.add(String(metadata.listingObjectId));
     }
 
-    if (item.referenceModel === "VehicleListing" && item.referenceId) {
+    if (isValidObjectId(metadata.listingId)) {
+      listingIds.add(String(metadata.listingId));
+    } else if (metadata.listingId) {
+      listingPublicIds.add(String(metadata.listingId));
+    }
+
+    if (item.referenceModel === "VehicleListing" && isValidObjectId(item.referenceId)) {
       listingIds.add(String(item.referenceId));
+    }
+
+    if (
+      item.referenceModel === "ListingPlanPurchase" &&
+      isValidObjectId(item.referenceId)
+    ) {
+      listingPlanPurchaseIds.add(String(item.referenceId));
     }
   });
 
-  const [advertisements, listings] = await Promise.all([
+  const [advertisements, listingPurchases] = await Promise.all([
     advertisementIds.size
       ? Advertisement.find({ _id: { $in: [...advertisementIds] } })
           .select(
-            "advertisementId name category status rejectionReason rejectionRemark totalAmount createdByUser details reviewedAt",
+            "advertisementId name category categoryLabel status rejectionReason rejectionRemark totalAmount createdByUser details reviewedAt",
           )
           .populate("createdByUser", "fullName name email phone countryCode accountType")
           .lean()
       : [],
-    listingIds.size
-      ? VehicleListing.find({ _id: { $in: [...listingIds] } })
-          .select(
-            "listingId category status vehicleInfo.title owner rejectionReason rejectionReasonCategory planLimitsSnapshot addOns pricing reviewedAt",
-          )
-          .populate("owner", "fullName name email phone countryCode accountType")
+    listingPlanPurchaseIds.size
+      ? ListingPlanPurchase.find({ _id: { $in: [...listingPlanPurchaseIds] } })
+          .select("listing")
           .lean()
       : [],
   ]);
+
+  listingPurchases.forEach((purchase) => {
+    if (isValidObjectId(purchase.listing)) {
+      listingIds.add(String(purchase.listing));
+    }
+  });
+
+  const listings = await (listingIds.size || listingPublicIds.size
+    ? VehicleListing.find({
+        $or: [
+          ...(listingIds.size ? [{ _id: { $in: [...listingIds] } }] : []),
+          ...(listingPublicIds.size
+            ? [{ listingId: { $in: [...listingPublicIds] } }]
+            : []),
+        ],
+      })
+        .select(
+          "listingId category status vehicleInfo.title owner rejectionReason rejectionReasonCategory planLimitsSnapshot addOns pricing reviewedAt",
+        )
+        .populate("category", "name parentCategory vehicleFormType")
+        .populate("owner", "fullName name email phone countryCode accountType")
+        .lean()
+    : []);
+
+  const listingIdByPurchaseId = new Map(
+    listingPurchases.map((purchase) => [
+      String(purchase._id),
+      String(purchase.listing || ""),
+    ]),
+  );
   const advertisementById = new Map(
     advertisements.map((advertisement) => [String(advertisement._id), advertisement]),
   );
   const listingById = new Map(
     listings.map((listing) => [String(listing._id), listing]),
+  );
+  const listingByPublicId = new Map(
+    listings.map((listing) => [String(listing.listingId || ""), listing]),
   );
 
   return items.map((item) => {
@@ -753,9 +811,15 @@ const enrichWalletTransactionReferences = async (items = []) => {
         ? advertisementById.get(String(item.referenceId || ""))
         : null);
     const listing =
-      listingById.get(String(metadata.listing || metadata.listingObjectId || "")) ||
+      listingById.get(
+        String(metadata.listing || metadata.listingObjectId || metadata.listingId || ""),
+      ) ||
+      listingByPublicId.get(String(metadata.listingId || "")) ||
       (item.referenceModel === "VehicleListing"
         ? listingById.get(String(item.referenceId || ""))
+        : null) ||
+      (item.referenceModel === "ListingPlanPurchase"
+        ? listingById.get(String(listingIdByPurchaseId.get(String(item.referenceId)) || ""))
         : null);
 
     if (advertisement) {
@@ -765,7 +829,11 @@ const enrichWalletTransactionReferences = async (items = []) => {
           type: "Advertisement",
           publicId: advertisement.advertisementId || metadata.advertisementId || "",
           title: advertisement.name || advertisement.details?.businessName || "",
-          category: advertisement.category || "",
+          category:
+            advertisement.categoryLabel ||
+            ADVERTISEMENT_CATEGORY_LABELS[advertisement.category] ||
+            advertisement.category ||
+            "",
           status: advertisement.status || "",
           amount: metadata.refundAmount ?? metadata.totalAmount ?? item.amount,
           reason: advertisement.rejectionReason || "",
@@ -783,7 +851,7 @@ const enrichWalletTransactionReferences = async (items = []) => {
           type: "Listing",
           publicId: listing.listingId || metadata.listingId || "",
           title: listing.vehicleInfo?.title || "",
-          category: listing.category || "",
+          category: getListingCategoryName(listing.category),
           status: listing.status || "",
           amount: metadata.refundAmount ?? item.amount,
           reason: listing.rejectionReason || "",

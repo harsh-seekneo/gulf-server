@@ -992,7 +992,7 @@ export const getRenewalReview = async (userId, planId) => {
         subscriptionId: currentSubscription._id,
       }),
     )
-      .select("_id advertisementId name category status startsAt endsAt planBenefitType")
+      .select("_id advertisementId name category status startsAt endsAt planBenefitType creatives details")
       .sort({ createdAt: -1 })
       .lean(),
   ]);

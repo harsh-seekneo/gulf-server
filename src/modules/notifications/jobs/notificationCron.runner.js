@@ -14,6 +14,10 @@ import {
 import { expirePaymentIntentsJob } from "../../payment/paymentExpiry.job.js";
 import { runJobSafely } from "./notificationJob.utils.js";
 
+const NOTIFICATION_CRON_INTERVAL_MS = 3 * 60 * 1000;
+let notificationCronTimer = null;
+let isNotificationCronRunning = false;
+
 const notificationJobs = [
   ["listing-expiry-reminders", sendListingExpiryRemindersJob],
   ["expire-listings", expireListingsJob],
@@ -36,4 +40,32 @@ export const runNotificationCronJobs = async () => {
   }
 
   return results;
+};
+
+export const startNotificationCronScheduler = () => {
+  if (notificationCronTimer) {
+    return notificationCronTimer;
+  }
+
+  const run = async () => {
+    if (isNotificationCronRunning) {
+      console.warn("[notification-cron] Previous run still in progress; skipping this tick");
+      return;
+    }
+
+    isNotificationCronRunning = true;
+
+    try {
+      const results = await runNotificationCronJobs();
+      console.log("[notification-cron]", JSON.stringify(results));
+    } catch (error) {
+      console.error("[notification-cron]", error);
+    } finally {
+      isNotificationCronRunning = false;
+    }
+  };
+
+  run();
+  notificationCronTimer = setInterval(run, NOTIFICATION_CRON_INTERVAL_MS);
+  return notificationCronTimer;
 };

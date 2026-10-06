@@ -78,11 +78,6 @@ const dealerSubscriptionSchema = new mongoose.Schema(
       default: null,
     },
 
-    largeAdsSpaceSnapshot: {
-      type: Number,
-      default: null,
-    },
-
     smallAdsSpaceSnapshot: {
       type: Number,
       default: null,

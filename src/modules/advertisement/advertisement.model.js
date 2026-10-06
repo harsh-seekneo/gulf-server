@@ -435,7 +435,7 @@ const advertisementSchema = new mongoose.Schema(
 
     planBenefitType: {
       type: String,
-      enum: ["NONE", "HOMEPAGE_BANNER", "LISTING_BANNER", "LARGE_ADS_SPACE", "SMALL_ADS_SPACE"],
+      enum: ["NONE", "HOMEPAGE_BANNER", "LISTING_BANNER", "SMALL_ADS_SPACE"],
       default: "NONE",
     },
 

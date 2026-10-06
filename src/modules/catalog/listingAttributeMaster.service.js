@@ -318,6 +318,7 @@ export const validateListingAttributeValues = async ({
   categoryId,
   data,
   section,
+  requiredKeys,
 }) => {
   if (!categoryId || !["vehicleInfo", "specs", "features"].includes(section)) {
     return;
@@ -331,6 +332,10 @@ export const validateListingAttributeValues = async ({
   if (!attributes.length) {
     return;
   }
+
+  const submittedRequiredKeys = Array.isArray(requiredKeys)
+    ? new Set(requiredKeys.map((key) => String(key)))
+    : null;
 
   for (const attribute of attributes) {
     if (DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(attribute.key))) {
@@ -351,7 +356,12 @@ export const validateListingAttributeValues = async ({
     const skipsRequiredForElectric =
       isElectricFuelType(data) && ELECTRIC_OPTIONAL_ATTRIBUTE_KEYS.has(attribute.key);
 
-    if (attribute.isRequired && !skipsRequiredForElectric && isEmptyValue(value)) {
+    const shouldEnforceRequired =
+      attribute.isRequired &&
+      !skipsRequiredForElectric &&
+      (!submittedRequiredKeys || submittedRequiredKeys.has(attribute.key));
+
+    if (shouldEnforceRequired && isEmptyValue(value)) {
       throw ApiError(400, `${attribute.label} is required`);
     }
 

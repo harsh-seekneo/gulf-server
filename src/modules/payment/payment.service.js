@@ -62,7 +62,6 @@ const FAILED_TAP_STATUSES = new Set([
 const PLAN_AD_BENEFIT_TYPES = {
   HOME_PAGE_BANNER: "HOMEPAGE_BANNER",
   LISTING_BANNER: "LISTING_BANNER",
-  LARGE_CATEGORY_BANNER: "LARGE_ADS_SPACE",
   SMALL_ADVERTISEMENT_SPACE: "SMALL_ADS_SPACE",
 };
 const RENEWABLE_DEALER_SUBSCRIPTION_STATUSES = ["ACTIVE", "EXPIRED"];
@@ -380,7 +379,6 @@ const buildUserSubscriptionPayload = ({
   validityDaysSnapshot: parseDurationDays(plan.listingDuration),
   homepageBannerSnapshot: plan.homepageBanner,
   listingBannerSnapshot: plan.listingBanner,
-  largeAdsSpaceSnapshot: plan.largeAdsSpace,
   smallAdsSpaceSnapshot: plan.smallAdsSpace,
   featuresSnapshot: plan.features,
   pricePaid: price,
@@ -1913,7 +1911,6 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
             : { listingIds: [], advertisementIdsByType: {} },
           homepageBannerSnapshot: resolvedPlanDoc?.homepageBanner ?? null,
           listingBannerSnapshot: resolvedPlanDoc?.listingBanner ?? null,
-          largeAdsSpaceSnapshot: resolvedPlanDoc?.largeAdsSpace ?? null,
           smallAdsSpaceSnapshot: resolvedPlanDoc?.smallAdsSpace ?? null,
           launchOfferEnabledSnapshot: Boolean(resolvedPlanDoc?.launchOfferEnabled),
           launchOfferLabelSnapshot:

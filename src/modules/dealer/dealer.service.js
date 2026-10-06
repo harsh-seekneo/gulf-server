@@ -50,7 +50,7 @@ const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
 const DEALER_SHOWROOM_GALLERY_FOLDER = "dealer-showroom-gallery";
 const DEALER_TOUR_VIDEO_FOLDER = "dealer-profile/tour-videos";
 const DEALER_TOUR_VIDEO_MAX_BYTES = 200 * 1024 * 1024;
-const DEALER_TOUR_VIDEO_PART_SIZE = 8 * 1024 * 1024;
+export const DEALER_TOUR_VIDEO_PART_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TOUR_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
 const RENEWAL_LISTING_STATUSES = ["PUBLISHED", "PENDING_REVIEW", "EXPIRED"];
 const RENEWAL_AD_STATUSES = ["PENDING", "APPROVED", "ACTIVE", "EXPIRED"];
@@ -68,12 +68,6 @@ const PLAN_AD_BENEFITS = {
     subscriptionField: "listingBannerSnapshot",
     benefitType: "LISTING_BANNER",
     label: "Listing Banner",
-  },
-  LARGE_CATEGORY_BANNER: {
-    planField: "largeAdsSpace",
-    subscriptionField: "largeAdsSpaceSnapshot",
-    benefitType: "LARGE_ADS_SPACE",
-    label: "Large Ad Space",
   },
   SMALL_ADVERTISEMENT_SPACE: {
     planField: "smallAdsSpace",
@@ -117,17 +111,17 @@ const deleteStoredFilesSafely = async (keys = []) => {
   );
 };
 
-const getMediaExtension = (fileName = "") => {
+export const getMediaExtension = (fileName = "") => {
   const extension = String(fileName).split(".").pop()?.toLowerCase();
   return extension || "mp4";
 };
 
-const buildDealerTourVideoKey = (dealer, fileName) =>
+ const buildDealerTourVideoKey = (dealer, fileName) =>
   `${DEALER_TOUR_VIDEO_FOLDER}/${dealer._id}/${Date.now()}-${dealer._id}.${getMediaExtension(
     fileName
   )}`;
 
-const validateDealerTourVideo = ({ contentType, fileSize }) => {
+export const validateDealerTourVideo = ({ contentType, fileSize }) => {
   if (!ALLOWED_TOUR_VIDEO_TYPES.includes(contentType)) {
     throw new ApiError(400, "Only MP4, MOV or WEBM videos are allowed");
   }
@@ -267,6 +261,15 @@ const isTradeLicenseDocument = (document) =>
   document?.type === TRADE_LICENSE_DOCUMENT_TYPE ||
   document?.name === TRADE_LICENSE_DOCUMENT_NAME ||
   document?.name === "Trade Licence Certificate";
+
+const verifyTradeLicenseDocuments = (dealer) => {
+  dealer.documents = (dealer.documents || []).map((document) => {
+    if (!isTradeLicenseDocument(document)) return document;
+
+    document.status = "VERIFIED";
+    return document;
+  });
+};
 
 const formatDealerDocument = (document, dealerStatus) => ({
   _id: document._id,
@@ -740,7 +743,6 @@ export const getBusinessPagePlans = async (countryIso) => {
         minimumActiveVehicles: 1,
         homepageBanner: 1,
         listingBanner: 1,
-        largeAdsSpace: 1,
         smallAdsSpace: 1,
         isAddOn: 1,
         status: 1,
@@ -802,7 +804,6 @@ export const getFeaturedAddOnPlans = async (countryIso) => {
         minimumActiveVehicles: 1,
         homepageBanner: 1,
         listingBanner: 1,
-        largeAdsSpace: 1,
         smallAdsSpace: 1,
         isAddOn: 1,
         status: 1,
@@ -1019,7 +1020,6 @@ export const getRenewalReview = async (userId, planId) => {
       activeListingCount: Number(resolvedPlan.activeListingCount || 0),
       homepageBanner: Number(resolvedPlan.homepageBanner || 0),
       listingBanner: Number(resolvedPlan.listingBanner || 0),
-      largeAdsSpace: Number(resolvedPlan.largeAdsSpace || 0),
       smallAdsSpace: Number(resolvedPlan.smallAdsSpace || 0),
     },
     listings,
@@ -1378,7 +1378,6 @@ export const processPayment = async (
       activeListingCountSnapshot: planDoc.activeListingCount,
       homepageBannerSnapshot: planDoc.homepageBanner,
       listingBannerSnapshot: planDoc.listingBanner,
-      largeAdsSpaceSnapshot: planDoc.largeAdsSpace,
       smallAdsSpaceSnapshot: planDoc.smallAdsSpace,
       featuresSnapshot: planDoc.features,
       pricePaid: dealer.selectedPlan.amount,
@@ -1698,6 +1697,10 @@ export const updateReviewStatus = async (id, status, adminUserId, { reason, note
   };
   dealer.isPublished = dealer.status === "APPROVED";
 
+  if (status === "APPROVED") {
+    verifyTradeLicenseDocuments(dealer);
+  }
+
   await dealer.save();
 
   if (status === "APPROVED") {
@@ -1938,6 +1941,14 @@ export const getProfile = async (userId) => {
           status: dealer.subscription.status,
           themeColor: dealer.subscription.plan?.themeColor || "",
           businessFeatures: planFeatures,
+          maxPhotos:
+            dealer.subscription.maxPhotosSnapshot ??
+            dealer.subscription.plan?.maxPhotos ??
+            null,
+          maxVideos:
+            dealer.subscription.maxVideosSnapshot ??
+            dealer.subscription.plan?.maxVideos ??
+            null,
           ...buildDealerSubscriptionDisplayMeta(dealer.subscription),
         }
       : null,
@@ -2196,8 +2207,6 @@ export const getSubscription = async (userId) => {
         subscription.homepageBannerSnapshot ?? subscription.plan?.homepageBanner ?? null,
       listingBanner:
         subscription.listingBannerSnapshot ?? subscription.plan?.listingBanner ?? null,
-      largeAdsSpace:
-        subscription.largeAdsSpaceSnapshot ?? subscription.plan?.largeAdsSpace ?? null,
       smallAdsSpace:
         subscription.smallAdsSpaceSnapshot ?? subscription.plan?.smallAdsSpace ?? null,
       features: subscription.plan?.features || [],
@@ -2243,8 +2252,6 @@ export const getSubscription = async (userId) => {
     listingBanner:
       subscription.listingBannerSnapshot ?? subscription.plan?.listingBanner ?? null,
 
-    largeAdsSpace:
-      subscription.largeAdsSpaceSnapshot ?? subscription.plan?.largeAdsSpace ?? null,
 
     smallAdsSpace:
       subscription.smallAdsSpaceSnapshot ?? subscription.plan?.smallAdsSpace ?? null,
@@ -2367,8 +2374,23 @@ export const updateCoverBanner = async (userId, file) => {
 };
 
 const getDealerMediaLimits = async (dealer) => {
+  const getSelectedPlanLimits = async () => {
+    if (!dealer?.selectedPlan?.plan) {
+      return { maxPhotos: null, maxVideos: null };
+    }
+
+    const selectedPlan = await SubscriptionPlan.findById(dealer.selectedPlan.plan)
+      .select("maxPhotos maxVideos")
+      .lean();
+
+    return {
+      maxPhotos: selectedPlan?.maxPhotos ?? null,
+      maxVideos: selectedPlan?.maxVideos ?? null,
+    };
+  };
+
   if (!dealer?.subscription) {
-    return { maxPhotos: null, maxVideos: null };
+    return getSelectedPlanLimits();
   }
 
   const subscription = await DealerSubscription.findById(dealer.subscription)
@@ -2376,7 +2398,7 @@ const getDealerMediaLimits = async (dealer) => {
     .lean();
 
   if (!subscription || subscription.status !== "ACTIVE") {
-    return { maxPhotos: null, maxVideos: null };
+    return getSelectedPlanLimits();
   }
 
   return {
@@ -2432,6 +2454,48 @@ export const uploadShowroomGallery = async (userId, files = []) => {
   ];
 
   await dealer.save();
+
+  return getProfile(userId);
+};
+
+export const removeShowroomGalleryImage = async (
+  userId,
+  { imageKey = "", imageUrl = "" } = {}
+) => {
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } });
+
+  if (!dealer) {
+    throw new ApiError(404, "Dealer not found");
+  }
+
+  const gallery = dealer.branding?.showroomGallery || [];
+  const image = gallery.find(
+    (item) =>
+      (imageKey && item?.key === imageKey) ||
+      (imageUrl && item?.url === imageUrl)
+  );
+
+  if (!image) {
+    throw new ApiError(404, "Showroom image not found");
+  }
+
+  dealer.branding.showroomGallery = gallery.filter(
+    (item) =>
+      !(
+        (imageKey && item?.key === imageKey) ||
+        (imageUrl && item?.url === imageUrl)
+      )
+  );
+
+  await dealer.save();
+
+  if (image.key) {
+    try {
+      await deleteFile(image.key);
+    } catch (error) {
+      console.error("[removeShowroomGalleryImage cleanup]", error);
+    }
+  }
 
   return getProfile(userId);
 };

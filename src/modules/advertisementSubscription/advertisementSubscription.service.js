@@ -1,5 +1,6 @@
 import AdvertisementSubscription from "./advertisementSubscription.model.js";
 import {
+  ACTIVE_ADVERTISEMENT_CATEGORIES,
   ADVERTISEMENT_CATEGORY_LABELS,
   ADVERTISEMENT_CATEGORY_LABELS_BY_LANGUAGE,
   ADVERTISEMENT_DURATIONS,
@@ -95,6 +96,10 @@ export const resolveAdvertisementSubscriptionForCountry = (
 };
 
 export const createAdvertisementSubscriptionService = async (payload) => {
+  if (!ACTIVE_ADVERTISEMENT_CATEGORIES.includes(payload.category)) {
+    throw ApiError(400, "Selected advertisement placement is no longer available");
+  }
+
   const existing = await AdvertisementSubscription.findOne({
     category: payload.category,
     isDeleted: false,
@@ -135,7 +140,7 @@ export const getAdvertisementSubscriptionsService = async (
   countryIso = BAHRAIN_COUNTRY_ISO,
 ) => {
   const subscriptions = await AdvertisementSubscription.aggregate([
-    { $match: { isDeleted: false } },
+    { $match: { isDeleted: false, category: { $in: ACTIVE_ADVERTISEMENT_CATEGORIES } } },
     { $sort: { category: 1 } },
     {
       $project: {
@@ -163,7 +168,7 @@ export const getAdvertisementSubscriptionByCategoryService = async (
   countryIso = BAHRAIN_COUNTRY_ISO,
 ) => {
   const subscription = await AdvertisementSubscription.findOne({
-    category,
+    category: { $eq: category, $in: ACTIVE_ADVERTISEMENT_CATEGORIES },
     isDeleted: false,
   }).lean();
 

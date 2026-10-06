@@ -36,16 +36,16 @@ router.post(
   validateRequest(adminCreateVerifiedDealerSchema),
   adminController.createVerifiedDealer
 );
-router.post(
-  "/assets/showroomTourVideo",
-  uploadVehicleMedia.single("video"),
-  uploadSingleFile({ folder: "dealer-admin-assets" }),
-  (req, _res, next) => {
-    req.params.assetType = "showroomTourVideo";
-    next();
-  },
-  adminController.uploadDealerAsset
-);
+// router.post(
+//   "/assets/showroomTourVideo",
+//   uploadVehicleMedia.single("video"),
+//   uploadSingleFile({ folder: "dealer-admin-assets" }),
+//   (req, _res, next) => {
+//     req.params.assetType = "showroomTourVideo";
+//     next();
+//   },
+//   adminController.uploadDealerAsset
+// );
 router.post(
   "/assets/:assetType",
   upload.single("file"),
@@ -62,6 +62,12 @@ router.post(
   validateRequest(adminDealerVerifyPhoneOtpSchema),
   adminController.verifyDealerPhoneOtp
 );
+
+router.post("/assets/showroomTourVideo/multipart/start", adminController.startTourVideoUpload);
+router.post("/assets/showroomTourVideo/multipart/part-url", adminController.getTourVideoPartUrl);
+router.post("/assets/showroomTourVideo/multipart/complete", adminController.completeTourVideoUpload);
+router.post("/assets/showroomTourVideo/multipart/abort", adminController.abortTourVideoUpload);
+
 router.get(
   "/:id",
   validateRequest(dealerDetailQuerySchema, "query"),
@@ -90,5 +96,7 @@ router.patch(
   validateRequest(reviewActionSchema),
   adminController.markIncomplete
 );
+
+
 
 export default router;

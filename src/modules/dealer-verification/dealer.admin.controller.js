@@ -326,3 +326,17 @@ export const verifyDealerPhoneOtp = asyncHandler(async(req,res)=>{
   );
 
 });
+
+const adminId = (req) =>  req.admin?._id; 
+
+export const startTourVideoUpload = asyncHandler(async (req, res) =>
+  ApiResponse(res, 200, await dealerService.startAdminTourVideoUpload(adminId(req), req.body), "Video upload started"));
+
+export const getTourVideoPartUrl = asyncHandler(async (req, res) =>
+  ApiResponse(res, 200, await dealerService.getAdminTourVideoPartUrl(adminId(req), req.body), "Part URL generated"));
+
+export const completeTourVideoUpload = asyncHandler(async (req, res) =>
+  ApiResponse(res, 200, await dealerService.completeAdminTourVideoUpload(adminId(req), req.body), "Video uploaded"));
+
+export const abortTourVideoUpload = asyncHandler(async (req, res) =>
+  ApiResponse(res, 200, await dealerService.abortAdminTourVideoUpload(adminId(req), req.body), "Video upload aborted"));

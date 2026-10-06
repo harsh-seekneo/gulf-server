@@ -65,7 +65,7 @@ const assertPlanFieldRules = ({ existingPlan = null, payload }) => {
 
   const allowsAdSpace = !isAddOn && AD_SPACE_ALLOWED_CATEGORIES.includes(category);
 
-  for (const key of ["homepageBanner", "listingBanner", "largeAdsSpace", "smallAdsSpace"]) {
+  for (const key of ["homepageBanner", "listingBanner", "smallAdsSpace"]) {
     if (!allowsAdSpace && hasProvidedValue(payload, key)) {
       throw ApiError(
         400,
@@ -121,7 +121,6 @@ const PLAN_PROJECTION = {
   minimumActiveVehicles: 1,
   homepageBanner: 1,
   listingBanner: 1,
-  largeAdsSpace: 1,
   smallAdsSpace: 1,
   isAddOn: 1,
   status: 1,

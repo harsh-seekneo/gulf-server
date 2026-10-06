@@ -27,7 +27,7 @@ export const DEFAULT_ADVERTISEMENT_BUNDLES = [
   {
     code: "BUSINESS_PROMOTION",
     name: "Business Promotion",
-    description: "Homepage Banner + Listing Page Banner + Large Category Ad",
+    description: "Homepage Banner + Listing Page Banner",
     baseDurationDays: 30,
     bundlePrice: 10.9,
     status: "ACTIVE",
@@ -35,14 +35,13 @@ export const DEFAULT_ADVERTISEMENT_BUNDLES = [
     items: [
       { category: "HOME_PAGE_BANNER", quantity: 1 },
       { category: "LISTING_BANNER", quantity: 1 },
-      { category: "LARGE_CATEGORY_BANNER", quantity: 1 },
     ],
   },
   {
     code: "PREMIUM_PROMOTION",
     name: "Premium Promotion",
     description:
-      "Homepage Banner + Listing Page Banner + Large Category Ad + 2 Small Ad Spaces",
+      "Homepage Banner + Listing Page Banner + 2 Small Ad Spaces",
     baseDurationDays: 30,
     bundlePrice: 12.9,
     status: "ACTIVE",
@@ -51,7 +50,6 @@ export const DEFAULT_ADVERTISEMENT_BUNDLES = [
     items: [
       { category: "HOME_PAGE_BANNER", quantity: 1 },
       { category: "LISTING_BANNER", quantity: 1 },
-      { category: "LARGE_CATEGORY_BANNER", quantity: 1 },
       { category: "SMALL_ADVERTISEMENT_SPACE", quantity: 2 },
     ],
   },

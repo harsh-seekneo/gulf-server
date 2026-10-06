@@ -4071,9 +4071,6 @@ const stepFieldMap = {
   },
 };
 
-const isBlankValue = (value) =>
-  value === undefined || value === null || String(value).trim() === "";
-
 const RENTAL_PERIODS = ["daily", "weekly", "monthly"];
 
 const normalizePositiveNumber = (value) => {
@@ -4151,29 +4148,12 @@ const isListingPricingComplete = (listing) => {
 const isElectricFuelValue = (value) =>
   String(value || "").trim().toLowerCase() === "electric";
 
-const formTypeHasEngineCapacityInVehicleInfo = (category) =>
-  String(category?.vehicleFormType || "").toUpperCase() === "CAR";
-
-const formTypeHasEngineCapacityInSpecs = (category) =>
-  ["MOTORBIKE", "HEAVY_EQUIPMENT", "BUGGY"].includes(
-    String(category?.vehicleFormType || "").toUpperCase(),
-  );
-
-const formTypeHasNumberOfCylinders = (category) =>
-  String(category?.vehicleFormType || "").toUpperCase() === "CAR";
-
-const isMotorbikeCategory = (category) => {
-  const formType = String(category?.vehicleFormType || "").toUpperCase();
-  const name = String(category?.name || "").toLowerCase();
-  return (
-    formType === "MOTORBIKE" ||
-    name.includes("motorcycle") ||
-    name.includes("motercycle")
-  );
-};
-
 export const saveListingStepService = async (listingId, userId, step, data) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
+  const partialRequiredKeys = Array.isArray(data.__partialRequiredKeys)
+    ? data.__partialRequiredKeys
+    : null;
+  delete data.__partialRequiredKeys;
 
   if (!["DRAFT", "PENDING_REVIEW", "REJECTED"].includes(listing.status)) {
     throw ApiError(400, "This listing can no longer be edited");
@@ -4223,9 +4203,6 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
       data.companyName = "";
     }
 
-    const category = await Category.findById(listing.category)
-      .select("name vehicleFormType")
-      .lean();
     const fuelType = data.fuelType || listing.vehicleInfo?.fuelType;
 
     if (isElectricFuelValue(fuelType)) {
@@ -4237,31 +4214,15 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
         numberOfCylinders: null,
       };
       listing.markModified("specs");
-    } else if (fuelType && formTypeHasEngineCapacityInVehicleInfo(category) && isBlankValue(data.engineCapacity)) {
-      throw ApiError(400, "Engine Capacity (cc) is required");
     }
   }
 
   if (step === 5) {
-    const category = await Category.findById(listing.category)
-      .select("name vehicleFormType")
-      .lean();
     const fuelType = data.fuelType || listing.vehicleInfo?.fuelType;
 
     if (isElectricFuelValue(fuelType)) {
       data.engineCapacity = null;
       data.numberOfCylinders = null;
-    } else if (fuelType) {
-      if (
-        (isMotorbikeCategory(category) || formTypeHasEngineCapacityInSpecs(category)) &&
-        isBlankValue(data.engineCapacity)
-      ) {
-        throw ApiError(400, "Engine Capacity (cc) is required");
-      }
-
-      if (formTypeHasNumberOfCylinders(category) && isBlankValue(data.numberOfCylinders)) {
-        throw ApiError(400, "Number of Cylinders is required");
-      }
     }
   }
 
@@ -4281,6 +4242,7 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
           : {}),
       },
       section: sectionByStep[step],
+      requiredKeys: partialRequiredKeys,
     });
   }
 

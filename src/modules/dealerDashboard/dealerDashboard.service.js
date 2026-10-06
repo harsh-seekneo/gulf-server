@@ -10,6 +10,7 @@ import { countDealerLeadsService } from "../leads/lead.service.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import Advertisement from "../advertisement/advertisement.model.js";
 import {
+  ACTIVE_ADVERTISEMENT_CATEGORIES,
   ADVERTISEMENT_CATEGORY_LABELS,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
 
@@ -63,8 +64,6 @@ const getSubscriptionStatus = async (dealer) => {
       dealerSubscription.homepageBannerSnapshot ?? dealerSubscription.plan?.homepageBanner ?? null,
     LISTING_BANNER:
       dealerSubscription.listingBannerSnapshot ?? dealerSubscription.plan?.listingBanner ?? null,
-    LARGE_CATEGORY_BANNER:
-      dealerSubscription.largeAdsSpaceSnapshot ?? dealerSubscription.plan?.largeAdsSpace ?? null,
     SMALL_ADVERTISEMENT_SPACE:
       dealerSubscription.smallAdsSpaceSnapshot ?? dealerSubscription.plan?.smallAdsSpace ?? null,
   };
@@ -95,9 +94,9 @@ const getSubscriptionStatus = async (dealer) => {
 };
 
 const buildAdPlacementUsage = (usedByPlacement = {}, limitsByPlacement = {}) =>
-  Object.entries(ADVERTISEMENT_CATEGORY_LABELS).map(([category, label]) => ({
+  ACTIVE_ADVERTISEMENT_CATEGORIES.map((category) => ({
     category,
-    label,
+    label: ADVERTISEMENT_CATEGORY_LABELS[category] || category,
     used: Number(usedByPlacement[category] || 0),
     limit: limitsByPlacement?.[category] ?? null,
   }));

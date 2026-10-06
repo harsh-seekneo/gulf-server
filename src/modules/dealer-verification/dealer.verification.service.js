@@ -38,12 +38,29 @@ import {
 import { sendUserEmailVerification } from "../../utils/email.service.js";
 import AdminDealerPhoneVerification from "./adminDealerPhoneVerification.model.js";
 import { grantDealerSubscriptionByAdminService } from "../payment/payment.service.js";
+import { abortMultipartUpload, buildStoragePublicUrl, completeMultipartUpload, createMultipartUpload, getMultipartPartUploadUrl } from "../../utils/storage.service.js";
 
 const diffDays = (startDate, endDate) =>
   Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
 
 const GCC_COUNTRY_ISOS = ["BH", "SA", "AE", "QA", "KW", "OM"];
 const GCC_COUNTRY_CODES = ["+973", "+966", "+971", "+974", "+965", "+968"];
+const TRADE_LICENSE_DOCUMENT_NAME = "Trade License Certificate";
+const TRADE_LICENSE_DOCUMENT_TYPE = "TRADE_LICENSE_CERTIFICATE";
+
+const isTradeLicenseDocument = (document) =>
+  document?.type === TRADE_LICENSE_DOCUMENT_TYPE ||
+  document?.name === TRADE_LICENSE_DOCUMENT_NAME ||
+  document?.name === "Trade Licence Certificate";
+
+const verifyTradeLicenseDocuments = (dealer) => {
+  dealer.documents = (dealer.documents || []).map((document) => {
+    if (!isTradeLicenseDocument(document)) return document;
+
+    document.status = "VERIFIED";
+    return document;
+  });
+};
 
 const getAdminCountryUserFilter = async (country = "") => {
   const normalizedCountry = getNormalizedAdminCountry(country);
@@ -287,7 +304,7 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
   }
 
   if (!["PENDING_ACTIVATION", "ACTIVE"].includes(subscription.status)) {
-    throw new ApiError(400, "Business subscription cannot be activated");
+    throw ApiError(400, "Business subscription cannot be activated");
   }
 
   const previousPurchaseCount = await DealerSubscription.countDocuments({
@@ -425,7 +442,7 @@ export const updateReviewStatus = async (
 
 
   if(!dealer){
-    throw new ApiError(
+    throw ApiError(
       404,
       "Dealer not found"
     );
@@ -489,8 +506,8 @@ export const updateReviewStatus = async (
   dealer.isPublished =
     dealer.status === "APPROVED";
 
-  if (!isProfileChangeReview) {
-    dealer.documents.status= status;
+  if (status === "APPROVED") {
+    verifyTradeLicenseDocuments(dealer);
   }
 
 
@@ -581,7 +598,7 @@ export const deleteDealerAccountByAdmin = async (
     const dealer = await Dealer.findById(id).session(session);
 
     if (!dealer) {
-      throw new ApiError(404, "Dealer not found");
+      throw ApiError(404, "Dealer not found");
     }
 
     const user = await User.findById(dealer.user)
@@ -591,7 +608,7 @@ export const deleteDealerAccountByAdmin = async (
       .session(session);
 
     if (!user) {
-      throw new ApiError(404, "Dealer user account not found");
+      throw ApiError(404, "Dealer user account not found");
     }
 
     if (user.accountDeletion?.isDeleted) {
@@ -906,6 +923,11 @@ export const createVerifiedDealerByAdmin = async ({ payload, adminUserId }) => {
 
     const selectedAddOnsForPlanSubmit = payload.dealer.selectedAddOns || [];
 
+    const tourVideo = payload.dealer?.branding?.showroomTourVideo;
+if (tourVideo?.key) {
+  assertAdminTourVideoKey(adminUserId, tourVideo.key);
+}
+
     await userDealerService.saveDraft(user._id, {
       ...payload.dealer,
       selectedAddOns: [],
@@ -1050,7 +1072,7 @@ export const getByIdForAdmin = async(id, country = "")=>{
 
   if(!dealer){
 
-    throw new ApiError(
+    throw ApiError(
       404,
       "Dealer not found"
     );
@@ -1060,4 +1082,65 @@ export const getByIdForAdmin = async(id, country = "")=>{
 
   return dealer;
 
+};
+
+
+const ADMIN_TOUR_VIDEO_FOLDER = "dealer-profile/tour-videos/admin-uploads";
+
+
+const buildAdminTourVideoKey = (adminId, fileName) =>
+  `${ADMIN_TOUR_VIDEO_FOLDER}/${adminId}/${Date.now()}-${crypto.randomUUID()}.${userDealerService.getMediaExtension(fileName)}`;
+
+export const assertAdminTourVideoKey = (adminId, key) => {
+  if (!key || !String(key).startsWith(`${ADMIN_TOUR_VIDEO_FOLDER}/${adminId}/`)) {
+    throw ApiError(400, "Invalid video upload key");
+  }
+};
+
+export const startAdminTourVideoUpload = async (adminId, { fileName, contentType, fileSize }) => {
+  userDealerService.validateDealerTourVideo({ contentType, fileSize });
+  const upload = await createMultipartUpload({
+    key: buildAdminTourVideoKey(adminId, fileName),
+    contentType,
+  });
+  return { ...upload, partSize: userDealerService.DEALER_TOUR_VIDEO_PART_SIZE, expiresIn: 900 };
+};
+
+export const getAdminTourVideoPartUrl = async (adminId, { key, uploadId, partNumber }) => {
+  assertAdminTourVideoKey(adminId, key);
+  const uploadUrl = await getMultipartPartUploadUrl({ key, uploadId, partNumber, expiresIn: 900 });
+  return { uploadUrl, expiresIn: 900 };
+};
+
+export const completeAdminTourVideoUpload = async (
+  adminId,
+  { key, uploadId, parts, fileName, contentType, fileSize }
+) => {
+  assertAdminTourVideoKey(adminId, key);
+  userDealerService.validateDealerTourVideo({ contentType, fileSize });
+
+  if (!Array.isArray(parts) || !parts.length) {
+    throw ApiError(400, "Uploaded video parts are required");
+  }
+
+  const uploaded = await completeMultipartUpload({
+    key,
+    uploadId,
+    parts: parts.map((p) => ({
+      eTag: p.eTag || p.ETag,
+      partNumber: p.partNumber || p.PartNumber,
+    })),
+  });
+
+  return {
+    url: uploaded.url || buildStoragePublicUrl(uploaded.key),
+    key: uploaded.key,
+    fileName,
+  };
+};
+
+export const abortAdminTourVideoUpload = async (adminId, { key, uploadId }) => {
+  assertAdminTourVideoKey(adminId, key);
+  await abortMultipartUpload({ key, uploadId });
+  return { key };
 };

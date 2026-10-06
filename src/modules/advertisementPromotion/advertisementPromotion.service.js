@@ -14,10 +14,16 @@ import {
   roundMoney,
 } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 import {
+  ACTIVE_ADVERTISEMENT_CATEGORIES,
   ADVERTISEMENT_CATEGORY_LABELS,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
 
 const serializeDate = (value) => (value ? new Date(value) : null);
+
+const filterActiveBundleItems = (items = []) =>
+  (items || []).filter((item) =>
+    ACTIVE_ADVERTISEMENT_CATEGORIES.includes(item?.category),
+  );
 
 const findTierPrice = (subscription, durationDays) => {
   const tier = (subscription?.pricingTiers || []).find(
@@ -45,7 +51,7 @@ const getCountryAdvertisementPricingReadiness = async ({
   const missingPricing = [];
   const resolvedPlans = [];
 
-  for (const category of Object.keys(ADVERTISEMENT_CATEGORY_LABELS)) {
+  for (const category of ACTIVE_ADVERTISEMENT_CATEGORIES) {
     const subscription = subscriptionByCategory.get(category);
     const resolvedSubscription = subscription
       ? resolveAdvertisementSubscriptionForCountry(subscription, normalizedCountryIso)
@@ -98,7 +104,7 @@ export const calculateBundlePricingForCountry = async ({
   let vatPercentage = 0;
   const missingPricing = [];
 
-  for (const item of items || []) {
+  for (const item of filterActiveBundleItems(items)) {
     const subscription = subscriptionByCategory.get(item.category);
     const resolvedSubscription = subscription
       ? resolveAdvertisementSubscriptionForCountry(subscription, normalizedCountryIso)
@@ -152,7 +158,7 @@ export const calculateBundlePricingForCountry = async ({
 const attachBundleComputedFields = async (bundle) => {
   const bundleObject = bundle?.toObject ? bundle.toObject() : { ...bundle };
   const pricing = await calculateBundlePricingForCountry({
-    items: bundleObject.items,
+    items: filterActiveBundleItems(bundleObject.items),
     durationDays: bundleObject.baseDurationDays,
     countryIso: bundleObject.countryIso,
   });
@@ -178,7 +184,7 @@ const assertBundleCanBeActive = async (payload) => {
   }
 
   const pricing = await calculateBundlePricingForCountry({
-    items: payload.items,
+    items: filterActiveBundleItems(payload.items),
     durationDays: payload.baseDurationDays,
     countryIso: payload.countryIso,
   });
@@ -299,7 +305,7 @@ export const updateAdvertisementPromotionBundleService = async ({
     name: payload.name ?? bundle.name,
     description: payload.description ?? bundle.description,
     baseDurationDays: payload.baseDurationDays ?? bundle.baseDurationDays,
-    items: payload.items ?? bundle.items,
+    items: filterActiveBundleItems(payload.items ?? bundle.items),
     bundlePrice: payload.bundlePrice ?? bundle.bundlePrice,
     status: payload.status ?? bundle.status,
     displayOrder: payload.displayOrder ?? bundle.displayOrder,

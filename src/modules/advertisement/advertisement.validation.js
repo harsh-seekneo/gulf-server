@@ -1,6 +1,7 @@
 import Joi from "joi";
 
 import {
+  ACTIVE_ADVERTISEMENT_CATEGORIES,
   ADVERTISEMENT_CATEGORIES,
   ADVERTISEMENT_DURATIONS,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
@@ -38,7 +39,7 @@ const csvAdvertisementCategoriesSchema = Joi.string()
       .map((item) => item.trim())
       .filter(Boolean);
     const hasInvalidCategory = categories.some(
-      (category) => !ADVERTISEMENT_CATEGORIES.includes(category),
+      (category) => !ACTIVE_ADVERTISEMENT_CATEGORIES.includes(category),
     );
 
     return hasInvalidCategory ? helpers.error("any.only") : value;
@@ -85,7 +86,7 @@ const advertisementDetailsSchema = Joi.alternatives()
 
 const bundleSlotSchema = Joi.object({
   slotIndex: Joi.number().integer().min(1).required(),
-  category: Joi.string().valid(...ADVERTISEMENT_CATEGORIES).required(),
+  category: Joi.string().valid(...ACTIVE_ADVERTISEMENT_CATEGORIES).required(),
   name: Joi.string().trim().max(120).allow("", null).default(""),
   redirectTo: Joi.string()
     .trim()
@@ -140,7 +141,7 @@ export const advertisementListQuerySchema = Joi.object({
   countryIso: Joi.string().trim().uppercase().length(2).allow("", null),
   createdByUser: mongoId.allow("", null),
   category: Joi.string()
-    .valid(...ADVERTISEMENT_CATEGORIES)
+    .valid(...ACTIVE_ADVERTISEMENT_CATEGORIES)
     .allow("", null),
   status: Joi.string()
     .valid("PENDING", "APPROVED", "REJECTED", "ACTIVE", "INACTIVE", "EXPIRED")
@@ -153,7 +154,7 @@ export const userAdvertisementListQuerySchema = Joi.object({
   lang: Joi.string().valid("en", "ar").optional(),
   search: Joi.string().trim().allow("", null).default(""),
   category: Joi.string()
-    .valid(...ADVERTISEMENT_CATEGORIES)
+    .valid(...ACTIVE_ADVERTISEMENT_CATEGORIES)
     .allow("", null),
   status: Joi.string()
     .valid("DRAFT", "PENDING", "APPROVED", "REJECTED", "ACTIVE", "INACTIVE", "EXPIRED")
@@ -194,7 +195,7 @@ export const createAdvertisementSchema = Joi.object({
   name: Joi.string().trim().min(2).max(120).required(),
 
   category: Joi.string()
-    .valid(...ADVERTISEMENT_CATEGORIES)
+    .valid(...ACTIVE_ADVERTISEMENT_CATEGORIES)
     .when("packageType", {
       is: "BUNDLE",
       then: Joi.allow("", null),
@@ -242,7 +243,7 @@ export const saveAdvertisementDraftSchema = Joi.object({
   name: Joi.string().trim().max(120).allow("", null).default(""),
 
   category: Joi.string()
-    .valid(...ADVERTISEMENT_CATEGORIES)
+    .valid(...ACTIVE_ADVERTISEMENT_CATEGORIES)
     .allow("", null),
 
   packageType: packageTypeSchema,
@@ -271,7 +272,7 @@ export const saveAdvertisementDraftSchema = Joi.object({
 export const updateAdvertisementSchema = Joi.object({
   name: Joi.string().trim().min(2).max(120),
 
-  category: Joi.string().valid(...ADVERTISEMENT_CATEGORIES),
+  category: Joi.string().valid(...ACTIVE_ADVERTISEMENT_CATEGORIES),
 
   redirectTo: Joi.string()
     .trim()

@@ -176,8 +176,6 @@ export const createSubscriptionPlanSchema = Joi.object({
 
   listingBanner: Joi.number().integer().min(0).allow(null),
 
-  largeAdsSpace: Joi.number().integer().min(0).allow(null),
-
   smallAdsSpace: Joi.number().integer().min(0).allow(null),
 
   features: Joi.array().items(Joi.string().trim().min(1).max(200)).default([]),
@@ -199,7 +197,6 @@ export const updateSubscriptionPlanSchema = Joi.object({
   activeListingCount: Joi.number().integer().min(0).allow(null),
   homepageBanner: Joi.number().integer().min(0).allow(null),
   listingBanner: Joi.number().integer().min(0).allow(null),
-  largeAdsSpace: Joi.number().integer().min(0).allow(null),
   smallAdsSpace: Joi.number().integer().min(0).allow(null),
   features: Joi.array().items(Joi.string().trim().min(1).max(200)),
   promotionType: promotionTypeSchema,
@@ -224,7 +221,6 @@ export const bulkUpdateSubscriptionPlansSchema = Joi.object({
         activeListingCount: Joi.number().integer().min(0).allow(null),
         homepageBanner: Joi.number().integer().min(0).allow(null),
         listingBanner: Joi.number().integer().min(0).allow(null),
-        largeAdsSpace: Joi.number().integer().min(0).allow(null),
         smallAdsSpace: Joi.number().integer().min(0).allow(null),
         features: Joi.array().items(Joi.string().trim().min(1).max(200)),
         promotionType: promotionTypeSchema,

@@ -13,6 +13,7 @@ import { getDealerSubscriptionCycleEndDate } from "../dealerSubscription/dealerS
 import User from "../user/user.model.js";
 import Admin from "../admin/admin.model.js";
 import {
+  ACTIVE_ADVERTISEMENT_CATEGORIES,
   ADVERTISEMENT_CATEGORY_LABELS,
   ADVERTISEMENT_CATEGORY_LABELS_BY_LANGUAGE,
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
@@ -333,11 +334,6 @@ const PLAN_BENEFIT_BY_AD_CATEGORY = {
     field: "listingBannerSnapshot",
     planField: "listingBanner",
     type: "LISTING_BANNER",
-  },
-  LARGE_CATEGORY_BANNER: {
-    field: "largeAdsSpaceSnapshot",
-    planField: "largeAdsSpace",
-    type: "LARGE_ADS_SPACE",
   },
   SMALL_ADVERTISEMENT_SPACE: {
     field: "smallAdsSpaceSnapshot",
@@ -1669,6 +1665,7 @@ export const getAdvertisementsService = async (query) => {
   const filter = {
     isDeleted: false,
     status: { $ne: "DRAFT" },
+    category: { $in: ACTIVE_ADVERTISEMENT_CATEGORIES },
   };
 
   if (query.search) {
@@ -1687,7 +1684,7 @@ export const getAdvertisementsService = async (query) => {
     filter.createdByUser = query.createdByUser;
   }
 
-  if (query.category) {
+  if (query.category && ACTIVE_ADVERTISEMENT_CATEGORIES.includes(query.category)) {
     filter.category = query.category;
   }
 
@@ -1836,6 +1833,7 @@ export const getPublicAdvertisementsService = async (query = {}, language = "en"
   const filter = {
     isDeleted: false,
     status: "ACTIVE",
+    category: { $in: ACTIVE_ADVERTISEMENT_CATEGORIES },
     $and: [
       {
         $or: [
@@ -1854,9 +1852,15 @@ export const getPublicAdvertisementsService = async (query = {}, language = "en"
 
   const categoryValues = parseCsv(query.category);
   if (categoryValues.length === 1) {
-    filter.category = categoryValues[0];
+    filter.category = ACTIVE_ADVERTISEMENT_CATEGORIES.includes(categoryValues[0])
+      ? categoryValues[0]
+      : { $in: [] };
   } else if (categoryValues.length > 1) {
-    filter.category = { $in: categoryValues };
+    filter.category = {
+      $in: categoryValues.filter((category) =>
+        ACTIVE_ADVERTISEMENT_CATEGORIES.includes(category),
+      ),
+    };
   }
 
   if (query.createdByUser && mongoose.Types.ObjectId.isValid(query.createdByUser)) {
@@ -2007,6 +2011,7 @@ export const getUserAdvertisementsService = async ({
   const filter = {
     createdByUser: new mongoose.Types.ObjectId(userId),
     isDeleted: false,
+    category: { $in: ACTIVE_ADVERTISEMENT_CATEGORIES },
     $nor: [
       {
         packageType: "BUNDLE",
@@ -2020,7 +2025,7 @@ export const getUserAdvertisementsService = async ({
     filter.status = query.status;
   }
 
-  if (query.category) {
+  if (query.category && ACTIVE_ADVERTISEMENT_CATEGORIES.includes(query.category)) {
     filter.category = query.category;
   }
 

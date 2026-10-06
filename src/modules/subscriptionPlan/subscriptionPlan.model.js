@@ -287,11 +287,6 @@ const subscriptionPlanSchema = new mongoose.Schema(
       default: null,
     },
 
-    largeAdsSpace: {
-      type: Number,
-      default: null,
-    },
-
     smallAdsSpace: {
       type: Number,
       default: null,
@@ -492,7 +487,6 @@ subscriptionPlanSchema.pre("validate", function () {
   if (!canHaveAdSpaces(this)) {
     this.homepageBanner = null;
     this.listingBanner = null;
-    this.largeAdsSpace = null;
     this.smallAdsSpace = null;
   }
 

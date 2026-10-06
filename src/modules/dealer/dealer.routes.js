@@ -146,6 +146,10 @@ router.post(
   upload.array("showroomGallery", 12),
   dealerController.uploadShowroomGallery
 );
+router.delete(
+  "/profile/showroom-gallery",
+  dealerController.removeShowroomGalleryImage
+);
 router.post("/profile/tour-video/multipart/start", dealerController.startTourVideoMultipartUpload);
 router.post("/profile/tour-video/multipart/part-url", dealerController.getTourVideoMultipartPartUrl);
 router.post("/profile/tour-video/multipart/complete", dealerController.completeTourVideoMultipartUpload);

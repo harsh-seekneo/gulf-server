@@ -1100,6 +1100,8 @@ export const creditListingRefundService = async ({
     paymentIntent,
     session,
   });
+  const refundReferenceModel = paymentIntent?._id ? "PaymentIntent" : "ListingPlanPurchase";
+  const refundReferenceId = paymentIntent?._id || purchase._id;
   const creditResult = await creditWalletService({
     userId: purchase.user,
     amount: refundAmount,
@@ -1108,13 +1110,14 @@ export const creditListingRefundService = async ({
       listing?.pricing?.currency ||
       getWalletCurrency(),
     type: "LISTING_REFUND",
-    referenceModel: "ListingPlanPurchase",
-    referenceId: purchase._id,
+    referenceModel: refundReferenceModel,
+    referenceId: refundReferenceId,
     description: `Refund for rejected listing ${listing?.listingId || listing?._id}`,
     metadata: {
       listingId: listing?.listingId,
       listing: listing?._id,
       purchase: purchase._id,
+      paymentIntent: paymentIntent?._id || null,
       plan: purchase.plan,
       planName: purchase.planNameSnapshot,
       basePrice: purchase.basePrice,

@@ -519,6 +519,20 @@ export const uploadShowroomGallery = asyncHandler(async (req, res) => {
   );
 });
 
+export const removeShowroomGalleryImage = asyncHandler(async (req, res) => {
+  const profile = await dealerService.removeShowroomGalleryImage(
+    req.user._id,
+    req.body || {}
+  );
+
+  return ApiResponse(
+    res,
+    200,
+    profile,
+    "Showroom image removed successfully"
+  );
+});
+
 export const startTourVideoMultipartUpload = asyncHandler(async (req, res) => {
   const upload = await dealerService.startTourVideoMultipartUpload(
     req.user._id,

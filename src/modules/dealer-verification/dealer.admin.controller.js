@@ -295,6 +295,21 @@ export const uploadDealerAsset = asyncHandler(async(req,res)=>{
 
 });
 
+export const deleteDealerAsset = asyncHandler(async(req,res)=>{
+
+  const result = await dealerService.deleteAdminDealerAsset({
+    key: req.body?.key,
+  });
+
+  return ApiResponse(
+    res,
+    200,
+    result,
+    "Dealer asset deleted"
+  );
+
+});
+
 export const sendDealerPhoneOtp = asyncHandler(async(req,res)=>{
 
   const result = await dealerService.sendAdminDealerPhoneOtp({

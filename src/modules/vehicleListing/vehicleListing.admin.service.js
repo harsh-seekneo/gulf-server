@@ -242,6 +242,24 @@ const mapListingCategoryToSubscriptionCategory = (category = {}) => {
   return "CARS_BIKES";
 };
 
+const CARAVAN_GALLERY_IMAGE_LIMIT = 10;
+
+const enforceAdminGalleryLimits = (category, media = {}, maxPhotos = null) => {
+  if (String(category?.vehicleFormType || "").toUpperCase() !== "CARAVAN") return;
+
+  const exteriorLimit = Math.min(maxPhotos ?? CARAVAN_GALLERY_IMAGE_LIMIT, CARAVAN_GALLERY_IMAGE_LIMIT);
+  const exteriorCount = media.images?.length || 0;
+  const interiorCount = media.secondaryImages?.length || 0;
+
+  if (exteriorCount > exteriorLimit) {
+    throw ApiError(400, `Caravan exterior photos cannot exceed ${exteriorLimit}`);
+  }
+
+  if (interiorCount > CARAVAN_GALLERY_IMAGE_LIMIT) {
+    throw ApiError(400, `Caravan interior photos cannot exceed ${CARAVAN_GALLERY_IMAGE_LIMIT}`);
+  }
+};
+
 const getPlanPriceSnapshot = (plan) => {
   const tier = plan?.pricingTiers?.[0] || {};
   const basePrice = Number(plan?.basePrice ?? tier.basePrice ?? tier.price ?? 0);
@@ -1588,6 +1606,7 @@ export const createListingByAdminService = async (adminId, payload) => {
   const featuredAddOn = selectedAddOn && isHomepageFeaturedAddOn(selectedAddOn) ? selectedAddOn : null;
   const bumpAddOn = selectedAddOn && isBumpToTopAddOn(selectedAddOn) ? selectedAddOn : null;
   const addOns = selectedAddOn ? [selectedAddOn] : [];
+  enforceAdminGalleryLimits(category, media, planLimitsSnapshot?.maxPhotosSnapshot);
 
   const listing = await VehicleListing.create({
     listingId,

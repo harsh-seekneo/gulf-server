@@ -365,9 +365,9 @@ export const toggleListingSold = asyncHandler(async (req, res) => {
 
 export const createBulkDraftListing = asyncHandler(async (req, res) => {
   const userId = req.user._id;
-  const { subscriptionId } = req.validated.body;
+  const { subscriptionId, draftRequestKey } = req.validated.body;
 
-  const listing = await createBulkDraftListingService(userId, subscriptionId);
+  const listing = await createBulkDraftListingService(userId, subscriptionId, draftRequestKey);
 
   return ApiResponse(res, 201, listing, "Draft listing created successfully");
 });

@@ -38,7 +38,7 @@ import {
 import { sendUserEmailVerification } from "../../utils/email.service.js";
 import AdminDealerPhoneVerification from "./adminDealerPhoneVerification.model.js";
 import { grantDealerSubscriptionByAdminService } from "../payment/payment.service.js";
-import { abortMultipartUpload, buildStoragePublicUrl, completeMultipartUpload, createMultipartUpload, getMultipartPartUploadUrl } from "../../utils/storage.service.js";
+import { abortMultipartUpload, buildStoragePublicUrl, completeMultipartUpload, createMultipartUpload, deleteFile, getMultipartPartUploadUrl } from "../../utils/storage.service.js";
 
 const diffDays = (startDate, endDate) =>
   Math.max(1, Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)));
@@ -170,6 +170,22 @@ export const uploadAdminDealerAsset = async ({
     url: uploadedFile.url,
     key: uploadedFile.key || "",
   };
+};
+
+export const deleteAdminDealerAsset = async ({ key }) => {
+  const assetKey = String(key || "").trim();
+
+  if (!assetKey) {
+    throw ApiError(400, "Asset key is required");
+  }
+
+  if (!assetKey.startsWith("dealer-admin-assets/")) {
+    throw ApiError(400, "Invalid dealer asset key");
+  }
+
+  await deleteFile(assetKey);
+
+  return { key: assetKey };
 };
 
 export const sendAdminDealerPhoneOtp = async ({

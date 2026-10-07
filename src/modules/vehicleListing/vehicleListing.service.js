@@ -236,6 +236,33 @@ const isSpecialNumberCategory = async (category) => {
   return String(categoryDoc?.vehicleFormType || "").toUpperCase() === "SPECIAL_NUMBER";
 };
 
+const CARAVAN_GALLERY_IMAGE_LIMIT = 10;
+
+const getMediaCategoryFormType = async (category) => {
+  const categoryDoc =
+    typeof category === "object" && category?.vehicleFormType
+      ? category
+      : await Category.findById(category).select("vehicleFormType").lean();
+
+  return String(categoryDoc?.vehicleFormType || "").toUpperCase();
+};
+
+const getPrimaryGalleryLimit = (maxPhotos, formType) => {
+  if (formType !== "CARAVAN") return maxPhotos;
+  return Math.min(maxPhotos ?? CARAVAN_GALLERY_IMAGE_LIMIT, CARAVAN_GALLERY_IMAGE_LIMIT);
+};
+
+const enforceGalleryLimit = ({ total, limit, label, planName }) => {
+  if (limit === null || limit === undefined || total <= limit) return;
+
+  throw ApiError(
+    403,
+    planName
+      ? `Your plan (${planName}) allows a maximum of ${limit} ${label}`
+      : `You can upload a maximum of ${limit} ${label}`
+  );
+};
+
 const createExactLocationRegex = (value) =>
   new RegExp(`^${escapeRegex(humanizeSlug(value))}$`, "i");
 
@@ -4714,7 +4741,10 @@ export const saveListingMediaStepService = async (
 
   const maxPhotos = listing.planLimitsSnapshot.maxPhotosSnapshot;
   const maxVideos = listing.planLimitsSnapshot.maxVideosSnapshot;
-  const isSpecialNumber = await isSpecialNumberCategory(listing.category);
+  const formType = await getMediaCategoryFormType(listing.category);
+  const isSpecialNumber = formType === "SPECIAL_NUMBER";
+  const primaryPhotoLimit = getPrimaryGalleryLimit(maxPhotos, formType);
+  const secondaryPhotoLimit = formType === "CARAVAN" ? CARAVAN_GALLERY_IMAGE_LIMIT : null;
 
   const remainingExistingImages = (listing.media.images || []).filter(
     (image) => !removedImageKeys.includes(image.key)
@@ -4722,16 +4752,18 @@ export const saveListingMediaStepService = async (
 
   const totalImagesAfterSave = remainingExistingImages.length + images.length;
 
-  if (
-    maxPhotos !== null &&
-    maxPhotos !== undefined &&
-    totalImagesAfterSave > maxPhotos
-  ) {
-    throw ApiError(
-      403,
-      `Your plan (${listing.planLimitsSnapshot.planNameSnapshot}) allows a maximum of ${maxPhotos} photos`
-    );
-  }
+  enforceGalleryLimit({
+    total: totalImagesAfterSave,
+    limit: primaryPhotoLimit,
+    label: "photos",
+    planName: listing.planLimitsSnapshot.planNameSnapshot,
+  });
+
+  enforceGalleryLimit({
+    total: (listing.media.secondaryImages || []).length + secondaryImages.length,
+    limit: secondaryPhotoLimit,
+    label: "interior photos",
+  });
 
   if (video && (maxVideos === null || maxVideos === undefined || maxVideos === 0)) {
     throw ApiError(
@@ -4929,7 +4961,10 @@ export const completeListingImageDirectUploadService = async (
 ) => {
   const listing = await findImageUploadListingOrFail(listingId, userId);
   const maxPhotos = listing.planLimitsSnapshot.maxPhotosSnapshot;
-  const isSpecialNumber = await isSpecialNumberCategory(listing.category);
+  const formType = await getMediaCategoryFormType(listing.category);
+  const isSpecialNumber = formType === "SPECIAL_NUMBER";
+  const primaryPhotoLimit = getPrimaryGalleryLimit(maxPhotos, formType);
+  const secondaryPhotoLimit = formType === "CARAVAN" ? CARAVAN_GALLERY_IMAGE_LIMIT : null;
 
   const remainingExistingImages = (listing.media.images || []).filter(
     (image) => !removedImageKeys.includes(image.key)
@@ -4940,16 +4975,18 @@ export const completeListingImageDirectUploadService = async (
   );
   const totalImagesAfterSave = remainingExistingImages.length + uploadedImages.length;
 
-  if (
-    maxPhotos !== null &&
-    maxPhotos !== undefined &&
-    totalImagesAfterSave > maxPhotos
-  ) {
-    throw ApiError(
-      403,
-      `Your plan (${listing.planLimitsSnapshot.planNameSnapshot}) allows a maximum of ${maxPhotos} photos`
-    );
-  }
+  enforceGalleryLimit({
+    total: totalImagesAfterSave,
+    limit: primaryPhotoLimit,
+    label: "photos",
+    planName: listing.planLimitsSnapshot.planNameSnapshot,
+  });
+
+  enforceGalleryLimit({
+    total: (listing.media.secondaryImages || []).length + uploadedSecondaryImages.length,
+    limit: secondaryPhotoLimit,
+    label: "interior photos",
+  });
 
   if (featuredImage) {
     listing.media.featuredImage = normalizeDirectImage(featuredImage, listingId);
@@ -5412,27 +5449,56 @@ export const resubmitListingService = async (listingId, userId) => {
         throw ApiError(400, "Selected plan is no longer active. Please choose a different plan.");
       }
 
-      const hasQuota =
-        subscription.activeListingCountSnapshot === null ||
-        subscription.activeListingCountSnapshot === undefined ||
-        subscription.listingsUsed < subscription.activeListingCountSnapshot;
+      if (listing.isBulkListing) {
+        if (subscription.expiresAt && new Date(subscription.expiresAt) <= new Date()) {
+          throw ApiError(400, "Your bulk package has expired");
+        }
 
-      if (!hasQuota) {
-        throw ApiError(403, "Selected plan has no remaining listing quota");
+        const sourceContext = await getBulkListingSourceContext(userId, subscription._id, subscription);
+        const maxListings = subscription.activeListingCountSnapshot;
+        const pendingCount = await VehicleListing.countDocuments({
+          owner: userId,
+          subscriptionUsed: subscription._id,
+          isBulkListing: true,
+          listingSource: sourceContext.listingSource,
+          status: "PENDING_REVIEW",
+          isDeleted: false,
+        }).session(session);
+        const hasQuota =
+          maxListings === null ||
+          maxListings === undefined ||
+          subscription.listingsUsed + pendingCount < maxListings;
+
+        if (!hasQuota) {
+          throw ApiError(403, "Selected plan has no remaining listing quota");
+        }
+
+        listing.listingSource = sourceContext.listingSource;
+        listing.dealer = sourceContext.dealerId;
+        listing.dealerSubscriptionUsed = sourceContext.dealerSubscriptionId;
+      } else {
+        const hasQuota =
+          subscription.activeListingCountSnapshot === null ||
+          subscription.activeListingCountSnapshot === undefined ||
+          subscription.listingsUsed < subscription.activeListingCountSnapshot;
+
+        if (!hasQuota) {
+          throw ApiError(403, "Selected plan has no remaining listing quota");
+        }
+
+        subscription.listingsUsed += 1;
+
+        if (
+          subscription.activeListingCountSnapshot !== null &&
+          subscription.activeListingCountSnapshot !== undefined &&
+          subscription.listingsUsed >= subscription.activeListingCountSnapshot
+        ) {
+          subscription.status = "EXHAUSTED";
+          exhaustedSubscriptionId = subscription._id;
+        }
+
+        await subscription.save({ session });
       }
-
-      subscription.listingsUsed += 1;
-
-      if (
-        subscription.activeListingCountSnapshot !== null &&
-        subscription.activeListingCountSnapshot !== undefined &&
-        subscription.listingsUsed >= subscription.activeListingCountSnapshot
-      ) {
-        subscription.status = "EXHAUSTED";
-        exhaustedSubscriptionId = subscription._id;
-      }
-
-      await subscription.save({ session });
     } else if (listing.planLimitsSnapshot?.planId) {
       if (listing.resubmissionPaymentRequired || requiredPaymentAmount > 0) {
         throw ApiError(400, "Please complete payment before resubmitting this listing");
@@ -5859,7 +5925,29 @@ const getBulkQuotaInfo = async (userId, subscriptionId) => {
   };
 };
 
-export const createBulkDraftListingService = async (userId, subscriptionId) => {
+const findDraftByRequestKey = (userId, draftRequestKey) => {
+  const key = String(draftRequestKey || "").trim();
+
+  if (!key) return null;
+
+  return VehicleListing.findOne({
+    owner: userId,
+    draftRequestKey: key,
+    status: "DRAFT",
+    isDeleted: false,
+  });
+};
+
+const isDuplicateKeyError = (error) => error?.code === 11000;
+
+export const createBulkDraftListingService = async (userId, subscriptionId, draftRequestKey = "") => {
+  const normalizedDraftRequestKey = String(draftRequestKey || "").trim();
+  const existingDraft = await findDraftByRequestKey(userId, normalizedDraftRequestKey);
+
+  if (existingDraft) {
+    return existingDraft;
+  }
+
   const {
     subscription,
     pendingPlan,
@@ -5873,7 +5961,7 @@ export const createBulkDraftListingService = async (userId, subscriptionId) => {
   if (remaining !== null && remaining <= 0) {
     throw ApiError(
       403,
-      "No remaining listing slots on this plan. Delete a draft or upgrade your plan to add more."
+      "No remaining listing slots on this plan. Continue as an individual listing or upgrade your plan."
     );
   }
 
@@ -5884,26 +5972,39 @@ export const createBulkDraftListingService = async (userId, subscriptionId) => {
     attempts += 1;
   }
 
-  const listing = await VehicleListing.create({
-    owner: userId,
-    listingId,
-    status: "DRAFT",
-    currentStep: 4,
-    isBulkListing: true,
-    listingSource,
-    dealer: dealerId,
-    dealerSubscriptionUsed: dealerSubscriptionId,
-    subscriptionUsed: subscription?._id || pendingPlan._id,
-    planLimitsSnapshot: {
-      planId: subscription?.plan || pendingPlan._id,
-      planNameSnapshot: planSource.planNameSnapshot || planSource.planName,
-      listingDurationSnapshot: planSource.listingDurationSnapshot || planSource.listingDuration,
-      maxPhotosSnapshot: planSource.maxPhotosSnapshot ?? planSource.maxPhotos,
-      maxVideosSnapshot: planSource.maxVideosSnapshot ?? planSource.maxVideos,
-      priceSnapshot: subscription?.pricePaid ?? getSubscriptionPlanPriceSnapshot(pendingPlan).finalPrice,
-      promotionTypeSnapshot: planSource.promotionTypeSnapshot || planSource.promotionType || PROMOTION_TYPES.NONE,
-    },
-  });
+  let listing;
+
+  try {
+    listing = await VehicleListing.create({
+      owner: userId,
+      listingId,
+      status: "DRAFT",
+      currentStep: 4,
+      draftRequestKey: normalizedDraftRequestKey,
+      isBulkListing: true,
+      listingSource,
+      dealer: dealerId,
+      dealerSubscriptionUsed: dealerSubscriptionId,
+      subscriptionUsed: subscription?._id || pendingPlan._id,
+      planLimitsSnapshot: {
+        planId: subscription?.plan || pendingPlan._id,
+        planNameSnapshot: planSource.planNameSnapshot || planSource.planName,
+        listingDurationSnapshot: planSource.listingDurationSnapshot || planSource.listingDuration,
+        maxPhotosSnapshot: planSource.maxPhotosSnapshot ?? planSource.maxPhotos,
+        maxVideosSnapshot: planSource.maxVideosSnapshot ?? planSource.maxVideos,
+        priceSnapshot: subscription?.pricePaid ?? getSubscriptionPlanPriceSnapshot(pendingPlan).finalPrice,
+        promotionTypeSnapshot: planSource.promotionTypeSnapshot || planSource.promotionType || PROMOTION_TYPES.NONE,
+      },
+    });
+  } catch (error) {
+    const draft = await findDraftByRequestKey(userId, normalizedDraftRequestKey);
+
+    if (isDuplicateKeyError(error) && draft) {
+      return draft;
+    }
+
+    throw error;
+  }
 
   return listing;
 };

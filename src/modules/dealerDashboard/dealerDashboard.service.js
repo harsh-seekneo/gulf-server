@@ -7,7 +7,9 @@ import { buildDealerSubscriptionDisplayMeta } from "../dealerSubscription/dealer
 import Dealer from "../dealer/dealer.model.js";
 import Lead from "../leads/lead.model.js";
 import { countDealerLeadsService } from "../leads/lead.service.js";
-import UserSubscription from "../userSubscription/userSubscription.model.js";
+import UserSubscription, {
+  USER_SUBSCRIPTION_SOURCES,
+} from "../userSubscription/userSubscription.model.js";
 import Advertisement from "../advertisement/advertisement.model.js";
 import {
   ACTIVE_ADVERTISEMENT_CATEGORIES,
@@ -333,7 +335,7 @@ export const getDealerDashboardSummary = async (userId) => {
     activeListings,
     draftListings,
     pendingApprovalListings,
-    totalListingsUsed,
+    dealerBusinessSubscription,
     advertisementsUsedByPlacement,
     viewResult,
     topVehicles,
@@ -369,9 +371,13 @@ export const getDealerDashboardSummary = async (userId) => {
         status: "PENDING_REVIEW",
       }),
 
-      VehicleListing.countDocuments({
-        ...dealerPlanListingMatch,
-        status: { $ne: "DRAFT" },
+      UserSubscription.findOne({
+        user: userId,
+        dealer: dealer._id,
+        dealerSubscription: dealerSubscriptionId,
+        subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+        category: "BULK_LISTING",
+        status: { $in: ["ACTIVE", "EXHAUSTED"] },
       }),
 
       Advertisement.aggregate([
@@ -413,6 +419,7 @@ export const getDealerDashboardSummary = async (userId) => {
     (sum, item) => sum + Number(item.used || 0),
     0
   );
+  const totalListingsUsed = Number(dealerBusinessSubscription?.listingsUsed || 0);
 
   return {
     stats: {

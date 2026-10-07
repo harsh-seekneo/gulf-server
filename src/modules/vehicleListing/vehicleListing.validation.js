@@ -524,6 +524,7 @@ export const createBulkDraftSchema = Joi.object({
   subscriptionId: objectId.required().messages({
     "any.required": "Please select a bulk listing plan first",
   }),
+  draftRequestKey: Joi.string().trim().max(120).allow("", null).optional(),
 });
 
 export const toggleBumpToTopSchema = Joi.object({

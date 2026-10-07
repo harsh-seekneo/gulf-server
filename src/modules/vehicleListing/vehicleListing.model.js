@@ -396,6 +396,12 @@ const vehicleListingSchema = new Schema(
     },
 
     currentStep: { type: Number, default: 1, min: 1, max: 11 },
+    draftRequestKey: {
+      type: String,
+      trim: true,
+      default: "",
+      index: true,
+    },
 
     // Step 1
     category: { type: Schema.Types.ObjectId, ref: "Category", default: null },
@@ -489,6 +495,16 @@ const vehicleListingSchema = new Schema(
 
 vehicleListingSchema.index({ owner: 1, status: 1 });
 vehicleListingSchema.index({ owner: 1, listingSource: 1, status: 1 });
+vehicleListingSchema.index(
+  { draftRequestKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      draftRequestKey: { $gt: "" },
+      isDeleted: false,
+    },
+  }
+);
 vehicleListingSchema.index({ "location.country": 1, status: 1, isDeleted: 1, createdAt: -1 });
 vehicleListingSchema.index({
   status: 1,

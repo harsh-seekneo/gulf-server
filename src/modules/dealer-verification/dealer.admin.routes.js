@@ -52,6 +52,10 @@ router.post(
   uploadSingleFile({ folder: "dealer-admin-assets" }),
   adminController.uploadDealerAsset
 );
+router.delete(
+  "/assets",
+  adminController.deleteDealerAsset
+);
 router.post(
   "/phone-otp/send",
   validateRequest(adminDealerSendPhoneOtpSchema),

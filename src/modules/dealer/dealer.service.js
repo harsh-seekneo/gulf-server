@@ -52,6 +52,8 @@ const DEALER_TOUR_VIDEO_FOLDER = "dealer-profile/tour-videos";
 const DEALER_TOUR_VIDEO_MAX_BYTES = 200 * 1024 * 1024;
 export const DEALER_TOUR_VIDEO_PART_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TOUR_VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
+const DEALER_LISTING_MAX_PHOTOS = 20;
+const DEALER_LISTING_MAX_VIDEOS = 1;
 const RENEWAL_LISTING_STATUSES = ["PUBLISHED", "PENDING_REVIEW", "EXPIRED"];
 const RENEWAL_AD_STATUSES = ["PENDING", "APPROVED", "ACTIVE", "EXPIRED"];
 const RENEWAL_WINDOW_DAYS = 10;
@@ -1373,8 +1375,8 @@ export const processPayment = async (
       isAddOn: false,
       planNameSnapshot: planDoc.planName,
       listingDurationSnapshot: planDoc.listingDuration,
-      maxPhotosSnapshot: planDoc.maxPhotos,
-      maxVideosSnapshot: planDoc.maxVideos,
+      maxPhotosSnapshot: DEALER_LISTING_MAX_PHOTOS,
+      maxVideosSnapshot: DEALER_LISTING_MAX_VIDEOS,
       activeListingCountSnapshot: planDoc.activeListingCount,
       homepageBannerSnapshot: planDoc.homepageBanner,
       listingBannerSnapshot: planDoc.listingBanner,

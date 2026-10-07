@@ -22,7 +22,7 @@ import { uploadFile } from "../utils/storage.service.js";
 
 dotenv.config();
 
-const DEFAULT_COUNT = 48;
+const DEFAULT_COUNT = 38;
 const DEFAULT_DEMO_FOLDERS = ["DemoListing", "demolisting"];
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 const BAHRAIN_COUNTRY = "Bahrain";
@@ -215,13 +215,16 @@ const prepareMediaImage = async (image, shouldUpload) => {
 };
 
 const buildMedia = async (images, formType, { upload = false } = {}) => {
+  const isCaravan = formType === "CARAVAN";
   const selected = pickMany(images, Math.min(5, images.length));
   const featuredImage = await prepareMediaImage(selected[0], upload);
   const gallery = await Promise.all(
-    selected.slice(1).map((image) => prepareMediaImage(image, upload)),
+    (isCaravan ? [] : selected.slice(1)).map((image) =>
+      prepareMediaImage(image, upload),
+    ),
   );
   const secondaryImages =
-    formType === "CARAVAN"
+    isCaravan
       ? await Promise.all(
           pickMany(images, Math.min(3, images.length)).map((image) =>
             prepareMediaImage(image, upload),

@@ -49,6 +49,8 @@ import {
 import { assertPlanCountryActiveForUser } from "../subscriptionPlan/subscriptionPlan.countryPricing.js";
 
 const PAYMENT_EXPIRY_MINUTES = 30;
+const DEALER_LISTING_MAX_PHOTOS = 20;
+const DEALER_LISTING_MAX_VIDEOS = 1;
 const SUCCESSFUL_TAP_STATUSES = new Set(["CAPTURED"]);
 const FAILED_TAP_STATUSES = new Set([
   "ABANDONED",
@@ -2018,6 +2020,8 @@ const finalizeDealerSubscriptionPayment = async ({ paymentIntent, charge = null 
             subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
             dealer: dealer._id,
             dealerSubscription: subscription._id,
+            maxPhotosSnapshot: DEALER_LISTING_MAX_PHOTOS,
+            maxVideosSnapshot: DEALER_LISTING_MAX_VIDEOS,
             activatedAt: activationWindow.startDate,
             expiresAt: activationWindow.endDate,
             validityDaysSnapshot: dealer.selectedPlan.durationDays,

@@ -12,6 +12,8 @@
     "repair:listing-source-separation": "node src/scripts/repairListingSourceSeparation.js --apply",
     "repair:dealer-launch-offer:dry": "node src/scripts/repairDealerLaunchOffer.js --dry-run",
     "repair:dealer-launch-offer": "node src/scripts/repairDealerLaunchOffer.js --apply",
+    "repair:dealer-listing-media-limits:dry": "node src/scripts/repairDealerListingMediaLimits.js",
+    "repair:dealer-listing-media-limits": "node src/scripts/repairDealerListingMediaLimits.js --apply",
     "migrate:drop-legacy-free-listing-indexes:dry": "node src/scripts/dropLegacyFreeListingIndexes.js --dry-run",
     "migrate:drop-legacy-free-listing-indexes": "node src/scripts/dropLegacyFreeListingIndexes.js --apply",
     "migrate:country-pricing:dry": "node src/scripts/migrateCountryPricing.js --dry-run",

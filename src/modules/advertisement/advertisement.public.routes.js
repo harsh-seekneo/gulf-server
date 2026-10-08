@@ -1,6 +1,9 @@
 import { Router } from "express";
 
-import { authenticateUser } from "../../middlewares/authUser.middleware.js";
+import {
+  authenticateUser,
+  optionalAuthenticateUser,
+} from "../../middlewares/authUser.middleware.js";
 import upload from "../../middlewares/upload.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import {
@@ -105,6 +108,7 @@ router.post(
 
 router.post(
   "/:advertisementId/click",
+  optionalAuthenticateUser,
   validateRequest(advertisementIdParamSchema, "params"),
   validateRequest(advertisementClickSchema, "body"),
   incrementAdvertisementClick,

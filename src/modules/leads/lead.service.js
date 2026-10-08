@@ -13,7 +13,13 @@ import {
 import { translateDocuments } from "../translation/translation.service.js";
 import { applyCountryIsoMatch } from "../../utils/adminCountryFilter.js";
 
-const USER_LEAD_TRANSLATION_PATHS = ["message", "city", "vehicleTitle"];
+const USER_LEAD_TRANSLATION_PATHS = [
+  "message",
+  "city",
+  "vehicleTitle",
+  "advertisementName",
+  "businessName",
+];
 
 const LEAD_SERVICE_COUNTRIES = [
   {
@@ -86,11 +92,17 @@ const getVehicleTitle = (listing = {}) => {
 
 const mapLead = (lead) => {
   const listing = lead.listingId || {};
-  const isSellerProfileLead = lead.inquiryType === "seller_profile" || !listing?._id;
+  const isAdvertisementLead = lead.inquiryType === "advertisement";
+  const isSellerProfileLead =
+    lead.inquiryType === "seller_profile" || (!isAdvertisementLead && !listing?._id);
 
   return {
     _id: lead._id,
     inquiryType: lead.inquiryType || "listing",
+    contactMethod: lead.contactMethod || "",
+    advertisementId: lead.advertisementId || null,
+    advertisementName: lead.advertisementName || "",
+    businessName: lead.businessName || "",
     customerName: lead.name,
     customerPhone: lead.phone,
     mobileNumber: lead.phone,
@@ -104,7 +116,11 @@ const mapLead = (lead) => {
     listingCreatedByAdmin: Boolean(listing.createdByAdmin),
     seller: lead.sellerId || null,
     dealer: lead.dealerId || null,
-    vehicleTitle: isSellerProfileLead ? "Seller profile enquiry" : getVehicleTitle(listing),
+    vehicleTitle: isAdvertisementLead
+      ? lead.advertisementName || "Advertisement enquiry"
+      : isSellerProfileLead
+        ? "Seller profile enquiry"
+        : getVehicleTitle(listing),
     vehicle: listing?._id ? listing : null,
   };
 };
@@ -145,6 +161,8 @@ const getLeadList = async (filter, query = {}, language = "en") => {
       { phone: searchRegex },
       { email: searchRegex },
       { message: searchRegex },
+      { advertisementName: searchRegex },
+      { businessName: searchRegex },
     ];
   }
 
@@ -271,6 +289,10 @@ const getLeadList = async (filter, query = {}, language = "en") => {
           {
             $project: {
               inquiryType: { $ifNull: ["$inquiryType", "listing"] },
+              contactMethod: { $ifNull: ["$contactMethod", ""] },
+              advertisementId: { $ifNull: ["$advertisementId", null] },
+              advertisementName: { $ifNull: ["$advertisementName", ""] },
+              businessName: { $ifNull: ["$businessName", ""] },
               customerName: "$name",
               customerPhone: "$phone",
               mobileNumber: "$phone",
@@ -288,26 +310,32 @@ const getLeadList = async (filter, query = {}, language = "en") => {
               buyer: "$buyer",
               vehicleTitle: {
                 $cond: [
+                  { $eq: ["$inquiryType", "advertisement"] },
+                  { $ifNull: ["$advertisementName", "Advertisement enquiry"] },
                   {
-                    $or: [
-                      { $eq: ["$inquiryType", "seller_profile"] },
-                      { $not: ["$listing._id"] },
-                    ],
-                  },
-                  "Seller profile enquiry",
-                  {
-                    $ifNull: [
-                      "$listing.vehicleInfo.title",
+                    $cond: [
                       {
-                        $trim: {
-                          input: {
-                            $concat: [
-                              { $ifNull: ["$brand.name", ""] },
-                              " ",
-                              { $ifNull: ["$catalogModel.name", ""] },
-                            ],
+                        $or: [
+                          { $eq: ["$inquiryType", "seller_profile"] },
+                          { $not: ["$listing._id"] },
+                        ],
+                      },
+                      "Seller profile enquiry",
+                      {
+                        $ifNull: [
+                          "$listing.vehicleInfo.title",
+                          {
+                            $trim: {
+                              input: {
+                                $concat: [
+                                  { $ifNull: ["$brand.name", ""] },
+                                  " ",
+                                  { $ifNull: ["$catalogModel.name", ""] },
+                                ],
+                              },
+                            },
                           },
-                        },
+                        ],
                       },
                     ],
                   },
@@ -587,6 +615,8 @@ export const getAdminListingLeadsService = async (query = {}) => {
       { phone: searchRegex },
       { email: searchRegex },
       { message: searchRegex },
+      { advertisementName: searchRegex },
+      { businessName: searchRegex },
     ];
   }
 
@@ -622,6 +652,7 @@ export const getAdminListingLeadsService = async (query = {}) => {
         $or: [
           { "listing.createdByAdmin": true },
           { inquiryType: "seller_profile" },
+          { inquiryType: "advertisement" },
         ],
       },
     },
@@ -634,6 +665,10 @@ export const getAdminListingLeadsService = async (query = {}) => {
           {
             $project: {
               inquiryType: { $ifNull: ["$inquiryType", "listing"] },
+              contactMethod: { $ifNull: ["$contactMethod", ""] },
+              advertisementId: { $ifNull: ["$advertisementId", null] },
+              advertisementName: { $ifNull: ["$advertisementName", ""] },
+              businessName: { $ifNull: ["$businessName", ""] },
               customerName: "$name",
               customerPhone: "$phone",
               mobileNumber: "$phone",
@@ -647,9 +682,15 @@ export const getAdminListingLeadsService = async (query = {}) => {
               listingCreatedByAdmin: { $toBool: "$listing.createdByAdmin" },
               vehicleTitle: {
                 $cond: [
-                  { $eq: ["$inquiryType", "seller_profile"] },
-                  "Seller profile enquiry",
-                  { $ifNull: ["$listing.vehicleInfo.title", "Listing"] },
+                  { $eq: ["$inquiryType", "advertisement"] },
+                  { $ifNull: ["$advertisementName", "Advertisement enquiry"] },
+                  {
+                    $cond: [
+                      { $eq: ["$inquiryType", "seller_profile"] },
+                      "Seller profile enquiry",
+                      { $ifNull: ["$listing.vehicleInfo.title", "Listing"] },
+                    ],
+                  },
                 ],
               },
               vehicle: {
@@ -706,7 +747,9 @@ export const getAdminLeadAnalyticsService = async (query = {}) => {
       $group: {
         _id: {
           listingId: "$listingId",
+          advertisementId: "$advertisementId",
           inquiryType: "$inquiryType",
+          contactMethod: "$contactMethod",
           dealerId: "$dealerId",
           sellerId: "$sellerId",
           createdByAdmin: "$listing.createdByAdmin",
@@ -717,6 +760,8 @@ export const getAdminLeadAnalyticsService = async (query = {}) => {
         },
         lastLeadAt: { $max: "$createdAt" },
         vehicleTitle: { $first: "$listing.vehicleInfo.title" },
+        advertisementName: { $first: "$advertisementName" },
+        businessName: { $first: "$businessName" },
         listingCode: { $first: "$listing.listingId" },
         listingCreatedAt: { $first: "$listing.createdAt" },
       },
@@ -741,12 +786,18 @@ export const getAdminLeadAnalyticsService = async (query = {}) => {
                     {
                       $and: [
                         { $ne: ["$_id.inquiryType", "seller_profile"] },
+                        { $ne: ["$_id.inquiryType", "advertisement"] },
                         { $ne: ["$_id.createdByAdmin", true] },
                       ],
                     },
                     "$leadCount",
                     0,
                   ],
+                },
+              },
+              advertisementLeads: {
+                $sum: {
+                  $cond: [{ $eq: ["$_id.inquiryType", "advertisement"] }, "$leadCount", 0],
                 },
               },
               totalListingsWithLeads: { $sum: 1 },
@@ -783,10 +834,16 @@ export const getAdminLeadAnalyticsService = async (query = {}) => {
 
     return {
       listingId: item._id.listingId,
+      advertisementId: item._id.advertisementId,
       listingCode: item.listingCode,
       inquiryType: item._id.inquiryType || "listing",
+      contactMethod: item._id.contactMethod || "",
+      advertisementName: item.advertisementName || "",
+      businessName: item.businessName || "",
       vehicleTitle:
-        item._id.inquiryType === "seller_profile"
+        item._id.inquiryType === "advertisement"
+          ? item.advertisementName || "Advertisement enquiry"
+          : item._id.inquiryType === "seller_profile"
           ? "Seller profile enquiry"
           : item.vehicleTitle || "Listing",
       createdByAdmin: Boolean(item._id.createdByAdmin),
@@ -804,6 +861,7 @@ export const getAdminLeadAnalyticsService = async (query = {}) => {
       totalLeads: 0,
       adminListingLeads: 0,
       dealerListingLeads: 0,
+      advertisementLeads: 0,
       totalListingsWithLeads: 0,
     },
     listings,

@@ -10,6 +10,7 @@ import {
 import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import { getDealerSubscriptionCycleEndDate } from "../dealerSubscription/dealerSubscription.utils.js";
+import Lead from "../leads/lead.model.js";
 import User from "../user/user.model.js";
 import Admin from "../admin/admin.model.js";
 import {
@@ -675,11 +676,16 @@ const buildBundleSlotItems = (bundleItems = []) => {
   const slots = [];
 
   bundleItems.forEach((item) => {
-    const quantity = Math.max(1, Number(item.quantity || 1));
+    const itemObject = item?.toObject?.() || item?._doc || item || {};
+    const quantity = Math.max(1, Number(itemObject.quantity || 1));
 
     for (let index = 1; index <= quantity; index += 1) {
       slots.push({
-        ...item,
+        category: itemObject.category,
+        categoryLabel: itemObject.categoryLabel,
+        quantity: itemObject.quantity,
+        unitPrice: itemObject.unitPrice,
+        lineTotal: itemObject.lineTotal,
         slotInCategory: index,
       });
     }
@@ -774,7 +780,7 @@ const mergeBundleSlotDrafts = async ({
 
     return {
       slotIndex,
-      category: item.category,
+      category: item.category || slotDraftObject.category,
       name: payloadSlot.name?.trim?.() || "",
       redirectTo: payloadSlot.redirectTo?.trim?.() || "",
       details: payloadSlot.details || {},
@@ -842,7 +848,7 @@ export const ensureBundleAdvertisementSlotsService = async ({
           parentAdvertisement.name ||
           getBundleSlotName({ parent: parentAdvertisement, item, slotIndex })
         : "",
-      category: item.category,
+      category: item.category || slotDraftObject.category,
       redirectTo: isSubmittedSlot
         ? slotDraftObject.redirectTo || parentAdvertisement.redirectTo || ""
         : "",
@@ -2368,9 +2374,56 @@ export const incrementAdvertisementViewService = async (advertisementId) => {
   };
 };
 
+const getAdvertisementLeadPhone = (buyer = {}) =>
+  [buyer.countryCode, buyer.phone].filter(Boolean).join(" ").trim() ||
+  String(buyer.phone || "").trim();
+
+const createAdvertisementLeadForClick = async ({
+  advertisement,
+  buyer,
+  contactMethod,
+}) => {
+  if (!buyer?._id || !["CALL", "WHATSAPP"].includes(contactMethod)) {
+    return;
+  }
+
+  const buyerName = buyer.fullName || buyer.name || "Registered User";
+  const buyerPhone = getAdvertisementLeadPhone(buyer);
+
+  if (!buyerPhone) {
+    return;
+  }
+
+  const dealer = advertisement.createdByUser
+    ? await Dealer.findOne({ user: advertisement.createdByUser }).select("_id").lean()
+    : null;
+
+  await Lead.create({
+    sellerId: advertisement.createdByUser || null,
+    dealerId: dealer?._id || null,
+    buyerId: buyer._id,
+    listingId: null,
+    advertisementId: advertisement._id,
+    inquiryType: "advertisement",
+    contactMethod,
+    advertisementName:
+      advertisement.name || advertisement.advertisementId || "Advertisement",
+    businessName: advertisement.details?.businessName || "",
+    name: buyerName,
+    phone: buyerPhone,
+    email: buyer.email || "",
+    countryIso: buyer.countryIso || advertisement.details?.countryIso || "",
+    countryCode: buyer.countryCode || "",
+    city: buyer.currentCity || buyer.locationCity || "",
+    message: `Advertisement ${contactMethod === "CALL" ? "call" : "WhatsApp"} enquiry`,
+    status: "new",
+  });
+};
+
 export const incrementAdvertisementClickService = async ({
   advertisementId,
   action,
+  buyer = null,
 }) => {
   const normalizedAction = String(action || "").trim().toUpperCase();
   const actionCountFieldMap = {
@@ -2407,6 +2460,18 @@ export const incrementAdvertisementClickService = async ({
 
   const viewCount = Number(advertisement.viewCount || 0);
   const clickCount = Number(advertisement.clickCount || 0);
+
+  if (["CALL", "WHATSAPP"].includes(normalizedAction)) {
+    try {
+      await createAdvertisementLeadForClick({
+        advertisement,
+        buyer,
+        contactMethod: normalizedAction,
+      });
+    } catch (error) {
+      console.error("[advertisement.service.js: create advertisement lead]", error);
+    }
+  }
 
   return {
     id: advertisement._id,

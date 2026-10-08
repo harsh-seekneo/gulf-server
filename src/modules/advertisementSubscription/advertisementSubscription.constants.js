@@ -13,7 +13,7 @@ export const ACTIVE_ADVERTISEMENT_CATEGORIES = [
 export const ADVERTISEMENT_DURATIONS = [7, 15, 30, 60, 90];
 
 export const ADVERTISEMENT_CATEGORY_LABELS = {
-  HOME_PAGE_BANNER: "Home Page Banner",
+  HOME_PAGE_BANNER: "Main Banner",
   LISTING_BANNER: "Listing Banner",
   SMALL_ADVERTISEMENT_SPACE: "Small Advertisement Space",
 };

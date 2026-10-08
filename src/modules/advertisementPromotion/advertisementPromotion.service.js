@@ -254,6 +254,70 @@ export const seedAdvertisementPromotionDefaults = async ({
   };
 };
 
+export const syncAdvertisementPromotionBundleDefaults = async ({
+  countryIso = BAHRAIN_COUNTRY_ISO,
+  dryRun = true,
+} = {}) => {
+  const normalizedCountryIso = normalizeCountryIso(countryIso || BAHRAIN_COUNTRY_ISO);
+  const countryName = getCountryName(normalizedCountryIso);
+  const results = [];
+
+  for (const bundle of DEFAULT_ADVERTISEMENT_BUNDLES) {
+    const payload = {
+      ...bundle,
+      countryIso: normalizedCountryIso,
+      countryName,
+    };
+    const existing = await AdvertisementPromotionBundle.findOne({
+      code: payload.code,
+      countryIso: normalizedCountryIso,
+    }).lean();
+
+    results.push({
+      code: payload.code,
+      countryIso: normalizedCountryIso,
+      action: existing ? "update" : "insert",
+      before: existing
+        ? {
+            name: existing.name,
+            description: existing.description,
+            baseDurationDays: existing.baseDurationDays,
+            bundlePrice: existing.bundlePrice,
+            status: existing.status,
+            displayOrder: existing.displayOrder,
+            isBestValue: existing.isBestValue,
+            items: existing.items,
+          }
+        : null,
+      after: {
+        name: payload.name,
+        description: payload.description,
+        baseDurationDays: payload.baseDurationDays,
+        bundlePrice: payload.bundlePrice,
+        status: payload.status,
+        displayOrder: payload.displayOrder,
+        isBestValue: Boolean(payload.isBestValue),
+        items: payload.items,
+      },
+    });
+
+    if (!dryRun) {
+      await AdvertisementPromotionBundle.findOneAndUpdate(
+        { code: payload.code, countryIso: normalizedCountryIso },
+        { $set: payload },
+        { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+      );
+    }
+  }
+
+  return {
+    countryIso: normalizedCountryIso,
+    countryName,
+    dryRun,
+    bundles: results,
+  };
+};
+
 export const getAdvertisementPromotionSettingsService = async ({
   countryIso = BAHRAIN_COUNTRY_ISO,
 } = {}) => {

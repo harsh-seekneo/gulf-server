@@ -22,7 +22,7 @@ import { uploadFile } from "../utils/storage.service.js";
 
 dotenv.config();
 
-const DEFAULT_COUNT = 38;
+const DEFAULT_COUNT = 48;
 const DEFAULT_DEMO_FOLDERS = ["DemoListing", "demolisting"];
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 const BAHRAIN_COUNTRY = "Bahrain";

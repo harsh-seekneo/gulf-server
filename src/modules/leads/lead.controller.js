@@ -16,10 +16,21 @@ const csvEscape = (value = "") => {
 };
 
 const toCsv = (leads = []) => {
-  const headers = ["Customer", "Vehicle", "Message", "Mobile Number", "Email Address", "Created At"];
+  const headers = [
+    "Customer",
+    "Enquiry",
+    "Business",
+    "Contact Method",
+    "Message",
+    "Mobile Number",
+    "Email Address",
+    "Created At",
+  ];
   const rows = leads.map((lead) => [
     lead.customerName,
     lead.vehicleTitle,
+    lead.businessName,
+    lead.contactMethod,
     lead.message,
     lead.mobileNumber,
     lead.email,

@@ -533,6 +533,7 @@ export const incrementAdvertisementClick = asyncHandler(async (req, res) => {
   const result = await incrementAdvertisementClickService({
     advertisementId: req.validated.params.advertisementId,
     action: req.validated.body.action,
+    buyer: req.user || null,
   });
 
   return ApiResponse(

@@ -27,6 +27,8 @@
     "seed:admin": "node src/scripts/seedAdmin.js",
     "seed:subscriptions": "node src/scripts/seedSubscriptionPlans.js",
     "seed:advertisement-promotions": "node src/scripts/seedAdvertisementPromotions.js",
+    "sync:advertisement-bundles:dry": "node src/scripts/syncAdvertisementPromotionBundles.js",
+    "sync:advertisement-bundles": "node src/scripts/syncAdvertisementPromotionBundles.js --apply",
     "seed:listing-addons": "node src/scripts/seedListingAddOnPlans.js",
     "seed:catalog": "node src/scripts/seedCatalogMasterData.js",
     "seed:catalog-facet-options": "node src/scripts/seedCatalogFacetOptions.js",

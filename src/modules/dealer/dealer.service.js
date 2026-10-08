@@ -432,6 +432,43 @@ const normalizeAdvertisementSelection = (selection = {}) =>
     ]),
   );
 
+const isPersistedMediaUrl = (value) => {
+  const url = String(value || "").trim();
+  return Boolean(url) && !url.startsWith("blob:");
+};
+
+const normalizeDraftBrandingPayload = (branding = {}, currentBranding = {}) => {
+  const payload = { ...branding };
+
+  if (!isPersistedMediaUrl(payload.coverBannerUrl) && isPersistedMediaUrl(payload.coverUrl)) {
+    payload.coverBannerUrl = payload.coverUrl;
+  }
+
+  if ("logoUrl" in payload && !isPersistedMediaUrl(payload.logoUrl)) {
+    if (isPersistedMediaUrl(currentBranding?.logoUrl)) {
+      delete payload.logoUrl;
+    } else {
+      payload.logoUrl = "";
+    }
+  }
+
+  if ("coverBannerUrl" in payload && !isPersistedMediaUrl(payload.coverBannerUrl)) {
+    if (isPersistedMediaUrl(currentBranding?.coverBannerUrl)) {
+      delete payload.coverBannerUrl;
+    } else {
+      payload.coverBannerUrl = "";
+    }
+  }
+
+  delete payload.logoName;
+  delete payload.logoPreview;
+  delete payload.coverName;
+  delete payload.coverPreview;
+  delete payload.coverUrl;
+
+  return payload;
+};
+
 const normalizeSelectedPlanPayload = (selectedPlan) => {
   if (!selectedPlan || typeof selectedPlan !== "object") return selectedPlan;
 
@@ -630,7 +667,7 @@ export const saveDraft = async (
 
     dealer.branding = {
       ...(dealer.branding || {}),
-      ...payload.branding
+      ...normalizeDraftBrandingPayload(payload.branding, dealer.branding)
     };
 
   }

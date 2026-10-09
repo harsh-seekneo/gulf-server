@@ -12,6 +12,7 @@ import {
   adminCreateVerifiedDealerSchema,
   adminDealerSendPhoneOtpSchema,
   adminDealerVerifyPhoneOtpSchema,
+  deleteAccountSchema,
   dealerDetailQuerySchema,
   dealerListQuerySchema,
   dealerStatsQuerySchema,
@@ -92,7 +93,7 @@ router.patch(
 router.patch("/:id/unblock", adminController.unblock);
 router.delete(
   "/:id",
-  validateRequest(reviewActionSchema),
+  validateRequest(deleteAccountSchema),
   adminController.deleteAccount
 );
 router.patch(

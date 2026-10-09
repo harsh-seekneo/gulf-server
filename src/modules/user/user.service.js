@@ -1434,6 +1434,238 @@ export const deleteMyAccountService = async ({ userId, password, reason = "" }) 
   }
 };
 
+export const deleteUserByAdminService = async ({
+  userId,
+  adminId,
+  reason = "",
+  note = "",
+  forceDelete = false,
+} = {}) => {
+  if (!mongoose.Types.ObjectId.isValid(userId)) {
+    throw ApiError(400, "Valid user id is required");
+  }
+
+  const session = await mongoose.startSession();
+  let fileKeysToDelete = [];
+
+  try {
+    session.startTransaction();
+
+    const user = await User.findById(userId)
+      .select(
+        "+password +emailVerificationTokenHash +emailVerificationExpiresAt +phoneOtpHash +phoneOtpVerificationId +phoneOtpProvider +phoneOtpExpiresAt +passwordResetOtpHash +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt userId fullName email countryCode countryIso phone profileImage accountType dealerProfile nationality preferredLanguage locationCity currentCountryIso currentCountryCode currentCity isEmailVerified isPhoneVerified lastLoginAt createdAt accountDeletion",
+      )
+      .session(session);
+
+    if (!user) {
+      throw ApiError(404, "User account not found");
+    }
+
+    if (user.accountDeletion?.isDeleted) {
+      await session.commitTransaction();
+      return {
+        alreadyDeleted: true,
+        preview: user.accountDeletion.snapshot?.preview || null,
+      };
+    }
+
+    const userObjectId = new mongoose.Types.ObjectId(userId);
+    const dealer = await Dealer.findOne({
+      $or: [
+        { user: userObjectId },
+        ...(user.dealerProfile?.dealer ? [{ _id: user.dealerProfile.dealer }] : []),
+      ],
+      isDeleted: { $ne: true },
+    })
+      .session(session)
+      .lean();
+
+    if (dealer) {
+      throw ApiError(
+        409,
+        "This user has a dealer profile. To delete this account, delete the dealer profile from Dealer Verification.",
+        {
+          code: "DEALER_PROFILE_EXISTS",
+          dealerId: String(dealer._id),
+          businessName: dealer.business?.name || user.dealerProfile?.businessName || "",
+        },
+      );
+    }
+
+    const preview = await buildAccountDeletionPreview({ userId, session });
+    const walletBalance = Number(preview.wallet?.balance || 0);
+    const walletHoldBalance = Number(preview.wallet?.holdBalance || 0);
+    const walletTotal = Number((walletBalance + walletHoldBalance).toFixed(3));
+
+    if (walletTotal > 0 && !forceDelete) {
+      throw ApiError(
+        409,
+        `This user has ${preview.wallet?.currency || "BHD"} ${walletTotal.toFixed(3)} in the wallet. Ask the user to withdraw the amount before deleting, or continue anyway.`,
+        {
+          code: "WALLET_BALANCE_WARNING",
+          preview,
+        },
+      );
+    }
+
+    const listingFilter = { owner: userObjectId };
+    const advertisementFilter = { createdByUser: userObjectId };
+    const listings = await VehicleListing.find(listingFilter)
+      .select("+isDeleted")
+      .session(session)
+      .lean();
+    const advertisements = await Advertisement.find(advertisementFilter)
+      .select("+isDeleted")
+      .session(session)
+      .lean();
+    const listingIds = listings.map((listing) => listing._id);
+    const deletedAt = new Date();
+
+    fileKeysToDelete = [
+      user.profileImage?.key,
+      ...listings.flatMap((listing) => pickListingSnapshot(listing).mediaKeys),
+      ...advertisements.flatMap((advertisement) => pickAdvertisementSnapshot(advertisement).creativeKeys),
+    ].filter(Boolean);
+
+    const snapshot = {
+      generatedAt: deletedAt,
+      deletedByAdmin: adminId,
+      user: {
+        id: String(user._id),
+        userId: user.userId,
+        fullName: user.fullName,
+        email: user.email,
+        countryCode: user.countryCode,
+        countryIso: user.countryIso,
+        phone: user.phone,
+        accountType: user.accountType,
+        profileImage: user.profileImage,
+        dealerProfile: user.dealerProfile,
+        nationality: user.nationality,
+        preferredLanguage: user.preferredLanguage,
+        locationCity: user.locationCity,
+        currentCountryIso: user.currentCountryIso,
+        currentCountryCode: user.currentCountryCode,
+        currentCity: user.currentCity,
+        isEmailVerified: user.isEmailVerified,
+        isPhoneVerified: user.isPhoneVerified,
+        lastLoginAt: user.lastLoginAt,
+        createdAt: user.createdAt,
+      },
+      preview,
+      listings: listings.map(pickListingSnapshot),
+      advertisements: advertisements.map(pickAdvertisementSnapshot),
+      dealer: null,
+    };
+
+    const [
+      listingCleanup,
+      advertisementCleanup,
+      savedVehicleCleanup,
+      leadCleanup,
+      viewLogCleanup,
+      notificationCleanup,
+      tokenCleanup,
+      userSubscriptionCleanup,
+    ] = await Promise.all([
+      VehicleListing.deleteMany(listingFilter).session(session),
+      Advertisement.deleteMany(advertisementFilter).session(session),
+      SavedVehicle.deleteMany({
+        $or: [
+          { user: userObjectId },
+          ...(listingIds.length ? [{ listing: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      Lead.deleteMany({
+        $or: [
+          { buyerId: userObjectId },
+          { sellerId: userObjectId },
+          ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      ViewLog.deleteMany({
+        $or: [
+          { userId: userObjectId },
+          ...(listingIds.length ? [{ listingId: { $in: listingIds } }] : []),
+        ],
+      }).session(session),
+      Notification.deleteMany({ recipientUser: userObjectId }).session(session),
+      NotificationToken.deleteMany({ user: userObjectId }).session(session),
+      UserSubscription.updateMany(
+        { user: userObjectId, status: { $in: ["ACTIVE", "EXHAUSTED"] } },
+        { $set: { status: "CANCELLED" } },
+      ).session(session),
+    ]);
+
+    const cleanupSummary = {
+      listingsDeleted: listingCleanup.deletedCount || 0,
+      advertisementsDeleted: advertisementCleanup.deletedCount || 0,
+      savedVehiclesDeleted: savedVehicleCleanup.deletedCount || 0,
+      leadsDeleted: leadCleanup.deletedCount || 0,
+      viewLogsDeleted: viewLogCleanup.deletedCount || 0,
+      notificationsDeleted: notificationCleanup.deletedCount || 0,
+      notificationTokensDeleted: tokenCleanup.deletedCount || 0,
+      userSubscriptionsCancelled: userSubscriptionCleanup.modifiedCount || 0,
+      completedAt: deletedAt,
+    };
+    const deletionReason = [reason, note].filter(Boolean).join(" - ").slice(0, 500);
+
+    user.accountDeletion = {
+      isDeleted: true,
+      requestedAt: deletedAt,
+      confirmedAt: deletedAt,
+      deletedAt,
+      reason: deletionReason,
+      originalEmail: user.email,
+      originalPhone: user.phone,
+      originalCountryCode: user.countryCode,
+      originalCountryIso: user.countryIso,
+      snapshot,
+      cleanupSummary,
+    };
+    user.isActive = false;
+    user.blockedAt = deletedAt;
+    user.blockedBy = adminId || null;
+    user.blockReason = "Account deleted by admin";
+    user.fullName = "Deleted User";
+    user.email = `deleted+${String(user._id)}@gulfincart.deleted`;
+    user.phone = `deleted-${String(user._id)}`;
+    user.profileImage = { url: "", key: "" };
+    user.dealerProfile = {
+      dealer: null,
+      businessName: "",
+      tradeLicenseDocumentUrl: "",
+    };
+    user.isEmailVerified = false;
+    user.isPhoneVerified = false;
+    user.emailVerificationTokenHash = null;
+    user.emailVerificationExpiresAt = null;
+    user.phoneOtpHash = null;
+    user.phoneOtpVerificationId = null;
+    user.phoneOtpProvider = null;
+    user.phoneOtpExpiresAt = null;
+    user.passwordResetOtpHash = null;
+    user.passwordResetOtpExpiresAt = null;
+    user.passwordResetTokenHash = null;
+    user.passwordResetTokenExpiresAt = null;
+
+    await user.save({ session });
+    await session.commitTransaction();
+    await deleteStoredFilesSafely(fileKeysToDelete);
+
+    return {
+      deleted: true,
+      deletedAt,
+      cleanupSummary,
+    };
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    session.endSession();
+  }
+};
+
 export const blockUserService = async (payload = {}) => {
   const userId = payload.userId || payload.id || payload._id;
   const shouldBlock = payload.isBlocked ?? payload.blocked ?? true;

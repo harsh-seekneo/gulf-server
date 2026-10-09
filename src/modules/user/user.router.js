@@ -1,6 +1,7 @@
 import express from "express";
 import {
   blockUser,
+  deleteUserByAdmin,
   getDeletedAccounts,
   getUserById,
   getUsers,
@@ -21,5 +22,7 @@ router.get("/users/deleted-accounts", getDeletedAccounts);
 router.get("/user", getUserById);
 
 router.patch("/user/block", blockUser);
+
+router.delete("/user", deleteUserByAdmin);
 
 export default router;

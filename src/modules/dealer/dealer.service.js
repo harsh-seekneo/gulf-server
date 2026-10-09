@@ -63,7 +63,7 @@ const PLAN_AD_BENEFITS = {
     planField: "homepageBanner",
     subscriptionField: "homepageBannerSnapshot",
     benefitType: "HOMEPAGE_BANNER",
-    label: "Main Banner",
+    label: "Home Page Banner",
   },
   LISTING_BANNER: {
     planField: "listingBanner",

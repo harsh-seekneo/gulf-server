@@ -187,9 +187,12 @@ export const createListingByAdminSchema = Joi.object({
 
   vehicleInfo: Joi.object({
     title: Joi.string().trim().required(),
-    brand: objectId,
-    catalogModel: objectId,
+    brand: objectId.allow("", null),
+    brandOther: Joi.string().trim().max(100).allow("", null),
+    catalogModel: objectId.allow("", null),
+    catalogModelOther: Joi.string().trim().max(100).allow("", null),
     variantTrim: Joi.string().trim().allow("", null),
+    variantIsOther: Joi.boolean(),
     manufacturingYear: Joi.number().integer().allow(null),
     bodyType: Joi.string().trim().allow("", null),
     fuelType: Joi.string().trim().allow("", null),

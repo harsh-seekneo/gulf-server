@@ -100,6 +100,12 @@ export const reviewActionSchema = Joi.object({
   note: Joi.string().allow(""),
 });
 
+export const deleteAccountSchema = Joi.object({
+  reason: Joi.string().required(),
+  note: Joi.string().allow(""),
+  forceDelete: Joi.boolean().optional(),
+});
+
 export const dealerListQuerySchema = Joi.object({
   status: Joi.string().trim().allow("", null),
   country: Joi.string().trim().allow("", "ALL", null),

@@ -39,8 +39,8 @@ export const buildListingSlug = (listing = {}) => {
 
   const info = listing.vehicleInfo || {};
   const title = listing.title || info.title;
-  const brand = listing.brand || info.brand?.name || info.brand;
-  const model = listing.model || info.catalogModel?.name || info.catalogModel;
+  const brand = listing.brand || info.brand?.name || info.brandOther || info.brand;
+  const model = listing.model || info.catalogModel?.name || info.catalogModelOther || info.catalogModel;
   const year = listing.year || info.manufacturingYear;
   const country = listing.country || listing.location?.country || listing.location;
   const plateNumber = info.plateNumber ? `vip number ${info.plateNumber}` : "";

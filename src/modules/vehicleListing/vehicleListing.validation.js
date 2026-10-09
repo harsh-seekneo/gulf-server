@@ -220,8 +220,11 @@ export const step4Schema = Joi.object({
     "string.min": "Title must be at least 3 characters",
   }),
   brand: objectIdValue("Brand"),
+  brandOther: Joi.string().trim().max(100).allow("", null),
   catalogModel: objectIdValue("Model"),
+  catalogModelOther: Joi.string().trim().max(100).allow("", null),
   variantTrim: Joi.string().trim().max(100).allow("", null),
+  variantIsOther: Joi.boolean(),
   manufacturingYear: Joi.number()
     .integer()
     .min(1980)
@@ -402,6 +405,10 @@ export const publicListingSearchQuerySchema = Joi.object({
   categoryId: objectId.allow("").optional(),
   brand: csvText,
   brandName: Joi.string().trim().max(100).allow(""),
+  model: csvText,
+  modelName: Joi.string().trim().max(100).allow(""),
+  variant: csvText,
+  variantName: Joi.string().trim().max(100).allow(""),
   type: csvText,
   bodyType: csvText,
   equipmentType: csvText,

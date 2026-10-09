@@ -11,6 +11,10 @@ import Notification from "../notifications/notification.model.js";
 import NotificationToken from "../notifications/notificationToken.model.js";
 import SavedVehicle from "../savedVehicle/savedVehicle.model.js";
 import VehicleListing, { ViewLog } from "../vehicleListing/vehicleListing.model.js";
+import {
+  Wallet,
+  WalletWithdrawalRequest,
+} from "../wallet/wallet.model.js";
 import ApiError from "../../utils/ApiError.js";
 import {
   sendDealerApprovalEmail,
@@ -604,6 +608,7 @@ export const deleteDealerAccountByAdmin = async (
   {
     reason = "",
     note = "",
+    forceDelete = false,
   } = {}
 ) => {
   const session = await mongoose.startSession();
@@ -638,6 +643,35 @@ export const deleteDealerAccountByAdmin = async (
     }
 
     const userObjectId = user._id;
+    const [wallet, pendingWithdrawalCount] = await Promise.all([
+      Wallet.findOne({ user: userObjectId }).session(session).lean(),
+      WalletWithdrawalRequest.countDocuments({
+        user: userObjectId,
+        status: { $in: ["PENDING", "APPROVED"] },
+      }).session(session),
+    ]);
+    const walletBalance = Number(wallet?.balance || 0);
+    const walletHoldBalance = Number(wallet?.holdBalance || 0);
+    const walletTotal = Number((walletBalance + walletHoldBalance).toFixed(3));
+
+    if (walletTotal > 0 && !forceDelete) {
+      throw ApiError(
+        409,
+        `This user has ${wallet?.currency || "BHD"} ${walletTotal.toFixed(3)} in the wallet. Ask the user to withdraw the amount before deleting, or continue anyway.`,
+        {
+          code: "WALLET_BALANCE_WARNING",
+          preview: {
+            wallet: {
+              currency: wallet?.currency || "BHD",
+              balance: walletBalance,
+              holdBalance: walletHoldBalance,
+              pendingWithdrawalCount,
+            },
+          },
+        },
+      );
+    }
+
     const dealerId = dealer._id;
     const listingFilter = { owner: userObjectId };
     const advertisementFilter = { createdByUser: userObjectId };

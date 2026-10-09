@@ -186,6 +186,11 @@ const parseCsv = (value) =>
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+const OTHER_OPTION_VALUE = "__OTHER__";
+const isOtherFilterValue = (value) =>
+  ["other", OTHER_OPTION_VALUE.toLowerCase()].includes(
+    String(value || "").trim().toLowerCase(),
+  );
 
 const createLooseRegex = (value) => {
   const normalized = humanizeSlug(value).replace(/\([^)]*\)/g, "").trim();
@@ -470,17 +475,17 @@ const publicListingCardProject = {
         $trim: {
           input: {
             $concat: [
-              { $ifNull: ["$vehicleInfo.brand.name", ""] },
+              { $ifNull: ["$vehicleInfo.brand.name", "$vehicleInfo.brandOther"] },
               " ",
-              { $ifNull: ["$vehicleInfo.catalogModel.name", ""] },
+              { $ifNull: ["$vehicleInfo.catalogModel.name", "$vehicleInfo.catalogModelOther"] },
             ],
           },
         },
       },
     ],
   },
-  brand: { $ifNull: ["$vehicleInfo.brand.name", ""] },
-  model: { $ifNull: ["$vehicleInfo.catalogModel.name", ""] },
+  brand: { $ifNull: ["$vehicleInfo.brand.name", "$vehicleInfo.brandOther"] },
+  model: { $ifNull: ["$vehicleInfo.catalogModel.name", "$vehicleInfo.catalogModelOther"] },
   category: 1,
   vehicleFormType: { $ifNull: ["$category.vehicleFormType", ""] },
   listingType: 1,
@@ -2087,11 +2092,12 @@ export const searchPublicListingsService = async (query, userId = null, language
   }
 
   const brandValues = parseCsv(query.brand);
+  const hasOtherBrandFilter = brandValues.some(isOtherFilterValue);
   const brandIds = brandValues
-    .filter((item) => mongoose.Types.ObjectId.isValid(item))
+    .filter((item) => !isOtherFilterValue(item) && mongoose.Types.ObjectId.isValid(item))
     .map((item) => new mongoose.Types.ObjectId(item));
   const brandNameValues = [
-    ...brandValues.filter((item) => !mongoose.Types.ObjectId.isValid(item)),
+    ...brandValues.filter((item) => !isOtherFilterValue(item) && !mongoose.Types.ObjectId.isValid(item)),
     query.brandName,
   ].filter(Boolean);
 
@@ -2107,8 +2113,72 @@ export const searchPublicListingsService = async (query, userId = null, language
     brandIds.push(...matchedBrands.map((item) => item._id));
   }
 
-  if (brandIds.length) {
-    filter["vehicleInfo.brand"] = { $in: brandIds };
+  if (brandIds.length || hasOtherBrandFilter) {
+    const brandOr = [];
+    if (brandIds.length) {
+      brandOr.push({ "vehicleInfo.brand": { $in: brandIds } });
+    }
+    if (hasOtherBrandFilter) {
+      brandOr.push({ "vehicleInfo.brandOther": { $nin: [null, ""] } });
+    }
+    filter.$and = [...(filter.$and || []), { $or: brandOr }];
+  }
+
+  const modelValues = parseCsv(query.model);
+  const hasOtherModelFilter = modelValues.some(isOtherFilterValue);
+  const modelIds = modelValues
+    .filter((item) => !isOtherFilterValue(item) && mongoose.Types.ObjectId.isValid(item))
+    .map((item) => new mongoose.Types.ObjectId(item));
+  const modelNameValues = [
+    ...modelValues.filter((item) => !isOtherFilterValue(item) && !mongoose.Types.ObjectId.isValid(item)),
+    query.modelName,
+  ].filter(Boolean);
+
+  if (modelNameValues.length) {
+    const modelNameFilters = modelNameValues.map(createLooseRegex);
+    const matchedModels = await CatalogModel.find({
+      isDeleted: false,
+      status: "ACTIVE",
+      ...(categoryIds.length ? { category: { $in: categoryIds } } : {}),
+      $or: modelNameFilters.map((regex) => ({ name: regex })),
+    }).select("_id");
+
+    modelIds.push(...matchedModels.map((item) => item._id));
+  }
+
+  if (modelIds.length || hasOtherModelFilter) {
+    const modelOr = [];
+    if (modelIds.length) {
+      modelOr.push({ "vehicleInfo.catalogModel": { $in: modelIds } });
+    }
+    if (hasOtherModelFilter) {
+      modelOr.push({ "vehicleInfo.catalogModelOther": { $nin: [null, ""] } });
+    }
+    filter.$and = [...(filter.$and || []), { $or: modelOr }];
+  }
+
+  const variantValues = [
+    ...parseCsv(query.variant),
+    query.variantName,
+  ].filter(Boolean);
+
+  if (variantValues.length) {
+    const hasOtherVariantFilter = variantValues.some(isOtherFilterValue);
+    const variantRegexes = variantValues
+      .filter((item) => !isOtherFilterValue(item))
+      .flatMap(createNormalizedValueRegexes);
+    const variantOr = [];
+
+    if (variantRegexes.length) {
+      variantOr.push({ "vehicleInfo.variantTrim": { $in: variantRegexes } });
+    }
+    if (hasOtherVariantFilter) {
+      variantOr.push({ "vehicleInfo.variantIsOther": true });
+    }
+
+    if (variantOr.length) {
+      filter.$and = [...(filter.$and || []), { $or: variantOr }];
+    }
   }
 
   const typeValues = [
@@ -2369,7 +2439,9 @@ export const searchPublicListingsService = async (query, userId = null, language
       "location.city",
       "category.name",
       "vehicleInfo.brand.name",
+      "vehicleInfo.brandOther",
       "vehicleInfo.catalogModel.name",
+      "vehicleInfo.catalogModelOther",
       "owner.fullName",
       "owner.dealerProfile.businessName",
       "listingId",
@@ -4056,7 +4128,7 @@ const stepFieldMap = {
   },
   4: (listing, data) => {
     const existing = listing.vehicleInfo ? listing.vehicleInfo.toObject() : {};
-    const nextVehicleInfo = { ...existing, ...data };
+    const nextVehicleInfo = normalizeVehicleInfoOtherFields({ ...existing, ...data });
     delete nextVehicleInfo.availability;
     if (nextVehicleInfo.mileageMetric === "") {
       nextVehicleInfo.mileageMetric = "KM";
@@ -4174,6 +4246,43 @@ const isListingPricingComplete = (listing) => {
 
 const isElectricFuelValue = (value) =>
   String(value || "").trim().toLowerCase() === "electric";
+
+const isOtherOptionValue = (value) =>
+  String(value || "").trim().toUpperCase() === OTHER_OPTION_VALUE;
+
+const normalizeOtherText = (value) => {
+  const text = String(value || "").trim();
+  return text || null;
+};
+
+const normalizeVehicleInfoOtherFields = (vehicleInfo = {}) => {
+  const next = { ...vehicleInfo };
+  const brandOther = normalizeOtherText(next.brandOther);
+  const modelOther = normalizeOtherText(next.catalogModelOther);
+
+  if (isOtherOptionValue(next.brand) || brandOther) {
+    next.brand = null;
+    next.brandOther = brandOther;
+  } else {
+    next.brandOther = null;
+  }
+
+  if (isOtherOptionValue(next.catalogModel) || modelOther || next.brandOther) {
+    next.catalogModel = null;
+    next.catalogModelOther = modelOther;
+  } else {
+    next.catalogModelOther = null;
+  }
+
+  if (isOtherOptionValue(next.variantTrim)) {
+    next.variantTrim = null;
+  }
+
+  next.variantTrim = normalizeOtherText(next.variantTrim);
+  next.variantIsOther = Boolean(next.variantIsOther);
+
+  return next;
+};
 
 export const saveListingStepService = async (listingId, userId, step, data) => {
   const listing = await findOwnedDraftOrFail(listingId, userId);
@@ -5219,7 +5328,9 @@ export const submitListingService = async (listingId, userId) => {
         "A plan must be selected",
       ],
       [listing.vehicleInfo?.title, "Listing title is required"],
-      ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
+      ...(skipsBrandRequirement
+        ? []
+        : [[listing.vehicleInfo?.brand || listing.vehicleInfo?.brandOther, "Brand is required"]]),
       [listing.vehicleInfo?.sellerName, "Seller name is required"],
       [listing.vehicleInfo?.mobileNumber, "Mobile number is required"],
       [listing.vehicleInfo?.whatsappNumber, "WhatsApp number is required"],
@@ -5406,7 +5517,9 @@ export const resubmitListingService = async (listingId, userId) => {
         "A plan must be selected",
       ],
       [listing.vehicleInfo?.title, "Listing title is required"],
-      ...(skipsBrandRequirement ? [] : [[listing.vehicleInfo?.brand, "Brand is required"]]),
+      ...(skipsBrandRequirement
+        ? []
+        : [[listing.vehicleInfo?.brand || listing.vehicleInfo?.brandOther, "Brand is required"]]),
       [listing.vehicleInfo?.sellerName, "Seller name is required"],
       [listing.vehicleInfo?.mobileNumber, "Mobile number is required"],
       [listing.vehicleInfo?.whatsappNumber, "WhatsApp number is required"],

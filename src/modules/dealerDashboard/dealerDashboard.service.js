@@ -17,6 +17,32 @@ import {
 } from "../advertisementSubscription/advertisementSubscription.constants.js";
 
 const WEEKDAY_FORMAT = { weekday: "short" };
+const CYCLE_CHANGE_NOTICE_HOURS = 48;
+const CYCLE_CHANGE_NOTICE_MS = CYCLE_CHANGE_NOTICE_HOURS * 60 * 60 * 1000;
+
+const buildCycleChangeNotification = (subscription, now = new Date()) => {
+  if (
+    !subscription?.launchOfferApplied ||
+    !subscription?.lastCycleProcessedAt ||
+    Number(subscription?.cycleNumber || 1) <= 1
+  ) {
+    return null;
+  }
+
+  const changedAt = new Date(subscription.lastCycleProcessedAt);
+  if (Number.isNaN(changedAt.getTime())) return null;
+
+  const expiresAt = new Date(changedAt.getTime() + CYCLE_CHANGE_NOTICE_MS);
+  if (expiresAt <= now) return null;
+
+  return {
+    visible: true,
+    title: "Monthly cycle changed",
+    message: "Please renew your listings and advertisements.",
+    changedAt,
+    expiresAt,
+  };
+};
 
 const buildEmptyWeeklyViews = () => {
   const days = [];
@@ -87,6 +113,7 @@ const getSubscriptionStatus = async (dealer) => {
     daysTotal: displayMeta.daysTotal,
     daysUsed: displayMeta.daysUsed,
     offerReason: displayMeta.offerReason,
+    cycleChangeNotification: buildCycleChangeNotification(dealerSubscription),
     limits: {
       listings: listingLimit,
       advertisements: advertisementLimit || null,

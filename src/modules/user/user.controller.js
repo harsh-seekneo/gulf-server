@@ -2,6 +2,7 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import {
   blockUserService,
+  deleteUserByAdminService,
   deleteMyAccountService,
   getMyAccountDeletionPreviewService,
   getUserProfileService,
@@ -98,4 +99,13 @@ export const blockUser = asyncHandler(async (req, res) => {
     { user: result },
     result.isActive ? "User unblocked successfully" : "User blocked successfully",
   );
+});
+
+export const deleteUserByAdmin = asyncHandler(async (req, res) => {
+  const result = await deleteUserByAdminService({
+    ...req.body,
+    adminId: req.admin?._id,
+  });
+
+  return ApiResponse(res, 200, result, "User account deleted successfully");
 });

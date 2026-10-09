@@ -18,8 +18,11 @@ const vehicleInfoSchema = new Schema(
   {
     title: { type: String, trim: true, default: null },
     brand: { type: Schema.Types.ObjectId, ref: "Brand", default: null },
+    brandOther: { type: String, trim: true, default: null },
     catalogModel: { type: Schema.Types.ObjectId, ref: "CatalogModel", default: null },
+    catalogModelOther: { type: String, trim: true, default: null },
     variantTrim: { type: String, trim: true, default: null },
+    variantIsOther: { type: Boolean, default: false },
     manufacturingYear: { type: Number, default: null },
     bodyType: { type: String, trim: true, default: null },
     fuelType: { type: String, trim: true, default: null },

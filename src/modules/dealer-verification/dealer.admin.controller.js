@@ -202,7 +202,8 @@ export const deleteAccount = asyncHandler(async(req,res)=>{
 
   const {
     reason,
-    note
+    note,
+    forceDelete,
   } = req.body;
 
 
@@ -212,7 +213,8 @@ export const deleteAccount = asyncHandler(async(req,res)=>{
       req.admin._id,
       {
         reason,
-        note
+        note,
+        forceDelete
       }
     );
 

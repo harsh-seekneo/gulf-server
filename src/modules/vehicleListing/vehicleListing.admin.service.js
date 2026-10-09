@@ -139,6 +139,45 @@ const isBlankValue = (value) =>
 const isElectricFuelValue = (value) =>
   String(value || "").trim().toLowerCase() === "electric";
 
+const OTHER_OPTION_VALUE = "__OTHER__";
+
+const isOtherOptionValue = (value) =>
+  String(value || "").trim().toUpperCase() === OTHER_OPTION_VALUE;
+
+const normalizeOtherText = (value) => {
+  const text = String(value || "").trim();
+  return text || null;
+};
+
+const normalizeVehicleInfoOtherFields = (vehicleInfo = {}) => {
+  const next = { ...vehicleInfo };
+  const brandOther = normalizeOtherText(next.brandOther);
+  const modelOther = normalizeOtherText(next.catalogModelOther);
+
+  if (isOtherOptionValue(next.brand) || brandOther) {
+    next.brand = null;
+    next.brandOther = brandOther;
+  } else {
+    next.brandOther = null;
+  }
+
+  if (isOtherOptionValue(next.catalogModel) || modelOther || next.brandOther) {
+    next.catalogModel = null;
+    next.catalogModelOther = modelOther;
+  } else {
+    next.catalogModelOther = null;
+  }
+
+  if (isOtherOptionValue(next.variantTrim)) {
+    next.variantTrim = null;
+  }
+
+  next.variantTrim = normalizeOtherText(next.variantTrim);
+  next.variantIsOther = Boolean(next.variantIsOther);
+
+  return next;
+};
+
 const formTypeHasEngineCapacityInVehicleInfo = (category) =>
   String(category?.vehicleFormType || "").toUpperCase() === "CAR";
 
@@ -1428,9 +1467,9 @@ export const createListingByAdminService = async (adminId, payload) => {
   if (String(category?.vehicleFormType || "").toUpperCase() === "SPECIAL_NUMBER") {
     delete media.brochure;
   }
-  const vehicleInfo = {
+  const vehicleInfo = normalizeVehicleInfoOtherFields({
     ...(payload.vehicleInfo || {}),
-  };
+  });
 
   delete vehicleInfo.availability;
   if (vehicleInfo.mileageMetric === "") {

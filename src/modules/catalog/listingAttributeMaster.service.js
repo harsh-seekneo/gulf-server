@@ -314,6 +314,13 @@ const ELECTRIC_OPTIONAL_ATTRIBUTE_KEYS = new Set(["engineCapacity", "numberOfCyl
 const isElectricFuelType = (data) =>
   String(data?.fuelType || "").trim().toLowerCase() === "electric";
 
+const hasCatalogOtherValue = (data, key) => {
+  if (key === "brand") return !isEmptyValue(data?.brandOther);
+  if (key === "catalogModel") return !isEmptyValue(data?.catalogModelOther);
+  if (key === "variantTrim") return Boolean(data?.variantIsOther) && !isEmptyValue(data?.variantTrim);
+  return false;
+};
+
 export const validateListingAttributeValues = async ({
   categoryId,
   data,
@@ -352,6 +359,8 @@ export const validateListingAttributeValues = async ({
     }
 
     const value = getSectionValue(data, attribute.key);
+    const hasOtherValue =
+      section === "vehicleInfo" && hasCatalogOtherValue(data, attribute.key);
 
     const skipsRequiredForElectric =
       isElectricFuelType(data) && ELECTRIC_OPTIONAL_ATTRIBUTE_KEYS.has(attribute.key);
@@ -361,8 +370,12 @@ export const validateListingAttributeValues = async ({
       !skipsRequiredForElectric &&
       (!submittedRequiredKeys || submittedRequiredKeys.has(attribute.key));
 
-    if (shouldEnforceRequired && isEmptyValue(value)) {
+    if (shouldEnforceRequired && isEmptyValue(value) && !hasOtherValue) {
       throw ApiError(400, `${attribute.label} is required`);
+    }
+
+    if (hasOtherValue) {
+      continue;
     }
 
     if (isEmptyValue(value)) {

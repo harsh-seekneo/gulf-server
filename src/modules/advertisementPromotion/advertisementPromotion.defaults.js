@@ -14,7 +14,7 @@ export const DEFAULT_ADVERTISEMENT_BUNDLES = [
   {
     code: "STARTER_PROMOTION",
     name: "Starter Promotion",
-    description: "Main Banner + Listing Page Banner",
+    description: "Home Page Banner + Listing Page Banner",
     baseDurationDays: 30,
     bundlePrice: 8.9,
     status: "ACTIVE",
@@ -27,7 +27,7 @@ export const DEFAULT_ADVERTISEMENT_BUNDLES = [
   {
     code: "BUSINESS_PROMOTION",
     name: "Business Promotion",
-    description: "Main Banner + Listing Page Banner + 1 Small Ad Space",
+    description: "Home Page Banner + Listing Page Banner + 1 Small Ad Space",
     baseDurationDays: 30,
     bundlePrice: 10.9,
     status: "ACTIVE",
@@ -42,7 +42,7 @@ export const DEFAULT_ADVERTISEMENT_BUNDLES = [
     code: "PREMIUM_PROMOTION",
     name: "Premium Promotion",
     description:
-      "Main Banner + Listing Page Banner + 2 Small Ad Spaces",
+      "Home Page Banner + Listing Page Banner + 2 Small Ad Spaces",
     baseDurationDays: 30,
     bundlePrice: 12.9,
     status: "ACTIVE",

@@ -1651,7 +1651,7 @@ const getComparableValue = (listing, paths) => {
 const normalizeComparableValue = (value) => {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return value.toISOString().split("T")[0];
   if (Array.isArray(value)) return value.length ? value.join(", ") : null;
   if (typeof value === "object") return value.name || value.title || value.url || String(value._id || "");
   return value;
@@ -1868,19 +1868,125 @@ const COMPARE_SECTION_CONFIG = {
     },
     ...COMMON_COMPARE_SECTIONS,
   ],
+  BUGGY: [
+    {
+      key: "general",
+      title: "General",
+      fields: [
+        field("year", "Year", "vehicleInfo.manufacturingYear"),
+        field("condition", "Condition", "condition"),
+        field("vehicleType", "Vehicle Type", "vehicleInfo.bodyType"),
+        field("mileage", "Odometer", "vehicleInfo.mileage"),
+        field("mileageMetric", "Mileage Metric", "vehicleInfo.mileageMetric"),
+        field("color", "Color", "vehicleInfo.exteriorColor"),
+        field("interiorColor", "Interior Color", "vehicleInfo.interiorColor"),
+      ],
+    },
+    {
+      key: "enginePerformance",
+      title: "Engine & Performance",
+      fields: [
+        field("engineCapacity", "Engine Capacity (cc)", ["specs.engineCapacity", "vehicleInfo.engineCapacity"]),
+        field("engineType", "Engine Type", "specs.engineType"),
+        field("horsepower", "Horsepower", ["specs.horsepower", "specs.enginePowerHp"]),
+        field("topSpeed", "Top Speed", "specs.topSpeed"),
+        field("driveType", "Drive Type", "specs.driveType"),
+        field("fuelType", "Fuel Type", ["specs.fuelType", "vehicleInfo.fuelType"]),
+        field("transmission", "Transmission", ["specs.transmission", "vehicleInfo.transmission"]),
+      ],
+    },
+    {
+      key: "dimensionsCapacity",
+      title: "Dimensions & Capacity",
+      fields: [
+        field("seatingCapacity", "Seating Capacity", "specs.seatingCapacity"),
+        field("fuelTankCapacity", "Fuel Tank", "specs.fuelTankCapacity"),
+        field("groundClearance", "Ground Clearance", "specs.groundClearance"),
+        field("weight", "Weight", "specs.weight"),
+      ],
+    },
+    ...COMMON_COMPARE_SECTIONS,
+  ],
+  CARAVAN: [
+    {
+      key: "general",
+      title: "General",
+      fields: [
+        field("year", "Year", "vehicleInfo.manufacturingYear"),
+        field("condition", "Condition", "condition"),
+        field("caravanType", "Caravan Type", ["vehicleInfo.caravanTypeOther", "vehicleInfo.bodyType"]),
+        field("mileage", "Mileage", "vehicleInfo.mileage"),
+        field("mileageNotApplicable", "Mileage N/A", "vehicleInfo.mileageNotApplicable"),
+        field("exteriorColor", "Exterior Colour", "vehicleInfo.exteriorColor"),
+        field("interiorColor", "Interior Colour", "vehicleInfo.interiorColor"),
+      ],
+    },
+    {
+      key: "layoutCapacity",
+      title: "Layout & Capacity",
+      fields: [
+        field("sleepingCapacity", "Sleeping Capacity", "specs.sleepingCapacity"),
+        field("seatingCapacity", "Seating Capacity", "specs.seatingCapacity"),
+        field("numberOfAxles", "Number of Axles", "specs.numberOfAxles"),
+        field("slideOuts", "Slide-Outs", "specs.slideOuts"),
+      ],
+    },
+    {
+      key: "dimensionsTanks",
+      title: "Dimensions & Tanks",
+      fields: [
+        field("length", "Length", "specs.length"),
+        field("width", "Width", "specs.width"),
+        field("height", "Height", "specs.height"),
+        field("grossWeight", "Gross Weight", "specs.grossWeight"),
+        field("freshWaterTank", "Fresh Water Tank", "specs.freshWaterTank"),
+        field("greyWaterTank", "Grey Water Tank", "specs.greyWaterTank"),
+        field("blackWaterTank", "Black Water Tank", "specs.blackWaterTank"),
+      ],
+    },
+    ...COMMON_COMPARE_SECTIONS,
+  ],
+  SPECIAL_NUMBER: [
+    {
+      key: "numberInformation",
+      title: "Number Information",
+      fields: [
+        field("registrationCountry", "Registration Country", [
+          "vehicleInfo.registrationCountry",
+          "location.country",
+        ]),
+        field("plateNumber", "Plate Number", "vehicleInfo.plateNumber"),
+        field("plateType", "Plate Type", "vehicleInfo.plateType"),
+        field("plateCategory", "Plate Category", "vehicleInfo.plateCategory"),
+        field("platePrefix", "Plate Prefix / Code", "vehicleInfo.platePrefix"),
+        field("numberPattern", "Number Pattern", "vehicleInfo.numberPattern"),
+        field("numberOfDigits", "Number of Digits", "vehicleInfo.numberOfDigits"),
+        field("listingType", "Listing Type", "listingType"),
+      ],
+    },
+  ],
 };
 
 const FEATURE_COMPARE_SECTIONS = [
+  { key: "features", title: "Features", group: "features" },
   { key: "comfortFeatures", title: "Interior & Comfort", group: "comfort" },
   { key: "safetyFeatures", title: "Safety", group: "safety" },
   { key: "exteriorFeatures", title: "Exterior Features", group: "exterior" },
   { key: "performanceFeatures", title: "Performance Features", group: "performance" },
+  { key: "interiorFeatures", title: "Interior Features", group: "interior" },
+  { key: "kitchenFeatures", title: "Kitchen Features", group: "kitchen" },
+  { key: "bathroomFeatures", title: "Bathroom Features", group: "bathroom" },
+  { key: "plateBenefits", title: "Plate Benefits", group: "plateBenefits" },
+  { key: "registrationFeatures", title: "Registration Features", group: "registrationFeatures" },
 ];
 
 const getCategoryFormType = (category = {}) => {
   if (category.vehicleFormType) return category.vehicleFormType;
 
   const key = normalizeToken(category.name);
+  if (key.includes("special-number") || key.includes("number")) return "SPECIAL_NUMBER";
+  if (key.includes("caravan") || key.includes("carvaan")) return "CARAVAN";
+  if (key.includes("buggy")) return "BUGGY";
   if (key.includes("commercial")) return "COMMERCIAL";
   if (key.includes("equipment")) return "HEAVY_EQUIPMENT";
   if (key.includes("motercycle") || key.includes("motorcycle")) return "MOTORBIKE";

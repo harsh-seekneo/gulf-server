@@ -2,7 +2,6 @@ import { Router } from "express";
 
 import {
   authenticateUser,
-  optionalAuthenticateUser,
 } from "../../middlewares/authUser.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.middleware.js";
 import { publicFormLimiter } from "../../middlewares/security.middleware.js";
@@ -24,7 +23,7 @@ const router = Router();
 router.post(
   "/listings/:listingId",
   publicFormLimiter,
-  optionalAuthenticateUser,
+  authenticateUser,
   validateRequest(listingLeadParamSchema, "params"),
   validateRequest(createLeadSchema),
   createLead,
@@ -33,7 +32,7 @@ router.post(
 router.post(
   "/sellers/:sellerId",
   publicFormLimiter,
-  optionalAuthenticateUser,
+  authenticateUser,
   validateRequest(sellerLeadParamSchema, "params"),
   validateRequest(createLeadSchema),
   createSellerLead,

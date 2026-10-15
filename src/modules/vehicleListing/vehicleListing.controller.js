@@ -1,3 +1,4 @@
+import { protectPublicContacts } from "../../utils/publicContactPrivacy.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import { resolveLanguage } from "../translation/translation.service.js";
@@ -40,16 +41,20 @@ import {
 } from "./vehicleListing.service.js";
 
 export const searchPublicListings = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.vary("Authorization");
   const result = await searchPublicListingsService(
     req.validated.query,
     req.auth?.userId,
     resolveLanguage(req),
   );
 
-  return ApiResponse(res, 200, result, "Marketplace listings fetched successfully");
+  return ApiResponse(res, 200, protectPublicContacts(result, Boolean(req.user || req.admin)), "Marketplace listings fetched successfully");
 });
 
 export const getPublicListingById = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.vary("Authorization");
   const { listingId } = req.validated.params;
   const listing = await getPublicListingByIdService(listingId, {
     userId: req.auth?.userId,
@@ -57,7 +62,7 @@ export const getPublicListingById = asyncHandler(async (req, res) => {
     ip: req.ip,
   }, resolveLanguage(req));
 
-  return ApiResponse(res, 200, listing, "Listing fetched successfully");
+  return ApiResponse(res, 200, protectPublicContacts(listing, Boolean(req.user || req.admin)), "Listing fetched successfully");
 });
 
 export const createListingReport = asyncHandler(async (req, res) => {
@@ -82,9 +87,11 @@ export const getRecentViewedListings = asyncHandler(async (req, res) => {
 });
 
 export const getFeaturedDealers = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.vary("Authorization");
   const result = await getFeaturedDealersService(req.validated.query, resolveLanguage(req));
 
-  return ApiResponse(res, 200, result, "Dealers fetched successfully");
+  return ApiResponse(res, 200, protectPublicContacts(result, Boolean(req.user || req.admin)), "Dealers fetched successfully");
 });
 
 export const getHomeCategoryTypeCounts = asyncHandler(async (req, res) => {
@@ -94,16 +101,20 @@ export const getHomeCategoryTypeCounts = asyncHandler(async (req, res) => {
 });
 
 export const comparePublicListings = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.vary("Authorization");
   const result = await comparePublicListingsService(
     req.validated.body.vehicleIds,
     req.auth?.userId,
     resolveLanguage(req),
   );
 
-  return ApiResponse(res, 200, result, "Listings comparison fetched successfully");
+  return ApiResponse(res, 200, protectPublicContacts(result, Boolean(req.user || req.admin)), "Listings comparison fetched successfully");
 });
 
 export const getPublicSellerProfile = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.vary("Authorization");
   const result = await getPublicSellerProfileService({
     sellerId: req.validated.params.sellerId,
     query: req.validated.query,
@@ -111,7 +122,7 @@ export const getPublicSellerProfile = asyncHandler(async (req, res) => {
     language: resolveLanguage(req),
   });
 
-  return ApiResponse(res, 200, result, "Seller profile fetched successfully");
+  return ApiResponse(res, 200, protectPublicContacts(result, Boolean(req.user || req.admin)), "Seller profile fetched successfully");
 });
 
 export const ratePublicDealer = asyncHandler(async (req, res) => {

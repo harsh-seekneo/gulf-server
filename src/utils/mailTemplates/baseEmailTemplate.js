@@ -52,7 +52,7 @@ export const createFigmaEmailTemplate = ({
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:collapse">
             <tr>
               <td align="center" style="padding:92px 24px 86px">
-                <h1 style="color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:44px;font-weight:800;letter-spacing:0;line-height:1.15;margin:0;text-align:center">
+                <h1 style="color:#ffffff !important;font-family:Arial,Helvetica,sans-serif;font-size:44px;font-weight:800;letter-spacing:0;line-height:1.15;margin:0;text-align:center">
                   ${safeHeroTitle}
                 </h1>
               </td>
@@ -65,9 +65,7 @@ export const createFigmaEmailTemplate = ({
           <table role="presentation" width="746" cellspacing="0" cellpadding="0" border="0" style="border-collapse:collapse;max-width:746px;width:100%">
             <tr>
               <td align="center" style="padding:0 0 72px">
-                <div style="background:#2855df;border-radius:8px;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:42px;font-weight:800;height:100px;line-height:92px;text-align:center;width:100px">
-                  gc
-                </div>
+                <img src="https://gulfincart.s3.ap-south-1.amazonaws.com/ui/logo-for-navbar.png" alt="GulfInCart" width="200" style="border:0;display:block;height:auto;max-width:100%;width:200px" />
               </td>
             </tr>
             ${

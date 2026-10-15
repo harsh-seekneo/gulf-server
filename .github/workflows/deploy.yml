@@ -99,6 +99,10 @@ jobs:
           AWS_SMS_ORIGINATOR_KW: ${{ secrets.AWS_SMS_ORIGINATOR_KW }}
           AWS_SMS_ORIGINATOR_QA: ${{ secrets.AWS_SMS_ORIGINATOR_QA }}
           TAP_MODE: ${{ secrets.TAP_MODE }}
+          MESSAGE_CENTRAL_CUSTOMER_ID: ${{ secrets.MESSAGE_CENTRAL_CUSTOMER_ID }}
+          MESSAGE_CENTRAL_KEY: ${{ secrets.MESSAGE_CENTRAL_KEY }}
+          MESSAGE_CENTRAL_BASE_URL: ${{ secrets.MESSAGE_CENTRAL_BASE_URL }}
+          MESSAGE_CENTRAL_EMAIL: ${{ secrets.MESSAGE_CENTRAL_EMAIL }}
         run: |
           required_variables=(
             NODE_ENV
@@ -197,6 +201,10 @@ jobs:
             printf 'AWS_SMS_ORIGINATOR_KW=%s\n' "$AWS_SMS_ORIGINATOR_KW"
             printf 'AWS_SMS_ORIGINATOR_QA=%s\n' "$AWS_SMS_ORIGINATOR_QA"
             printf 'TAP_MODE=%s\n' "$TAP_MODE"
+            printf 'MESSAGE_CENTRAL_CUSTOMER_ID=%s\n' "$MESSAGE_CENTRAL_CUSTOMER_ID"
+            printf 'MESSAGE_CENTRAL_KEY=%s\n' "$MESSAGE_CENTRAL_KEY"
+            printf 'MESSAGE_CENTRAL_BASE_URL=%s\n' "$MESSAGE_CENTRAL_BASE_URL"
+            printf 'MESSAGE_CENTRAL_EMAIL=%s\n' "$MESSAGE_CENTRAL_EMAIL"
             } > production.env
 
           chmod 600 production.env

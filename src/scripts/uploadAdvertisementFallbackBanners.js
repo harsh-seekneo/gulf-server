@@ -1,297 +1,119 @@
 import dotenv from "dotenv";
-import fs from "fs/promises";
-import path from "path";
-import process from "process";
-
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import fs from "node:fs/promises";
+import path from "node:path";
+import process from "node:process";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { PutObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import sharp from "sharp";
 
-dotenv.config();
-
-const args = new Set(process.argv.slice(2));
-const getArgValue = (name, fallback) => {
-  const prefix = `${name}=`;
-  const match = process.argv.slice(2).find((arg) => arg.startsWith(prefix));
-  return match ? match.slice(prefix.length) : fallback;
-};
-
-const shouldApply = args.has("--apply");
-const shouldUpload = args.has("--upload-s3");
-const webpQuality = Number(
-  getArgValue("--quality", process.env.AD_FALLBACK_WEBP_QUALITY || 88),
-);
-
-const sourceBase = path.resolve(
-  process.cwd(),
-  getArgValue("--source", "public"),
-);
-const outputBase = path.resolve(
-  process.cwd(),
-  getArgValue("--output", "public/ui/advertisement-fallbacks"),
-);
-const reportPath = path.resolve(
-  process.cwd(),
-  getArgValue("--report", "advertisement-fallback-upload-report.md"),
-);
-
-const GROUPS = [
-  {
-    name: "home-page-banner",
-    sourceDirectory: "Redesign website (1)",
-    label: "Home page banner",
-  },
-  {
-    name: "listing-banner",
-    sourceDirectory: "Redesign website",
-    label: "Listing banner",
-  },
-  {
-    name: "small-ad-banner",
-    sourceDirectory: "Redesign website (2)",
-    label: "Small ad banner",
-  },
+const serverRoot = fileURLToPath(new URL("../../", import.meta.url));
+dotenv.config({ path: path.join(serverRoot, ".env"), quiet: true });
+const argv = process.argv.slice(2);
+const flags = new Set(["--apply", "--upload-s3"]);
+const options = new Set(["--source", "--output", "--report", "--manifest", "--quality"]);
+for (const arg of argv) {
+  if (!flags.has(arg) && !(options.has(arg.split("=")[0]) && arg.includes("="))) {
+    throw new Error(`Unknown argument: ${arg}. Options use --name=value.`);
+  }
+}
+const value = (name, fallback) => argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? fallback;
+const apply = argv.includes("--apply");
+const upload = argv.includes("--upload-s3");
+if (upload && !apply) throw new Error("--upload-s3 requires --apply");
+const quality = Number(value("--quality", process.env.AD_FALLBACK_WEBP_QUALITY || 88));
+if (!Number.isInteger(quality) || quality < 1 || quality > 100) throw new Error("Quality must be an integer from 1 to 100");
+const resolve = (name, fallback) => path.resolve(serverRoot, value(name, fallback));
+const sourceRoot = resolve("--source", "public/ui");
+const outputRoot = resolve("--output", "public/ui/advertisement-fallbacks");
+const reportPath = resolve("--report", "advertisement-fallback-upload-report.md");
+const manifestPath = resolve("--manifest", "advertisement-fallback-manifest.json");
+const keyPrefix = "ui/advertisement-fallbacks";
+const bucket = process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME || process.env.AWS_BUCKET_NAME;
+const publicBase = (process.env.AWS_S3_PUBLIC_URL || (bucket && process.env.AWS_REGION ? `https://${bucket}.s3.${process.env.AWS_REGION}.amazonaws.com` : "")).replace(/\/+$/, "");
+const groups = [
+  { name: "home-page-banner", count: 6, directories: { desktop: "homepage banner desktop size", tablet: "homepage banner tab", mobile: "homepage banner phone" } },
+  { name: "listing-banner", count: 5, directories: { desktop: "listing page banner desktop", tablet: "listing page banner tab", mobile: "listing page phone" } },
+  { name: "small-ad-banner", count: 5, directories: { desktop: "small advertisement desktop", tablet: "small advertisement tab", mobile: "small advertisement phone" } },
 ];
 
-const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
-
-const getBucketName = () =>
-  process.env.AWS_S3_BUCKET_NAME ||
-  process.env.S3_BUCKET_NAME ||
-  process.env.AWS_BUCKET_NAME;
-
-const getPublicBaseUrl = () => {
-  const configuredBaseUrl = process.env.AWS_S3_PUBLIC_URL?.replace(/\/$/, "");
-
-  if (configuredBaseUrl) return configuredBaseUrl;
-
-  const bucketName = getBucketName();
-  const region = process.env.AWS_REGION;
-
-  if (!bucketName || !region) {
-    return "";
+async function main() {
+  if (upload && (!bucket || !process.env.AWS_REGION || !publicBase)) {
+    throw new Error("Upload requires AWS_REGION, an S3 bucket and a public asset base URL.");
   }
-
-  return `https://${bucketName}.s3.${region}.amazonaws.com`;
-};
-
-const createS3Client = () =>
-  new S3Client({
-    region: process.env.AWS_REGION,
-    credentials: {
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-    },
-  });
-
-const slug = (value = "") =>
-  String(value)
-    .trim()
-    .toLowerCase()
-    .replace(/&/g, "and")
-    .replace(/\+/g, " ")
-    .replace(/\.[a-z0-9]+$/i, "")
-    .replace(/\bdesk\b/g, "desktop")
-    .replace(/\btab\b/g, "tablet")
-    .replace(/\bmob\b/g, "mobile")
-    .replace(/\bsmaill\b/g, "small")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-
-const getDevice = (fileName = "") => {
-  const normalized = String(fileName).toLowerCase();
-
-  if (/(^|\b|small)(mob|mobile)\s*\d*/.test(normalized)) return "mobile";
-  if (/\b(tab|tablet)\s*\d*/.test(normalized)) return "tablet";
-  if (/\b(desk|desktop|banner)\s*\d*/.test(normalized)) {
-    return "desktop";
-  }
-
-  return "desktop";
-};
-
-const getVariantSlug = (groupName, fileName = "") => {
-  const cleaned = slug(fileName)
-    .replace(/home-page|homepage|listing|small|ad|banner|desktop|desk|tablet|tab|mobile|mob|frame/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-
-  if (!cleaned) return `${groupName}-fallback`;
-
-  return /^\d/.test(cleaned) ? `${groupName}-${cleaned}` : cleaned;
-};
-
-const walkFiles = async (directory) => {
-  const entries = await fs.readdir(directory, { withFileTypes: true });
-  const files = await Promise.all(
-    entries.map(async (entry) => {
-      const fullPath = path.join(directory, entry.name);
-      if (entry.isDirectory()) return walkFiles(fullPath);
-      if (!entry.isFile()) return [];
-      return IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
-        ? [fullPath]
-        : [];
-    }),
-  );
-
-  return files.flat();
-};
-
-const getUniqueKey = (usedKeys, key) => {
-  if (!usedKeys.has(key)) return key;
-
-  const extension = path.posix.extname(key);
-  const base = key.slice(0, -extension.length);
-  let index = 2;
-  let nextKey = `${base}-${index}${extension}`;
-
-  while (usedKeys.has(nextKey)) {
-    index += 1;
-    nextKey = `${base}-${index}${extension}`;
-  }
-
-  return nextKey;
-};
-
-const convertToWebp = async (sourcePath, targetPath) => {
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  await sharp(sourcePath)
-    .rotate()
-    .webp({ quality: webpQuality })
-    .toFile(targetPath);
-};
-
-const uploadToS3 = async ({ filePath, key }) => {
-  const bucket = getBucketName();
-
-  if (!bucket) {
-    throw new Error(
-      "S3 bucket env is missing. Set AWS_S3_BUCKET_NAME, S3_BUCKET_NAME, or AWS_BUCKET_NAME.",
-    );
-  }
-
-  const body = await fs.readFile(filePath);
-
-  await createS3Client().send(
-    new PutObjectCommand({
-      Bucket: bucket,
-      Key: key,
-      Body: body,
-      ContentType: "image/webp",
-      CacheControl: "public, max-age=31536000, immutable",
-    }),
-  );
-};
-
-const createManifest = async () => {
-  const usedKeys = new Set();
-  const publicBaseUrl = getPublicBaseUrl();
-  const items = [];
-
-  for (const group of GROUPS) {
-    const directory = path.join(sourceBase, group.sourceDirectory);
-    const files = await walkFiles(directory);
-
-    for (const sourcePath of files.sort()) {
-      const fileName = path.basename(sourcePath);
-      const device = getDevice(fileName);
-      const variant = getVariantSlug(group.name, fileName);
-      const key = getUniqueKey(
-        usedKeys,
-        `ui/advertisement-fallbacks/${group.name}/${device}/${variant}.webp`,
-      );
-      usedKeys.add(key);
-
-      const targetPath = path.join(outputBase, group.name, device, path.basename(key));
-      const metadata = await sharp(sourcePath).metadata();
-
-      items.push({
-        group: group.name,
-        label: group.label,
-        device,
-        variant,
-        source: sourcePath,
-        sourceRelative: path.relative(process.cwd(), sourcePath).replace(/\\/g, "/"),
-        target: targetPath,
-        key,
-        url: publicBaseUrl ? `${publicBaseUrl}/${key}` : key,
-        width: metadata.width || null,
-        height: metadata.height || null,
-      });
-    }
-  }
-
-  return items;
-};
-
-const renderReport = (items) => {
-  const lines = [
-    "# Advertisement Fallback Upload Report",
-    "",
-    `Mode: ${shouldApply ? "apply" : "dry-run"}`,
-    `Upload S3: ${shouldUpload ? "yes" : "no"}`,
-    `Source base: ${sourceBase}`,
-    `Output base: ${outputBase}`,
-    `WebP quality: ${webpQuality}`,
-    `Assets: ${items.length}`,
-    "",
-    "| Placement | Device | Size | Source | S3 key |",
-    "| - | - | - | - | - |",
-    ...items.map(
-      (item) =>
-        `| ${item.label} | ${item.device} | ${item.width || "-"}x${item.height || "-"} | ${item.sourceRelative} | ${item.key} |`,
-    ),
-    "",
-    "## Frontend manifest",
-    "",
-    "```js",
-    "export const ADVERTISEMENT_FALLBACK_BANNERS = {",
-    ...GROUPS.flatMap((group) => {
-      const groupItems = items.filter((item) => item.group === group.name);
-      return [
-        `  ${JSON.stringify(group.name)}: {`,
-        ...["desktop", "tablet", "mobile"].map((device) => {
-          const urls = groupItems
-            .filter((item) => item.device === device)
-            .map((item) => item.url);
-          return `    ${device}: ${JSON.stringify(urls)},`;
-        }),
-        "  },",
-      ];
-    }),
-    "};",
-    "```",
-    "",
-  ];
-
-  return `${lines.join("\n")}\n`;
-};
-
-const main = async () => {
-  const items = await createManifest();
-
-  if (shouldApply) {
-    for (const item of items) {
-      await convertToWebp(item.source, item.target);
-
-      if (shouldUpload) {
-        await uploadToS3({ filePath: item.target, key: item.key });
+  // Preflight every source before writing or uploading any asset. Numbered designs
+  // must match across all devices; never infer devices from ambiguous filenames.
+  const assets = [];
+  for (const group of groups) {
+    for (const [device, directory] of Object.entries(group.directories)) {
+      const folder = path.join(sourceRoot, directory);
+      const entries = (await fs.readdir(folder, { withFileTypes: true }))
+        .filter((entry) => entry.isFile() && /\.(png|jpe?g|webp)$/i.test(entry.name));
+      if (entries.length !== group.count) throw new Error(`${folder}: expected ${group.count} images, found ${entries.length}`);
+      const numbers = new Set();
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))) {
+        const match = /^(\d+)\.(png|jpe?g|webp)$/i.exec(entry.name);
+        const design = Number(match?.[1]);
+        if (!match || design < 1 || design > group.count || numbers.has(design)) throw new Error(`Invalid or duplicate design number: ${folder}/${entry.name}`);
+        numbers.add(design);
+        const source = path.join(folder, entry.name);
+        const { data, info } = await sharp(source).rotate().webp({ quality }).toBuffer({ resolveWithObject: true });
+        const sha256 = createHash("sha256").update(data).digest("hex");
+        const fileName = `${group.name}-${String(design).padStart(2, "0")}-${sha256.slice(0, 12)}.webp`;
+        const key = `${keyPrefix}/${group.name}/${device}/${fileName}`;
+        const target = path.join(outputRoot, group.name, device, fileName);
+        if (path.resolve(source) === path.resolve(target)) throw new Error("Source and target must differ");
+        assets.push({ group: group.name, device, design, fileName, key, url: publicBase ? `${publicBase}/${key}` : null,
+          source: path.relative(serverRoot, source).replace(/\\/g, "/"), width: info.width, height: info.height,
+          sourceBytes: (await fs.stat(source)).size, bytes: data.length, sha256, data, target });
       }
     }
   }
-
-  await fs.writeFile(reportPath, renderReport(items), "utf8");
-
-  console.log(`Advertisement fallback report written: ${reportPath}`);
-  console.log(`Prepared ${items.length} fallback banner assets.`);
-
-  if (!shouldApply) {
-    console.log("Dry run only. Re-run with --apply to write WebP files.");
-  } else if (!shouldUpload) {
-    console.log("WebP files written locally. Re-run with --apply --upload-s3 to upload.");
+  const s3 = upload ? new S3Client({ region: process.env.AWS_REGION }) : null;
+  try {
+    if (apply) {
+      for (const asset of assets) {
+        await fs.mkdir(path.dirname(asset.target), { recursive: true });
+        await fs.writeFile(asset.target, asset.data);
+        if (upload) {
+          await s3.send(new PutObjectCommand({ Bucket: bucket, Key: asset.key, Body: asset.data,
+            ContentType: "image/webp", CacheControl: "public, max-age=31536000, immutable",
+            Metadata: { sha256: asset.sha256 } }));
+          const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: asset.key }));
+          if (head.ContentLength !== asset.bytes || head.ContentType !== "image/webp" || head.Metadata?.sha256 !== asset.sha256) {
+            throw new Error(`S3 verification failed: ${asset.key}`);
+          }
+          const response = await fetch(asset.url, { method: "HEAD", signal: AbortSignal.timeout(30000) });
+          if (!response.ok || !response.headers.get("content-type")?.startsWith("image/webp")) {
+            throw new Error(`Public asset verification failed (${response.status}): ${asset.url}`);
+          }
+        }
+        console.log(`${upload ? "Uploaded and verified" : "Prepared"}: ${asset.key}`);
+      }
+    }
+  } finally {
+    s3?.destroy();
   }
-};
-
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+  // Publish manifests only after the entire run succeeds. No frontend source or
+  // existing S3 object is changed/deleted; a failed run can safely be retried.
+  const banners = Object.fromEntries(groups.map((group) => [group.name,
+    Object.fromEntries(Object.keys(group.directories).map((device) => [device,
+      assets.filter((asset) => asset.group === group.name && asset.device === device).map((asset) => asset.fileName)]))]));
+  const manifest = { schemaVersion: 1, mode: apply ? upload ? "uploaded" : "prepared" : "dry-run", quality, keyPrefix, publicBaseUrl: publicBase || null, banners,
+    assets: assets.map(({ data, target, ...asset }) => asset) };
+  const total = assets.reduce((sum, asset) => sum + asset.bytes, 0);
+  const original = assets.reduce((sum, asset) => sum + asset.sourceBytes, 0);
+  const report = ["# Advertisement fallback upload report", "", `Mode: ${manifest.mode}`, `Assets: ${assets.length}`, `WebP quality: ${quality}`,
+    `Original bytes: ${original}`, `WebP bytes: ${total}`, `Reduction: ${(100 * (1 - total / original)).toFixed(1)}%`, "",
+    "| Group | Device | Design | Dimensions | Bytes | S3 key |", "| --- | --- | --- | --- | --- | --- |",
+    ...assets.map((asset) => `| ${asset.group} | ${asset.device} | ${asset.design} | ${asset.width}x${asset.height} | ${asset.bytes} | ${asset.key} |`), "",
+    "See advertisement-fallback-manifest.json for the device-specific filename map and asset URLs.", ""].join("\n");
+  for (const [file, content] of [[manifestPath, JSON.stringify(manifest, null, 2) + "\n"], [reportPath, report]]) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content, "utf8");
+  }
+  console.log(`${manifest.mode}: ${assets.length} banners, ${(total / 1024 / 1024).toFixed(2)} MiB; ${(100 * (1 - total / original)).toFixed(1)}% smaller.`);
+  console.log(`Manifest: ${manifestPath}`);
+  if (!apply) console.log("Dry run: no WebP files or S3 objects written. Use --apply to prepare, --apply --upload-s3 to upload.");
+}
+main().catch((error) => { console.error(error.message); process.exitCode = 1; });

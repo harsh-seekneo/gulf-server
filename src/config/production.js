@@ -6,8 +6,9 @@ export const validateProductionEnvironment = (env = process.env) => {
   )) {
     throw new Error("PAYMENT_GATEWAY_BYPASS must be disabled in production");
   }
-  if (env.TAP_MODE !== "live") {
-    throw new Error("TAP_MODE must be live in production");
+  const tapMode = String(env.TAP_MODE || "").trim().toLowerCase();
+  if (!["live", "test"].includes(tapMode)) {
+    throw new Error("TAP_MODE must be live or test in production");
   }
 
   for (const key of [

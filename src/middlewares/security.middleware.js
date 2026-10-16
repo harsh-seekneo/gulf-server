@@ -16,11 +16,9 @@ const cleanupExpiredEntries = (now) => {
 };
 
 const getClientKey = (req) => {
-  const forwardedFor = String(req.headers["x-forwarded-for"] || "")
-    .split(",")[0]
-    .trim();
-
-  return forwardedFor || req.ip || req.socket?.remoteAddress || "unknown";
+  // Express resolves the client through the configured trusted proxy chain.
+  // A caller-controlled first X-Forwarded-For value must not bypass limits.
+  return req.ip || req.socket?.remoteAddress || "unknown";
 };
 
 const sendTooManyRequests = (res, retryAfterSeconds, message) => {

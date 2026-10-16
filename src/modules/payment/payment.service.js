@@ -2399,6 +2399,8 @@ export const initiateAdvertisementPaymentService = async ({
           expiresAt,
           metadata: {
             advertisementId: advertisement.advertisementId,
+            redirectContext: advertisement.source === "DEALER_DASHBOARD"
+              ? "DEALER_DASHBOARD" : "USER_APP",
             category: advertisement.category,
             packageType: advertisement.packageType,
             bundleCode: advertisement.bundleCode,

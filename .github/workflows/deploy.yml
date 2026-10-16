@@ -69,11 +69,14 @@ jobs:
           JWT_REFRESH_EXPIRES_IN: ${{ secrets.JWT_REFRESH_EXPIRES_IN }}
           REFRESH_TOKEN_COOKIE_MAX_AGE: ${{ secrets.REFRESH_TOKEN_COOKIE_MAX_AGE }}
           ADMIN_FRONTEND_URL: ${{ secrets.ADMIN_FRONTEND_URL }}
+          DEALER_FRONTEND_URL: ${{ secrets.DEALER_FRONTEND_URL }}
           PUBLIC_FILE_BASE_URL: ${{ secrets.PUBLIC_FILE_BASE_URL }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_SECURE: ${{ secrets.SMTP_SECURE }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
@@ -99,6 +102,7 @@ jobs:
           AWS_SMS_ORIGINATOR_KW: ${{ secrets.AWS_SMS_ORIGINATOR_KW }}
           AWS_SMS_ORIGINATOR_QA: ${{ secrets.AWS_SMS_ORIGINATOR_QA }}
           TAP_MODE: ${{ secrets.TAP_MODE }}
+          PAYMENT_GATEWAY_BYPASS: ${{ secrets.PAYMENT_GATEWAY_BYPASS || 'false' }}
           MESSAGE_CENTRAL_CUSTOMER_ID: ${{ secrets.MESSAGE_CENTRAL_CUSTOMER_ID }}
           MESSAGE_CENTRAL_KEY: ${{ secrets.MESSAGE_CENTRAL_KEY }}
           MESSAGE_CENTRAL_BASE_URL: ${{ secrets.MESSAGE_CENTRAL_BASE_URL }}
@@ -134,6 +138,7 @@ jobs:
             FIREBASE_PRIVATE_KEY
             FIREBASE_PROJECT_ID
             ADMIN_FRONTEND_URL
+            DEALER_FRONTEND_URL
             CORS_ORIGINS
             GOOGLE_TRANSLATE_API_KEY
             AWS_SMS_CONFIGURATION_SET_NAME
@@ -153,59 +158,33 @@ jobs:
             fi
           done
 
-           {
-            printf 'NODE_ENV=%s\n' "$NODE_ENV"
-            printf 'PORT=%s\n' "$PORT"
-            printf 'MONGO_URI=%s\n' "$MONGO_URI"
-            printf 'ADMIN_CREATION_SECRET=%s\n' "$ADMIN_CREATION_SECRET"
-
-            printf 'JWT_ACCESS_SECRET=%s\n' "$JWT_ACCESS_SECRET"
-            printf 'JWT_ACCESS_EXPIRES_IN=%s\n' "$JWT_ACCESS_EXPIRES_IN"
-            printf 'JWT_REFRESH_SECRET=%s\n' "$JWT_REFRESH_SECRET"
-            printf 'JWT_REFRESH_EXPIRES_IN=%s\n' "$JWT_REFRESH_EXPIRES_IN"
-            printf 'REFRESH_TOKEN_COOKIE_MAX_AGE=%s\n' "$REFRESH_TOKEN_COOKIE_MAX_AGE"
-
-            printf 'ADMIN_FRONTEND_URL=%s\n' "$ADMIN_FRONTEND_URL"
-            printf 'PUBLIC_FILE_BASE_URL=%s\n' "$PUBLIC_FILE_BASE_URL"
-
-            printf 'SMTP_HOST=%s\n' "$SMTP_HOST"
-            printf 'SMTP_PORT=%s\n' "$SMTP_PORT"
-            printf 'SMTP_USER=%s\n' "$SMTP_USER"
-            printf 'SMTP_PASS=%s\n' "$SMTP_PASS"
-
-            printf 'AWS_ACCESS_KEY_ID=%s\n' "$AWS_ACCESS_KEY_ID"
-            printf 'AWS_SECRET_ACCESS_KEY=%s\n' "$AWS_SECRET_ACCESS_KEY"
-            printf 'S3_BUCKET_NAME=%s\n' "$S3_BUCKET_NAME"
-            printf 'AWS_REGION=%s\n' "$AWS_REGION"
-
-            printf 'TAP_SECRET_KEY=%s\n' "$TAP_SECRET_KEY"
-            printf 'TAP_BASE_URL=%s\n' "$TAP_BASE_URL"
-            printf 'TAP_WEBHOOK_URL=%s\n' "$TAP_WEBHOOK_URL"
-            printf 'TAP_REDIRECT_URL=%s\n' "$TAP_REDIRECT_URL"
-            printf 'TAP_SOURCE_ID=%s\n' "$TAP_SOURCE_ID"
-
-            printf 'PAYMENT_DEFAULT_CURRENCY=%s\n' "$PAYMENT_DEFAULT_CURRENCY"
-            printf 'USER_FRONTEND_URL=%s\n' "$USER_FRONTEND_URL"
-            printf 'FIREBASE_CLIENT_EMAIL=%s\n' "$FIREBASE_CLIENT_EMAIL"
-            printf 'FIREBASE_PRIVATE_KEY=%s\n' "$FIREBASE_PRIVATE_KEY"
-            printf 'FIREBASE_PROJECT_ID=%s\n' "$FIREBASE_PROJECT_ID"
-
-            printf 'FRONTEND_URL=%s\n' "$FRONTEND_URL"
-            printf 'CORS_ORIGINS=%s\n' "$CORS_ORIGINS"
-            printf 'GOOGLE_TRANSLATE_API_KEY=%s\n' "$GOOGLE_TRANSLATE_API_KEY"
-            printf 'AWS_SMS_CONFIGURATION_SET_NAME=%s\n' "$AWS_SMS_CONFIGURATION_SET_NAME"
-            printf 'AWS_SMS_PHONE_POOL_ID=%s\n' "$AWS_SMS_PHONE_POOL_ID"
-            printf 'AWS_SMS_ORIGINATOR_BH=%s\n' "$AWS_SMS_ORIGINATOR_BH"
-            printf 'AWS_SMS_ORIGINATOR_SA=%s\n' "$AWS_SMS_ORIGINATOR_SA"
-            printf 'AWS_SMS_ORIGINATOR_AE=%s\n' "$AWS_SMS_ORIGINATOR_AE"
-            printf 'AWS_SMS_ORIGINATOR_KW=%s\n' "$AWS_SMS_ORIGINATOR_KW"
-            printf 'AWS_SMS_ORIGINATOR_QA=%s\n' "$AWS_SMS_ORIGINATOR_QA"
-            printf 'TAP_MODE=%s\n' "$TAP_MODE"
-            printf 'MESSAGE_CENTRAL_CUSTOMER_ID=%s\n' "$MESSAGE_CENTRAL_CUSTOMER_ID"
-            printf 'MESSAGE_CENTRAL_KEY=%s\n' "$MESSAGE_CENTRAL_KEY"
-            printf 'MESSAGE_CENTRAL_BASE_URL=%s\n' "$MESSAGE_CENTRAL_BASE_URL"
-            printf 'MESSAGE_CENTRAL_EMAIL=%s\n' "$MESSAGE_CENTRAL_EMAIL"
-            } > production.env
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import { quoteDotenvValue } from './src/config/dotenvValue.js';
+          import { validateProductionEnvironment } from './src/config/production.js';
+          import { validateTapConfiguration } from './src/modules/payment/providers/tap.provider.js';
+          validateProductionEnvironment({ ...process.env, NODE_ENV: 'production' });
+          validateTapConfiguration();
+          const keys = [
+            "NODE_ENV", "PORT", "MONGO_URI", "ADMIN_CREATION_SECRET",
+            "JWT_ACCESS_SECRET", "JWT_ACCESS_EXPIRES_IN", "JWT_REFRESH_SECRET", "JWT_REFRESH_EXPIRES_IN",
+            "REFRESH_TOKEN_COOKIE_MAX_AGE", "ADMIN_FRONTEND_URL", "PUBLIC_FILE_BASE_URL", "SMTP_HOST",
+            "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "S3_BUCKET_NAME", "TAP_SECRET_KEY",
+            "TAP_BASE_URL", "TAP_WEBHOOK_URL", "TAP_REDIRECT_URL", "TAP_SOURCE_ID",
+            "PAYMENT_DEFAULT_CURRENCY", "USER_FRONTEND_URL", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY",
+            "FIREBASE_PROJECT_ID", "FRONTEND_URL", "CORS_ORIGINS", "GOOGLE_TRANSLATE_API_KEY",
+            "AWS_SMS_CONFIGURATION_SET_NAME", "AWS_SMS_PHONE_POOL_ID", "AWS_SMS_ORIGINATOR_BH", "AWS_SMS_ORIGINATOR_SA",
+            "AWS_SMS_ORIGINATOR_AE", "AWS_SMS_ORIGINATOR_KW", "AWS_SMS_ORIGINATOR_QA", "TAP_MODE",
+            "MESSAGE_CENTRAL_CUSTOMER_ID", "MESSAGE_CENTRAL_KEY", "MESSAGE_CENTRAL_BASE_URL", "MESSAGE_CENTRAL_EMAIL",
+            "DEALER_FRONTEND_URL", "SMTP_FROM", "SMTP_SECURE", "PAYMENT_GATEWAY_BYPASS",
+          ];
+          const lines = keys.map(key => {
+            try { return key + '=' + quoteDotenvValue(process.env[key] || ''); }
+            catch { throw new Error(key + ' cannot be written losslessly to dotenv'); }
+          });
+          fs.writeFileSync('production.env', lines.join('\n') + '\n', { mode: 0o600 });
+          NODE
 
           chmod 600 production.env
 
@@ -237,10 +216,6 @@ jobs:
 
               docker compose config --quiet
 
-              docker container prune -f || true
-              docker image prune -a -f || true
-              docker builder prune -a -f || true
-
               docker compose up -d --build --remove-orphans
 
               echo "Waiting for backend..."
@@ -248,7 +223,6 @@ jobs:
 
               curl --fail --silent http://127.0.0.1:5000/health > /dev/null
 
-              docker image prune -f
 
               echo "Deployment completed successfully."
           EOF

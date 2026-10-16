@@ -17,6 +17,7 @@ export const getAllowedOrigins = () => {
       process.env.FRONTEND_URL,
       process.env.USER_FRONTEND_URL,
       process.env.ADMIN_FRONTEND_URL,
+      process.env.DEALER_FRONTEND_URL,
       ...(process.env.CORS_ORIGINS || "").split(","),
       ...(process.env.NODE_ENV === "production"
         ? []

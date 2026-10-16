@@ -21,9 +21,7 @@ const getTapBaseUrl = () =>
   normalizeUrl(process.env.TAP_BASE_URL || DEFAULT_TAP_BASE_URL);
 
 const getExpectedTapMode = () =>
-  String(
-      (process.env.TAP_MODE === "live" ? "live" : "test"),
-  )
+  String(process.env.TAP_MODE || "test")
     .trim()
     .toLowerCase();
 

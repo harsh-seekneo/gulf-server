@@ -2344,7 +2344,7 @@ export const getBillingHistory = async (userId) => {
 
     return {
       _id: subscription._id,
-      invoiceNumber: `INV-${String(subscription._id).slice(-8).toUpperCase()}`,
+      invoiceNumber: `INV-${String(payment?.publicId || subscription.paymentReference || subscription.subId).slice(-8).toUpperCase()}`,
       subscriptionId: subscription.subId,
       planName: subscription.planNameSnapshot,
       businessName: dealer.business?.name || "Dealer account",

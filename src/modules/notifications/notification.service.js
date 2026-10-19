@@ -1,3 +1,5 @@
+import { getPaymentInvoiceService } from "../payment/invoice.service.js";
+import { createInvoiceDownloadUrl } from "../payment/invoicePdf.service.js";
 import crypto from "crypto";
 import mongoose from "mongoose";
 
@@ -1152,45 +1154,24 @@ export const sendPaymentStatusNotification = async ({
 
   if (status === "SUCCESSFUL") {
     const user = await User.findById(userId).select("fullName name email").lean();
-    let vehicleTitle = "";
-    const invoiceUrl = resolvePaymentLink({ purpose, link });
-
-    if (purpose === "LISTING_PLAN_PURCHASE" && targetId) {
-      const listing = await VehicleListing.findById(targetId)
-        .select("vehicleInfo.title vehicleInfo.manufacturingYear vehicleInfo.brand vehicleInfo.catalogModel vehicleInfo.variantTrim")
-        .populate("vehicleInfo.brand", "name")
-        .populate("vehicleInfo.catalogModel", "name")
-        .lean();
-
-      vehicleTitle =
-        listing?.vehicleInfo?.title ||
-        [
-          listing?.vehicleInfo?.manufacturingYear,
-          listing?.vehicleInfo?.brand?.name,
-          listing?.vehicleInfo?.catalogModel?.name,
-          listing?.vehicleInfo?.variantTrim,
-        ]
-          .filter(Boolean)
-          .join(" ");
-    }
+    const paymentId = String(link).match(/\/invoices\/([^/?#]+)/)?.[1];
+    const invoice = paymentId ? await getPaymentInvoiceService({ paymentId, userId }) : null;
+    const invoiceUrl = invoice
+      ? createInvoiceDownloadUrl({ paymentId: invoice.paymentId, userId })
+      : resolvePaymentLink({ purpose, link });
 
     await sendEmailSafely({
       context: "email:payments:invoice",
       to: user?.email,
       template: createPaymentInvoiceEmail({
         fullName: user?.fullName || user?.name,
-        productName:
-          purpose === "LISTING_PLAN_PURCHASE"
-            ? "Featured Listing Plan"
-            : purpose === "DEALER_SUBSCRIPTION"
-              ? "Business Showcase Plan"
-              : purpose === "ADVERTISEMENT"
-                ? "Advertisement Plan"
-                : "Subscription Plan",
-        vehicleTitle: vehicleTitle || "GulfInCart purchase",
-        amountPaid: amount,
-        transactionId: targetId,
-        paymentDate: new Date(),
+        productName: invoice?.meta?.packageName || invoice?.lineItems?.[0]?.description || "GulfInCart purchase",
+        vehicleTitle: invoice?.meta?.itemName || "GulfInCart purchase",
+        amountPaid: Number(invoice?.total ?? amount ?? 0).toFixed(3),
+        currency: invoice?.currency,
+        paymentMethod: invoice?.paymentMethod || "-",
+        transactionId: invoice?.paymentId || "-",
+        paymentDate: invoice?.paidAt,
         invoiceUrl,
       }),
     });

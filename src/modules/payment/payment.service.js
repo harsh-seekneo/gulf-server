@@ -1,3 +1,4 @@
+import { buildInvoicePricingSnapshot } from "./invoice.service.js";
 import crypto from "crypto";
 import mongoose from "mongoose";
 
@@ -1099,7 +1100,7 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
           purpose: paymentIntent.purpose,
           targetId: notificationAdvertisement._id,
           amount: paymentIntent.amount,
-          link: `/profile/advertisements/${notificationAdvertisement._id}`,
+          link: `/profile/invoices/${paymentIntent.publicId}`,
         }),
       "notification:payments:wallet-advertisement-success"
     );
@@ -2817,6 +2818,12 @@ export const initiateUserSubscriptionPaymentService = async ({
         planName: resolvedPlan.planName,
         category: resolvedPlan.category,
         planType: resolvedPlan.planType || "INDIVIDUAL_LISTING",
+        invoicePricing: addOns.every((addOn) => addOn.basePriceSnapshot != null)
+          ? buildInvoicePricingSnapshot([price, ...addOns.map((addOn) => ({
+              finalPrice: Number(addOn.priceSnapshot || 0), vatAmount: Number(addOn.vatAmountSnapshot || 0),
+              vatPercentage: Number(addOn.vatPercentageSnapshot || 0),
+            }))], amount)
+          : null,
         addOnPlanIds,
         addOnAmount,
       },
@@ -2950,6 +2957,9 @@ export const initiateUserSubscriptionPaymentService = async ({
       category: resolvedPlan.category,
       isAddOn: resolvedPlan.isAddOn,
       coreAmount: corePrice,
+      invoicePricing: buildInvoicePricingSnapshot(
+        [resolvedPlan, ...resolvedBundledAddOnPlans].map(getPlanPriceSnapshot), amount,
+      ),
       addOnPlanIds: resolvedBundledAddOnPlans.map((addOnPlan) => String(addOnPlan._id)),
       addOnAmount,
       bulkDraftListingIds: normalizeObjectIdStrings(bulkDraftListingIds),
@@ -3017,6 +3027,18 @@ export const initiateDealerSubscriptionPaymentService = async ({
     plan: selectedPlanDoc,
     user,
   });
+  let invoicePricing = null;
+  const invoiceAddOnDocs = selectedDealerAddOns.length
+    ? await SubscriptionPlan.find({ _id: { $in: selectedDealerAddOns.map((addOn) => addOn.plan) } })
+    : [];
+  if (invoiceAddOnDocs.length === selectedDealerAddOns.length) {
+    try {
+      const prices = [resolvedDealerPlan, ...invoiceAddOnDocs.map((plan) => assertPlanCountryActiveForUser({ plan, user }))].map(getPlanPriceSnapshot);
+      invoicePricing = buildInvoicePricingSnapshot(prices, amount);
+    } catch {
+      // An old saved add-on quote may no longer have active pricing. Do not invent its tax.
+    }
+  }
   const selectedPlanNameSnapshot = getPlanNameSnapshot(
     dealer.selectedPlan.planNameSnapshot,
     resolvedDealerPlan,
@@ -3041,6 +3063,7 @@ export const initiateDealerSubscriptionPaymentService = async ({
       planName: selectedPlanNameSnapshot,
       durationDays: dealer.selectedPlan.durationDays,
       coreAmount: roundMoney(dealer.selectedPlan.amount),
+      invoicePricing,
       addOnAmount,
       addOnPlanIds: selectedDealerAddOns.map((addOn) => String(addOn.plan)),
       renewal: dealer.pendingRenewal?.isRenewal

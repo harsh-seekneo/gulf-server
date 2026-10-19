@@ -6,6 +6,7 @@ services:
       dockerfile: Dockerfile
 
     restart: unless-stopped
+    init: true
 
     env_file:
       - .env
@@ -13,6 +14,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 5000
+      PUPPETEER_NO_SANDBOX: "true"
 
     ports:
       - "127.0.0.1:5000:5000"

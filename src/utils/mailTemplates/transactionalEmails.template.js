@@ -98,15 +98,15 @@ export const createPaymentInvoiceEmail = ({
   paymentDate,
   invoiceUrl,
 }) => {
-  const displayProductName = productName || "Featured Listing Plan";
-  const displayVehicleTitle = vehicleTitle || "2023 Toyota Land Cruiser VX";
+  const displayProductName = productName || "GulfInCart purchase";
+  const displayVehicleTitle = vehicleTitle || "-";
   const displayAmount =
     amountPaid !== undefined && amountPaid !== null && amountPaid !== ""
       ? `${currency} ${amountPaid}`
-      : "BHD 1.99";
-  const displayPaymentMethod = paymentMethod || "Visa Card";
-  const displayTransactionId = transactionId || "TXN-98451236";
-  const displayPaymentDate = formatDate(paymentDate) || "08 July 2026";
+      : `${currency} 0.000`;
+  const displayPaymentMethod = paymentMethod || "-";
+  const displayTransactionId = transactionId || "-";
+  const displayPaymentDate = formatDate(paymentDate) || "-";
   const safeName = escapeHtml(fullName || "there");
 
   return {
@@ -119,7 +119,7 @@ export const createPaymentInvoiceEmail = ({
       `Payment Method - ${displayPaymentMethod}\n` +
       `Transaction ID - ${displayTransactionId}\n` +
       `Payment Date - ${displayPaymentDate}\n\n` +
-      "Your invoice is now available for download.",
+      `Download your invoice: ${invoiceUrl || `${getFrontendUrl()}/profile/wallet/transactions`}\nThis download link expires after 7 days; you can also download from your account.`,
     html: createFigmaEmailTemplate({
       heroTitle: "Payment Successful",
       lead: "Payment Successful - Your Invoice is Ready",

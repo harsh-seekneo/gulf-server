@@ -1,4 +1,5 @@
 import ApiError from "../../utils/ApiError.js";
+import mongoose from "mongoose";
 import Advertisement from "../advertisement/advertisement.model.js";
 import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
@@ -6,13 +7,25 @@ import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.mode
 import User from "../user/user.model.js";
 import UserSubscription from "../userSubscription/userSubscription.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
-import { PAYMENT_PURPOSES } from "./payment.constants.js";
+import { PAYMENT_PURPOSES, PAYMENT_STATUSES } from "./payment.constants.js";
 import { PaymentIntent } from "./payment.model.js";
 
 const invoiceNumber = (payment) =>
   `INV-${String(payment.publicId || payment._id).slice(-8).toUpperCase()}`;
 
 const money = (value) => Number(Number(value || 0).toFixed(3));
+
+// Persist the tax breakdown alongside the amount being charged, never reconstruct
+// historical tax from a plan that an administrator may have edited since purchase.
+export const buildInvoicePricingSnapshot = (prices, total) => {
+  if (!prices.length || money(prices.reduce((sum, price) => sum + price.finalPrice, 0)) !== money(total)) return null;
+  const rates = [...new Set(prices.filter((price) => price.vatAmount > 0).map((price) => price.vatPercentage))];
+  return {
+    vatAmount: money(prices.reduce((sum, price) => sum + price.vatAmount, 0)),
+    addOnVatAmount: money(prices.slice(1).reduce((sum, price) => sum + price.vatAmount, 0)),
+    vatRate: rates.length > 1 ? null : (rates[0] || 0),
+  };
+};
 
 const getListingTitle = (listing) => {
   const info = listing?.vehicleInfo || {};
@@ -30,9 +43,22 @@ const getListingTitle = (listing) => {
   );
 };
 
-const baseInvoice = ({ payment, user, title, billedTo, lineItems, meta = {} }) => {
-  const subtotal = lineItems.reduce((sum, item) => sum + money(item.amount), 0);
-  const total = money(payment.amount || subtotal);
+export const baseInvoice = ({ payment, user, title, billedTo, lineItems, meta = {} }) => {
+  const total = money(payment.amount ?? lineItems.reduce((sum, item) => sum + money(item.amount), 0));
+  const pricing = payment.metadata?.invoicePricing || meta.invoicePricing;
+  const taxKnown = pricing ? true : (meta.taxKnown ?? (meta.vatAmount != null));
+  const vatAmount = taxKnown ? money(pricing?.vatAmount ?? meta.vatAmount) : 0;
+  const addons = money(Number(payment.metadata?.addOnAmount || 0) - Number(pricing?.addOnVatAmount || 0));
+  const discount = money(meta.discount);
+  const subtotal = money(total - vatAmount - addons + discount);
+  const walletAmount = money(payment.walletAmount);
+  const onlineAmount = money(payment.onlineAmount ?? Math.max(0, total - walletAmount));
+  const items = lineItems.map((item, index) => ({
+    ...item,
+    quantity: 1,
+    amount: index === 0 ? subtotal : money(item.amount),
+  }));
+  if (addons > 0) items.push({ description: "Purchased add-ons", reference: "", quantity: 1, amount: addons });
 
   return {
     invoiceNumber: invoiceNumber(payment),
@@ -42,22 +68,29 @@ const baseInvoice = ({ payment, user, title, billedTo, lineItems, meta = {} }) =
     status: payment.status,
     currency: payment.currency || "BHD",
     issuedAt: payment.paidAt || payment.createdAt,
-    paidAt: payment.paidAt || payment.createdAt,
+    paidAt: payment.paidAt || null,
     paymentMethod:
       payment.provider === "INTERNAL_WALLET"
         ? "Wallet"
-        : payment.walletAmount && payment.onlineAmount
+        : walletAmount && onlineAmount
           ? "Mixed"
-          : "Card",
+          : payment.provider === "ADMIN" ? "Manual" : "Card",
     billedTo: {
       name: billedTo?.name || user?.fullName || user?.name || "Customer",
       email: billedTo?.email || user?.email || "",
       phone: billedTo?.phone || user?.phone || "",
+      country: billedTo?.country || user?.countryIso || "",
+      companyName: billedTo?.name || user?.dealerProfile?.businessName || "",
     },
-    lineItems,
+    lineItems: items,
     subtotal: money(subtotal),
-    walletAmount: money(payment.walletAmount),
-    onlineAmount: money(payment.onlineAmount || payment.amount),
+    walletAmount,
+    onlineAmount,
+    addons,
+    discount,
+    vatAmount,
+    taxKnown,
+    vatRate: vatAmount > 0 ? (pricing ? pricing.vatRate : meta.vatRate) : 0,
     total,
     meta,
   };
@@ -73,7 +106,7 @@ const buildAdvertisementInvoice = async ({ payment, user }) => {
     lineItems: [
       {
         description:
-          advertisement?.title ||
+          advertisement?.name || advertisement?.title ||
           advertisement?.details?.title ||
           "Advertisement Plan",
         reference: advertisement?.advertisementId || String(advertisement?._id || ""),
@@ -84,6 +117,14 @@ const buildAdvertisementInvoice = async ({ payment, user }) => {
       category: advertisement?.category || "",
       taxName: advertisement?.taxName || "VAT",
       vatAmount: money(advertisement?.vatAmount),
+      vatRate: Number(advertisement?.vatRate || 0) * 100,
+      packageName: advertisement?.bundleNameSnapshot || advertisement?.name || "Advertisement Plan",
+      listingId: advertisement?.advertisementId || "",
+      itemName: advertisement?.details?.businessName || "",
+      duration: advertisement?.durationDays ? `${advertisement.durationDays} days` : "",
+      discount: money(advertisement?.savingsSnapshot),
+      validFrom: advertisement?.startsAt,
+      validUntil: advertisement?.endsAt,
     },
   });
 };
@@ -92,10 +133,18 @@ const buildListingPlanInvoice = async ({ payment, user }) => {
   const purchase = await ListingPlanPurchase.findById(payment.targetId).lean();
   const listing = purchase?.listing
     ? await VehicleListing.findById(purchase.listing)
-        .select("vehicleInfo.title vehicleInfo.manufacturingYear vehicleInfo.brand vehicleInfo.catalogModel vehicleInfo.variantTrim")
+        .select("listingId addOns publishedAt expiresAt vehicleInfo.title vehicleInfo.manufacturingYear vehicleInfo.brand vehicleInfo.catalogModel vehicleInfo.variantTrim")
         .populate("vehicleInfo.brand", "name")
         .populate("vehicleInfo.catalogModel", "name")
         .lean()
+    : null;
+
+  const addOns = listing?.addOns || [];
+  const pricing = purchase && addOns.every((addOn) => addOn.basePriceSnapshot != null)
+    ? buildInvoicePricingSnapshot([
+        { finalPrice: purchase.finalPrice, vatAmount: purchase.vatAmount, vatPercentage: purchase.vatPercentage },
+        ...addOns.map((addOn) => ({ finalPrice: addOn.priceSnapshot, vatAmount: addOn.vatAmountSnapshot || 0, vatPercentage: addOn.vatPercentageSnapshot || 0 })),
+      ], payment.amount)
     : null;
 
   return baseInvoice({
@@ -111,7 +160,17 @@ const buildListingPlanInvoice = async ({ payment, user }) => {
     ],
     meta: {
       taxName: purchase?.taxName || "VAT",
+      invoicePricing: pricing,
+      taxKnown: Number(payment.metadata?.addOnAmount || 0) === 0,
       vatAmount: money(purchase?.vatAmount),
+      vatRate: purchase?.vatPercentage || 0,
+      category: purchase?.category,
+      packageName: purchase?.planNameSnapshot,
+      listingId: listing?.listingId || purchase?.listing || "",
+      itemName: getListingTitle(listing),
+      duration: purchase?.listingDurationSnapshot,
+      validFrom: listing?.publishedAt || purchase?.purchasedAt,
+      validUntil: listing?.expiresAt,
     },
   });
 };
@@ -131,6 +190,9 @@ const buildUserSubscriptionInvoice = async ({ payment, user }) => {
       },
     ],
     meta: {
+      category: subscription?.category,
+      packageName: subscription?.planNameSnapshot,
+      duration: subscription?.listingDurationSnapshot,
       validFrom: subscription?.activatedAt || subscription?.purchasedAt,
       validUntil: subscription?.expiresAt,
     },
@@ -163,6 +225,10 @@ const buildDealerSubscriptionInvoice = async ({ payment, user }) => {
       validFrom: subscription?.startDate,
       validUntil: subscription?.endDate,
       isRenewal: Boolean(subscription?.isRenewal),
+      category: "Dealer subscription",
+      packageName: subscription?.planNameSnapshot,
+      itemName: dealer?.business?.name,
+      duration: subscription?.durationDaysSnapshot ? `${subscription.durationDaysSnapshot} days` : "",
     },
   });
 };
@@ -186,7 +252,11 @@ export const getPaymentInvoiceService = async ({
     throw ApiError(404, "Invoice not found");
   }
 
-  const user = await User.findById(payment.user).select("fullName name email phone").lean();
+  if (payment.status !== PAYMENT_STATUSES.CAPTURED) {
+    throw ApiError(409, "Invoice is available only after successful payment");
+  }
+
+  const user = await User.findById(payment.user).select("fullName name email phone countryIso dealerProfile.businessName").lean();
   const args = { payment, user };
 
   if (payment.purpose === PAYMENT_PURPOSES.ADVERTISEMENT) {
@@ -217,4 +287,48 @@ export const getPaymentInvoiceService = async ({
       },
     ],
   });
+};
+
+export const getDealerBillingInvoiceService = async ({ subscriptionId, userId }) => {
+  if (!mongoose.isValidObjectId(subscriptionId)) throw ApiError(404, "Invoice not found");
+  const dealer = await Dealer.findOne({ user: userId, isDeleted: { $ne: true } }).lean();
+  const subscription = dealer && await DealerSubscription.findOne({ _id: subscriptionId, dealer: dealer._id }).lean();
+  if (!subscription) throw ApiError(404, "Invoice not found");
+  if (subscription.paymentIntent) {
+    const payment = await PaymentIntent.findById(subscription.paymentIntent).select("publicId").lean();
+    if (!payment) throw ApiError(404, "Payment record not found");
+    return getPaymentInvoiceService({ paymentId: payment.publicId, userId });
+  }
+  if (!["ACTIVE", "EXPIRED"].includes(subscription.status) || subscription.paymentMethod === "ADMIN_GRANT") {
+    throw ApiError(409, "No successful payment invoice is available for this subscription");
+  }
+  const user = await User.findById(userId).select("fullName email phone countryIso").lean();
+  const walletAmount = money(subscription.walletAmountUsed);
+  return baseInvoice({
+    payment: {
+      _id: subscription._id, publicId: subscription.paymentReference || subscription.subId,
+      purpose: PAYMENT_PURPOSES.DEALER_SUBSCRIPTION, status: PAYMENT_STATUSES.CAPTURED,
+      amount: subscription.amount, currency: subscription.currency, walletAmount,
+      onlineAmount: subscription.onlineAmountPaid || (["MANUAL", "OFFLINE"].includes(subscription.paymentMethod) ? 0 : Math.max(0, subscription.amount - walletAmount)),
+      provider: subscription.paymentMethod === "WALLET" ? "INTERNAL_WALLET" : ["MANUAL", "OFFLINE"].includes(subscription.paymentMethod) ? "ADMIN" : "TAP",
+      paidAt: subscription.activatedAt || subscription.createdAt,
+    }, user, title: "Dealer Subscription Invoice", billedTo: dealer.business,
+    lineItems: [{ description: subscription.planNameSnapshot, reference: subscription.subId, amount: subscription.amount }],
+    meta: { packageName: subscription.planNameSnapshot, itemName: dealer.business?.name,
+      validFrom: subscription.startDate, validUntil: subscription.endDate,
+      duration: subscription.durationDaysSnapshot ? `${subscription.durationDaysSnapshot} days` : "" },
+  });
+};
+
+export const getAdvertisementDownloadInvoiceService = async ({ advertisementId, userId }) => {
+  if (!mongoose.isValidObjectId(advertisementId)) throw ApiError(404, "Invoice not found");
+  const ad = await Advertisement.findOne({ _id: advertisementId, createdByUser: userId, isDeleted: false }).lean();
+  if (!ad) throw ApiError(404, "Invoice not found");
+  if (ad.paymentIntent) {
+    const payment = await PaymentIntent.findById(ad.paymentIntent).select("publicId").lean();
+    if (!payment) throw ApiError(404, "Payment record not found");
+    return getPaymentInvoiceService({ paymentId: payment.publicId, userId });
+  }
+  if (ad.dealerSubscription) return getDealerBillingInvoiceService({ subscriptionId: ad.dealerSubscription, userId });
+  throw ApiError(409, "No payment invoice is available for this advertisement");
 };

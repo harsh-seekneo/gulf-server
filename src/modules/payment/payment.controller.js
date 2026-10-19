@@ -1,7 +1,10 @@
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
+import { generateInvoicePdf, verifyInvoiceDownloadToken } from "./invoicePdf.service.js";
 import {
   getPaymentInvoiceService,
+  getDealerBillingInvoiceService,
+  getAdvertisementDownloadInvoiceService,
 } from "./invoice.service.js";
 import {
   getPaymentStatusService,
@@ -50,3 +53,38 @@ export const getAdminPaymentInvoice = asyncHandler(async (req, res) => {
 
   return ApiResponse(res, 200, invoice, "Invoice fetched");
 });
+
+const sendInvoicePdf = async (res, options, invoiceService = getPaymentInvoiceService) => {
+  const invoice = await invoiceService(options);
+  const pdf = await generateInvoicePdf(invoice);
+  res.set({
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9_-]/g, "_")}.pdf"`,
+    "Access-Control-Expose-Headers": "Content-Disposition",
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+  });
+  return res.send(pdf);
+};
+
+export const downloadPaymentInvoice = asyncHandler(async (req, res) => sendInvoicePdf(res, {
+  paymentId: req.validated.params.paymentId, userId: req.auth.userId,
+}));
+
+export const downloadAdminPaymentInvoice = asyncHandler(async (req, res) => sendInvoicePdf(res, {
+  paymentId: req.validated.params.paymentId, allowAdmin: true,
+}));
+
+export const downloadLinkedPaymentInvoice = asyncHandler(async (req, res) => {
+  const paymentId = req.validated.params.paymentId;
+  const userId = verifyInvoiceDownloadToken(req.query.token, paymentId);
+  return sendInvoicePdf(res, { paymentId, userId });
+});
+
+export const downloadDealerBillingInvoice = asyncHandler(async (req, res) => sendInvoicePdf(res, {
+  subscriptionId: req.validated.params.paymentId, userId: req.auth.userId,
+}, getDealerBillingInvoiceService));
+
+export const downloadAdvertisementInvoice = asyncHandler(async (req, res) => sendInvoicePdf(res, {
+  advertisementId: req.validated.params.paymentId, userId: req.auth.userId,
+}, getAdvertisementDownloadInvoiceService));

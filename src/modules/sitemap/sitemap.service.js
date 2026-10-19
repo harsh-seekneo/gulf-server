@@ -1,8 +1,7 @@
 import Dealer from "../dealer/dealer.model.js";
+import User from "../user/user.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
 import { buildListingPath, buildSellerPath } from "../../utils/seoSlug.js";
-
-const SITEMAP_LIMIT = 45000;
 
 const getPublicVisibleListingMatch = (now = new Date()) => ({
   isDeleted: false,
@@ -19,27 +18,26 @@ const toSitemapDate = (...values) =>
 export const getSitemapUrlsService = async () => {
   const now = new Date();
   const publicListingMatch = getPublicVisibleListingMatch(now);
-  const listingOwnerIds = await VehicleListing.distinct("owner", {
-    ...publicListingMatch,
-    owner: { $ne: null },
-  });
-
   const [listings, dealers, hasPlatformListings] = await Promise.all([
     VehicleListing.find(publicListingMatch)
       .select("_id vehicleInfo location updatedAt publishedAt createdAt")
       .populate("vehicleInfo.brand", "name")
       .populate("vehicleInfo.catalogModel", "name")
       .sort({ publishedAt: -1, updatedAt: -1 })
-      .limit(SITEMAP_LIMIT)
       .lean(),
     Dealer.find({
-      user: { $in: listingOwnerIds },
       status: "APPROVED",
       isPublished: true,
+      isDeleted: { $ne: true },
     })
       .select("_id user business location updatedAt createdAt")
+      .populate({
+        path: "user",
+        model: User,
+        match: { isActive: true },
+        select: "fullName dealerProfile.businessName currentCountryIso countryIso",
+      })
       .sort({ updatedAt: -1, createdAt: -1 })
-      .limit(5000)
       .lean(),
     VehicleListing.exists({
       createdByAdmin: true,
@@ -57,12 +55,19 @@ export const getSitemapUrlsService = async () => {
     }))
     .filter((item) => item.path);
 
+  const seenSellerIds = new Set();
   const sellerUrls = dealers
+    .filter((dealer) => {
+      const id = dealer.user?._id?.toString();
+      if (!id || seenSellerIds.has(id)) return false;
+      seenSellerIds.add(id);
+      return true;
+    })
     .map((dealer) => ({
       path: buildSellerPath({
-        id: dealer.user,
-        name: dealer.business?.name,
-        country: dealer.location?.country,
+        id: dealer.user._id,
+        name: dealer.business?.name || dealer.user.dealerProfile?.businessName || dealer.user.fullName,
+        country: dealer.location?.country || dealer.user.currentCountryIso || dealer.user.countryIso,
       }),
       lastModified: toSitemapDate(dealer.updatedAt, dealer.createdAt),
       changeFrequency: "weekly",

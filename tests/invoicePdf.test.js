@@ -98,6 +98,45 @@ test("all purchase types map stored plan, tax, discount, business and validity d
   assert.equal(dealer.meta.duration, "30 days");
 });
 
+test("bundle invoices itemize purchased banner snapshots and reconcile with the paid total", async (t) => {
+  const bundle = {
+    packageType: "BUNDLE", name: "My campaign", bundleNameSnapshot: "Business Bundle",
+    advertisementId: "AD-BUNDLE", vatAmount: 1.5, vatRate: 0.1, savingsSnapshot: 10,
+    bundleItemsSnapshot: [
+      { category: "HOME_PAGE_BANNER", categoryLabel: "Purchased Home Banner", quantity: 2, unitPrice: 6, lineTotal: 12 },
+      { category: "LISTING_BANNER", quantity: 3, unitPrice: 3, lineTotal: 9 },
+      { category: "SMALL_ADVERTISEMENT_SPACE", quantity: 4, unitPrice: 1, lineTotal: 4 },
+    ],
+  };
+  let paid = { ...payment, purpose: "ADVERTISEMENT", amount: 16.5, walletAmount: 5, onlineAmount: 11.5 };
+  t.mock.method(PaymentIntent, "findOne", () => query(paid));
+  t.mock.method(User, "findById", () => query(customer));
+  t.mock.method(Advertisement, "findById", () => query(bundle));
+  for (const vatAmount of [1.5, 0]) {
+    bundle.vatAmount = vatAmount;
+    paid = { ...paid, amount: 15 + vatAmount, onlineAmount: 10 + vatAmount };
+    const invoice = await getPaymentInvoiceService({ paymentId: payment.publicId, userId: owner });
+    assert.deepEqual(invoice.lineItems.map(({ description, quantity, amount }) => ({ description, quantity, amount })), [
+      { description: "Purchased Home Banner", quantity: 2, amount: 12 },
+      { description: "Listing Banner", quantity: 3, amount: 9 },
+      { description: "Small Advertisement Space", quantity: 4, amount: 4 },
+    ]);
+    assert.equal(invoice.meta.packageName, "Business Bundle");
+    assert.equal(invoice.meta.bundleQuantity, 9);
+    assert.equal(invoice.lineItems.reduce((sum, item) => sum + item.amount, 0), invoice.subtotal);
+    assert.equal(invoice.subtotal - invoice.discount + invoice.vatAmount, invoice.total);
+    assert.equal(invoice.walletAmount + invoice.onlineAmount, invoice.total);
+    const html = await renderInvoiceHtml(invoice);
+    assert.match(html, /Purchased Home Banner<small>AD-BUNDLE<\/small><\/td><td class="num">2<\/td><td class="num">BHD 6.000<\/td><td class="num">BHD 12.000/);
+    assert.match(html, /<dt>Quantity<\/dt><dd>9<\/dd>/);
+  }
+  bundle.bundleItemsSnapshot = [];
+  const legacy = await getPaymentInvoiceService({ paymentId: payment.publicId, userId: owner });
+  assert.equal(legacy.lineItems.length, 1);
+  assert.equal(legacy.lineItems[0].description, "My campaign");
+  assert.equal(legacy.meta.bundleQuantity, undefined);
+});
+
 test("signed download links reject tampering, expiry, another invoice and login tokens", () => {
   process.env.JWT_ACCESS_SECRET = "invoice-tests-only-secret";
   const url = new URL(createInvoiceDownloadUrl({ paymentId: payment.publicId, userId: owner }));

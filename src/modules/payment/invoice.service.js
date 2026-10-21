@@ -1,6 +1,7 @@
 import ApiError from "../../utils/ApiError.js";
 import mongoose from "mongoose";
 import Advertisement from "../advertisement/advertisement.model.js";
+import { ADVERTISEMENT_CATEGORY_LABELS } from "../advertisementSubscription/advertisementSubscription.constants.js";
 import Dealer from "../dealer/dealer.model.js";
 import DealerSubscription from "../dealerSubscription/dealerSubscription.model.js";
 import ListingPlanPurchase from "../listingPlanPurchase/listingPlanPurchase.model.js";
@@ -99,7 +100,7 @@ export const baseInvoice = ({ payment, user, title, billedTo, lineItems, meta = 
 const buildAdvertisementInvoice = async ({ payment, user }) => {
   const advertisement = await Advertisement.findById(payment.targetId).lean();
 
-  return baseInvoice({
+  const invoice = baseInvoice({
     payment,
     user,
     title: "Advertisement Invoice",
@@ -127,6 +128,19 @@ const buildAdvertisementInvoice = async ({ payment, user }) => {
       validUntil: advertisement?.endsAt,
     },
   });
+
+  if (advertisement?.packageType === "BUNDLE" && advertisement.bundleItemsSnapshot?.length) {
+    // Use the purchased bundle snapshot, never today's editable plan prices.
+    invoice.lineItems = advertisement.bundleItemsSnapshot.map((item) => ({
+      description: item.categoryLabel || ADVERTISEMENT_CATEGORY_LABELS[item.category] || item.category,
+      reference: invoice.meta.listingId,
+      quantity: item.quantity,
+      amount: money(item.lineTotal),
+    }));
+    invoice.meta.bundleQuantity = invoice.lineItems.reduce((sum, item) => sum + item.quantity, 0);
+  }
+
+  return invoice;
 };
 
 const buildListingPlanInvoice = async ({ payment, user }) => {

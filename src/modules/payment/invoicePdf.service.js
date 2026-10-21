@@ -28,7 +28,7 @@ export const renderInvoiceHtml = async (invoice) => {
     purchaseCategory: String(meta.category || invoice.purpose || "").replaceAll("_", " "),
     packageName: meta.packageName || invoice.lineItems?.[0]?.description,
     listingId: meta.listingId || "-", itemName: meta.itemName || "-",
-    packageDuration: meta.duration || "-", quantity: 1,
+    packageDuration: meta.duration || "-", quantity: meta.bundleQuantity || 1,
     activationDate: date(meta.validFrom), expiryDate: date(meta.validUntil),
     vatNumber: process.env.INVOICE_VAT_NUMBER || "Not provided",
     subtotal: amount(invoice.subtotal), addons: amount(invoice.addons), discount: amount(invoice.discount),

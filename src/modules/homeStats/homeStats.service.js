@@ -1,21 +1,30 @@
 import { MIDDLE_EAST_COUNTRIES } from "../../../constant/user.constants.js";
-import Advertisement from "../advertisement/advertisement.model.js";
 import Dealer from "../dealer/dealer.model.js";
 import User from "../user/user.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
+import SiteVisitor from "./siteVisitor.model.js";
+import ApiError from "../../utils/ApiError.js";
 
 const GCC_COUNTRY_ISOS = new Set(["BH", "SA", "AE", "QA", "KW", "OM"]);
 const gccCountryCount = MIDDLE_EAST_COUNTRIES.filter((country) =>
   GCC_COUNTRY_ISOS.has(country.iso2),
 ).length;
 
-const sumField = async (model, match, field) => {
-  const [result = {}] = await model.aggregate([
-    { $match: match },
-    { $group: { _id: null, total: { $sum: { $ifNull: [`$${field}`, 0] } } } },
-  ]);
+export const recordSiteVisitorService = async (visitorId) => {
+  if (typeof visitorId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(visitorId)) {
+    throw ApiError(400, "A valid browser visitor ID is required");
+  }
 
-  return Number(result.total || 0);
+  try {
+    await SiteVisitor.updateOne(
+      { _id: visitorId.toLowerCase() },
+      { $setOnInsert: { createdAt: new Date() } },
+      { upsert: true },
+    );
+  } catch (error) {
+    // Another request may have inserted the same browser concurrently.
+    if (error.code !== 11000) throw error;
+  }
 };
 
 export const getHomeStatsService = async () => {
@@ -24,8 +33,7 @@ export const getHomeStatsService = async () => {
     registeredUsers,
     dealersAndShowrooms,
     vehiclesSold,
-    listingViews,
-    advertisementViews,
+    visitors,
   ] = await Promise.all([
     VehicleListing.countDocuments({
       isDeleted: false,
@@ -46,26 +54,15 @@ export const getHomeStatsService = async () => {
       isDeleted: false,
       isSold: true,
     }),
-    sumField(VehicleListing, { isDeleted: false }, "viewCount"),
-    sumField(Advertisement, { isDeleted: false }, "viewCount"),
+    SiteVisitor.countDocuments({}),
   ]);
-
-  console.log("Home Stats:", {
-    activeListings,
-    registeredUsers,
-    dealersAndShowrooms,
-    vehiclesSold,
-    listingViews,
-    advertisementViews,
-    gccCountries: gccCountryCount,
-  });
 
   return {
     activeListings,
     registeredUsers,
     dealersAndShowrooms,
     vehiclesSold,
-    visitors: listingViews + advertisementViews,
+    visitors,
     gccCountries: gccCountryCount,
   };
 };

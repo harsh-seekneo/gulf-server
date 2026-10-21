@@ -1,5 +1,12 @@
 import mongoose from "mongoose";
 
+const countrySeoSchema = new mongoose.Schema({
+  metaTitle: { type: String, default: "" },
+  metaDescription: { type: String, default: "" },
+  keywords: { type: String, default: "" },
+  schemaType: { type: String, default: "" },
+}, { _id: false });
+
 const seoSettingSchema = new mongoose.Schema(
   {
     pageType: {
@@ -28,6 +35,9 @@ const seoSettingSchema = new mongoose.Schema(
     metaDescription: { type: String, default: "" },
     keywords: { type: String, default: "" },
     schemaType: { type: String, default: "" },
+    // Preserve the existing pageType index and global values. Country writes
+    // update only their own map paths, so concurrent edits cannot replace peers.
+    countrySettings: { type: Map, of: countrySeoSchema, default: undefined },
     translations: {
       type: mongoose.Schema.Types.Mixed,
       default: {},

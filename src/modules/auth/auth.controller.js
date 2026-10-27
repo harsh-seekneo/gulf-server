@@ -1,3 +1,4 @@
+import { resendRegistrationOtpService, completeRegistrationService } from "./registration.service.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import ApiError from "../../utils/ApiError.js";
 import asyncHandler from "../../utils/asyncHandler.js";
@@ -131,12 +132,8 @@ export const registerUser = asyncHandler(async (req, res) => {
   return ApiResponse(
     res,
     201,
-    {
-      user: result.user,
-      emailVerificationUrl: result.emailVerificationUrl,
-      emailVerificationToken: result.emailVerificationToken,
-    },
-    "User registered successfully"
+    result,
+    "Phone verification OTP sent successfully"
   );
 });
 
@@ -259,4 +256,15 @@ export const updatePassword = asyncHandler(async (req, res) => {
   const result = await updatePasswordService(userId, payload);
 
   return ApiResponse(res, 200, result, "Password updated successfully");
+});
+
+export const resendRegistrationOtp = asyncHandler(async (req, res) => {
+  const result = await resendRegistrationOtpService(req.validated?.body || req.body);
+  return ApiResponse(res, 200, result, "Phone verification OTP sent successfully");
+});
+export const completeRegistration = asyncHandler(async (req, res) => {
+  const result = await completeRegistrationService(req.validated?.body || req.body);
+  return ApiResponse(res, 200, result, result.emailSent === false
+    ? "Phone verified. Please resend the verification email to finish signing up."
+    : "Phone verified. Please check your email to finish signing up.");
 });

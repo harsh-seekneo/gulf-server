@@ -103,3 +103,37 @@ gulf-server/
 - `admin`: Blank module files created for future implementation.
 
 These modules are intentionally blank. Add routes, controllers, services, validations, and models only when the new project requirements are finalized.
+
+## Registration phone verification
+
+Registration now runs in this order: submit details, verify phone by SMS OTP,
+then verify email using the existing email link. No user account or email link
+is created before successful phone verification.
+
+- `POST /auth/user/register`: existing registration body; returns an opaque
+  `registrationToken`, contact details, expiry and resend timing. It no longer
+  returns a user or an email verification URL.
+- `POST /auth/user/register/resend-otp`: `{ "registrationToken": "..." }`.
+- `POST /auth/user/register/verify-otp`: `{ "registrationToken": "...", "otp": "123456" }`.
+  Returns `phoneVerified`, `emailSent`, and `email`. If email delivery fails,
+  the verified phone account remains available for the existing resend-email API.
+
+OTP codes expire after five minutes, resend has a 60-second cooldown, and a
+30-minute registration session permits at most five sends and five verification
+attempts. Limits are stored in MongoDB and existing IP limits also apply. The
+`registrations` collection uses unique phone/token indexes and a TTL expiry
+index; ensure these schema indexes are created during deployment. Expiry is
+also checked by the API, independently of MongoDB TTL cleanup.
+
+SMS uses the existing MessageCentral configuration when available, otherwise
+AWS transactional SMS and its configured country originators. Production needs
+a working SMS provider and SMTP configuration. For local development only,
+`REGISTRATION_OTP_TEST_MODE=true` enables a generated OTP in the API response
+when MessageCentral is not configured. Production ignores this flag. No OTP or
+email verification token is included in production registration responses.
+
+The browser stores only the opaque pending session and contact details in
+session storage to resume after refresh; passwords are never stored there.
+Existing accounts and their email/profile phone verification flows are retained.
+
+Run registration coverage with `node --test tests/registrationOtp.test.js`.

@@ -1,3 +1,5 @@
+import { resendRegistrationOtp, completeRegistration } from "./auth.controller.js";
+import { registrationSessionSchema, registrationOtpSchema } from "./auth.validation.js";
 import { Router } from "express";
 
 import {
@@ -148,5 +150,8 @@ router.post(
   validateRequest(verifyPhoneOtpSchema),
   verifyPhoneOtp
 );
+
+router.post("/user/register/resend-otp", otpLimiter, validateRequest(registrationSessionSchema), resendRegistrationOtp);
+router.post("/user/register/verify-otp", authLimiter, validateRequest(registrationOtpSchema), completeRegistration);
 
 export default router;

@@ -62,7 +62,7 @@ const countryIsoRule = Joi.string()
   });
 
 const countryCodeRule = Joi.string()
-  .valid(...MIDDLE_EAST_COUNTRY_CODES)
+  .custom((value, helpers) => MIDDLE_EAST_COUNTRY_CODES.includes(value) ? value : helpers.error("any.only"))
   .custom((value, helpers) => {
     const payload = helpers.state.ancestors[0] || {};
     const countryIso = payload.countryIso;
@@ -302,4 +302,11 @@ export const updateCompanyAddressSchema = Joi.object({
     "string.max": "Company address cannot exceed 500 characters",
     "any.required": "Company address is required",
   }),
+});
+
+export const registrationSessionSchema = Joi.object({
+  registrationToken: Joi.string().pattern(/^[a-f0-9]{64}$/).required(),
+});
+export const registrationOtpSchema = registrationSessionSchema.keys({
+  otp: Joi.string().pattern(/^[0-9]{6}$/).required(),
 });

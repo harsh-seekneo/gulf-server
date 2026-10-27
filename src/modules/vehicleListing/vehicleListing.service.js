@@ -2560,10 +2560,7 @@ export const searchPublicListingsService = async (query, userId = null, language
     });
   }
 
-  const pipeline = [
-    { $match: filter },
-    ...featuredStages,
-    ...(shouldUseFeaturedAggregation ? [] : getListingPromotionFlagStages()),
+  const lookupStages = [
     {
       $lookup: {
         from: "categories",
@@ -2617,22 +2614,39 @@ export const searchPublicListingsService = async (query, userId = null, language
     { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
-    getApprovedDealerLookupStage("$ownerDetails._id"),
     {
       $set: {
         category: "$categoryDetails",
         "vehicleInfo.brand": "$brandDetails",
         "vehicleInfo.catalogModel": "$modelDetails",
-        owner: ownerWithApprovedDealerExpression,
+        owner: "$ownerDetails",
       },
     },
-    ...getSavedLookupStages(userId),
-    ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
-    ...(shouldUseFeaturedAggregation ? [] : [{ $sort: sort }]),
+  ];
+
+  // Keyword/seller filters depend on joined fields. Ordinary category/filter
+  // browsing can paginate first, so joins only run for the requested page.
+  const needsLookupBeforePagination = postLookupMatches.length > 0;
+  const pipeline = [
+    { $match: filter },
+    ...featuredStages,
+    ...(shouldUseFeaturedAggregation ? [] : getListingPromotionFlagStages()),
+    ...(needsLookupBeforePagination ? lookupStages : []),
+    ...(needsLookupBeforePagination ? [{ $match: { $and: postLookupMatches } }] : []),
     {
       $facet: {
         metadata: [{ $count: "total" }],
-        items: [{ $skip: skip }, { $limit: limit }, { $project: publicListingCardProject }],
+        items: [
+          ...(shouldUseFeaturedAggregation ? [] : [{ $sort: sort }]),
+          { $skip: skip },
+          { $limit: limit },
+          ...(needsLookupBeforePagination ? [] : lookupStages),
+          // Public dealer links and saved state affect cards, never matching.
+          getApprovedDealerLookupStage("$ownerDetails._id"),
+          { $set: { owner: ownerWithApprovedDealerExpression } },
+          ...getSavedLookupStages(userId),
+          { $project: publicListingCardProject },
+        ],
       },
     },
   ];

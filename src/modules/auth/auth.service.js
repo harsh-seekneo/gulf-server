@@ -9,7 +9,7 @@ import {
   MIDDLE_EAST_COUNTRY_CODES,
   MOBILE_NATIONAL_LENGTHS,
 } from "../../../constant/user.constants.js";
-import { generateUserId, serializeUser } from "../../utils/user.utils.js";
+import { serializeUser } from "../../utils/user.utils.js";
 import ApiError from "../../utils/ApiError.js";
 import {
   sendPasswordResetOtpEmail,
@@ -386,82 +386,7 @@ export const updateAdminPasswordService = async (
   return { updated: true };
 };
 
-export const registerUserService = async (payload) => {
-  const normalizedEmail = payload.email.toLowerCase().trim();
-
-  const expectedCode = `+${getCountryCallingCode(payload.countryIso)}`;
-
-  const normalizedPhone = normalizePhone(payload.phone, payload.countryIso);
-
-  if (payload.countryCode !== expectedCode) {
-    throw ApiError(400, "Country code does not match selected country");
-  }
-
-  const existingUser = await User.findOne({
-    $or: [
-      {
-        email: normalizedEmail,
-      },
-      {
-        countryCode: payload.countryCode,
-        countryIso: payload.countryIso,
-        phone: normalizedPhone,
-      },
-    ],
-  })
-    .select("email phone")
-    .lean();
-
-  if (existingUser?.email === normalizedEmail) {
-    throw ApiError(409, "User already exists with this email");
-  }
-
-  if (existingUser) {
-    throw ApiError(409, "User already exists with this phone number");
-  }
-
-  const emailVerificationToken = generateToken();
-
-  const userId = await generateUserId();
-
-  const user = await User.create({
-    userId,
-
-    fullName: payload.fullName.trim(),
-    email: normalizedEmail,
-
-    countryIso: payload.countryIso,
-    countryCode: payload.countryCode,
-    phone: normalizedPhone,
-
-    accountType: "BUYER",
-
-    password: payload.password,
-
-    emailVerificationTokenHash: hashValue(emailVerificationToken),
-
-    emailVerificationExpiresAt: addHours(24),
-  });
-
-  const emailVerificationUrl = buildEmailVerificationUrl(
-    emailVerificationToken,
-  );
-
-  await sendUserEmailVerification({
-    to: user.email,
-    fullName: user.fullName,
-    verificationUrl: emailVerificationUrl,
-  });
-
-  return {
-    user: serializeUser(user),
-    emailVerificationUrl,
-
-    ...getDevSecretPayload({
-      emailVerificationToken,
-    }),
-  };
-};
+export { startRegistrationService as registerUserService } from "./registration.service.js";
 
 export const loginUserService = async (payload) => {
   let user;
@@ -474,6 +399,17 @@ export const loginUserService = async (payload) => {
     user = await User.findOne({
       email: payload.email.toLowerCase().trim(),
     }).select("+password");
+  }
+
+  if (!user) {
+    const contactType = payload.loginType === "phone" ? "phone" : "email";
+    throw ApiError(
+      404,
+      contactType === "phone"
+        ? "No account exists with this phone number. Please create an account."
+        : "No account exists with this email address. Please create an account.",
+      { code: "ACCOUNT_NOT_FOUND", contactType },
+    );
   }
 
   assertUserCanAuthenticate(user);

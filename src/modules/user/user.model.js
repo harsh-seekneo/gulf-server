@@ -147,6 +147,8 @@ dealerProfile: {
       select: false,
     },
 
+    registrationTokenHash: { type: String, select: false, default: null },
+
     passwordSetupRequired: {
       type: Boolean,
       default: false,

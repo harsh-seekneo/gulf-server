@@ -1,6 +1,12 @@
 import { protectPublicContacts } from "../../utils/publicContactPrivacy.js";
 import ApiResponse from "../../utils/ApiResponse.js";
+import { updateListingPriceService } from "./vehicleListing.price.js";
 import asyncHandler from "../../utils/asyncHandler.js";
+
+export const updateListingPrice = asyncHandler(async (req, res) => {
+  const result = await updateListingPriceService(req.validated.params.listingId, { userId: req.user._id }, req.validated.body);
+  return ApiResponse(res, 200, result, "Price updated successfully");
+});
 import { resolveLanguage } from "../translation/translation.service.js";
 
 import {

@@ -696,6 +696,7 @@ const HOME_CATEGORY_TYPE_COUNT_CONFIG = {
       { type: "suv", patterns: ["\\bsuv\\b"] },
       { type: "sedan", patterns: ["\\bsedan\\b"] },
       { type: "hatchback", patterns: ["\\bhatchback\\b"] },
+      { type: "pickup", patterns: ["\\bpick[\\s-]*up\\b"] },
       { type: "crossover", patterns: ["\\bcrossover\\b"] },
       { type: "coupe", patterns: ["\\bcoupe\\b"] },
       { type: "convertible", patterns: ["\\bconvertible\\b"] },

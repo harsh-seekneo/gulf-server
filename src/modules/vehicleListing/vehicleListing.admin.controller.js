@@ -1,5 +1,11 @@
 import ApiResponse from "../../utils/ApiResponse.js";
+import { updateListingPriceService } from "./vehicleListing.price.js";
 import asyncHandler from "../../utils/asyncHandler.js";
+
+export const updateAdminListingPrice = asyncHandler(async (req, res) => {
+  const result = await updateListingPriceService(req.validated.params.listingId, { adminId: req.admin._id }, req.validated.body);
+  return ApiResponse(res, 200, result, "Price updated successfully");
+});
 import {
   createListingByAdminService,
   getReportOverviewService,
@@ -67,7 +73,13 @@ export const getPendingApprovalListings = asyncHandler(async (req, res) => {
 export const getListingDetail = asyncHandler(async (req, res) => {
   const { listingId } = req.validated.params;
 
-  const listing = await getListingDetailService(listingId, req.validated.query?.country);
+  const detail = await getListingDetailService(listingId, req.validated.query?.country);
+  const listing = detail.toObject();
+
+  listing.canEditPrice = listing.status === "PUBLISHED" &&
+    ["SUPER_ADMIN", "ADMIN"].includes(req.admin.role) &&
+    listing.createdByAdmin === true && !listing.owner && !listing.filledByAdmin?.isFilled &&
+    String(listing.createdByAdminId?._id || listing.createdByAdminId) === String(req.admin._id);
 
   return ApiResponse(res, 200, listing, "Listing detail fetched successfully");
 });

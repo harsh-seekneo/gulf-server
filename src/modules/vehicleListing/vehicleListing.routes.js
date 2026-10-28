@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { updateListingPriceSchema } from "./vehicleListing.price.js";
+import { updateListingPrice } from "./vehicleListing.controller.js";
 
 import {
   authenticateUser,
@@ -147,6 +149,13 @@ router.post(
  * Protected Routes
  */
 router.use(authenticateUser);
+
+router.patch(
+  "/:listingId/price",
+  validateRequest(vehicleListingIdParamSchema, "params"),
+  validateRequest(updateListingPriceSchema, "body"),
+  updateListingPrice
+);
 
 router.get(
   "/",

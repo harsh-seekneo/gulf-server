@@ -13,7 +13,7 @@ const getPublicVisibleListingMatch = (now = new Date()) => ({
 });
 
 const toSitemapDate = (...values) =>
-  values.find(Boolean)?.toISOString?.() || new Date().toISOString();
+  values.find(Boolean)?.toISOString?.();
 
 export const getSitemapUrlsService = async () => {
   const now = new Date();
@@ -79,7 +79,6 @@ export const getSitemapUrlsService = async () => {
   if (hasPlatformListings) {
     sellerUrls.unshift({
       path: "/seller/gulfincart",
-      lastModified: new Date().toISOString(),
       changeFrequency: "weekly",
       priority: 0.7,
       type: "seller",

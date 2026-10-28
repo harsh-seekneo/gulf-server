@@ -30,6 +30,13 @@ async function captureSearch(t, query = {}, userId = null) {
   return structuredClone({ pipeline, result });
 }
 
+test("2027 year filters reach the database query for every vehicle category", async (t) => {
+  for (const category of ["cars", "motorcycles", "commercial-vehicles", "heavy-equipments", "buggy", "caravan"]) {
+    const { pipeline } = await captureSearch(t, { category, minYear: "2027", maxYear: "2027" });
+    assert.deepEqual(pipeline[0].$match["vehicleInfo.manufacturingYear"], { $gte: 2027, $lte: 2027 });
+  }
+});
+
 test("category browsing joins only the requested page and counts all matching listings", async (t) => {
   const { pipeline, result } = await captureSearch(t, { country: "Bahrain", minPrice: "1000" });
   assert.equal(pipeline.some((stage) => stage.$lookup), false);

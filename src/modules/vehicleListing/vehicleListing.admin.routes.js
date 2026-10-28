@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { updateListingPriceSchema } from "./vehicleListing.price.js";
+import { updateAdminListingPrice } from "./vehicleListing.admin.controller.js";
 
 import {
   authenticateAdmin,
@@ -66,6 +68,14 @@ const router = Router();
 router.use(authenticateAdmin);
 
 const allowListingWrite = authorizeAdminRoles("SUPER_ADMIN", "ADMIN");
+
+router.patch(
+  "/:listingId/price",
+  allowListingWrite,
+  validateRequest(listingIdParamSchema, "params"),
+  validateRequest(updateListingPriceSchema, "body"),
+  updateAdminListingPrice
+);
 
 router.get(
   "/reports/overview",

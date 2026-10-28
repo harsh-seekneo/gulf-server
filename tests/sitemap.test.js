@@ -46,6 +46,7 @@ test("only public listings and approved published dealers with active accounts e
   assert.deepEqual(result.listings.map(({ path }) => path), ["/listing/test-car-507f1f77bcf86cd799439011"]);
   assert.deepEqual(result.sellers.map(({ path }) => path), ["/seller/gulfincart", "/seller/dealer-name-ae-507f1f77bcf86cd799439012"]);
   assert.equal(result.listings[0].lastModified, updatedAt.toISOString());
+  assert.equal(result.sellers[0].lastModified, undefined, "platform pages must not invent an update date");
   assert.equal(result.sellers[1].lastModified, updatedAt.toISOString());
   assert.equal(result.total, 3);
 });

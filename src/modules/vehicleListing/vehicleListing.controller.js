@@ -431,5 +431,5 @@ export const submitSingleBulkListing = asyncHandler(async (req, res) => {
 
   const listing = await submitSingleBulkListingService(listingId, userId);
 
-  return ApiResponse(res, 200, listing, "Listing submitted for review successfully");
+  return ApiResponse(res, 200, listing, listing.status === "PUBLISHED" ? "Listing published successfully" : "Listing submitted for review successfully");
 });

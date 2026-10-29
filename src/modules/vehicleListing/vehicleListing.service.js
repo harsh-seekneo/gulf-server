@@ -4530,10 +4530,11 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
 
   await listing.save();
 
-  return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage vehicleFormType")
-    .populate("vehicleInfo.brand", "name brandLogo")
-    .populate("vehicleInfo.catalogModel", "name");
+  return listing.populate([
+    { path: "category", select: "name parentCategory categoryImage vehicleFormType" },
+    { path: "vehicleInfo.brand", select: "name brandLogo" },
+    { path: "vehicleInfo.catalogModel", select: "name" },
+  ]);
 };
 
 /*
@@ -5028,10 +5029,11 @@ export const saveListingMediaStepService = async (
   await listing.save();
   
 
-  return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage vehicleFormType")
-    .populate("vehicleInfo.brand", "name brandLogo")
-    .populate("vehicleInfo.catalogModel", "name");
+  return listing.populate([
+    { path: "category", select: "name parentCategory categoryImage vehicleFormType" },
+    { path: "vehicleInfo.brand", select: "name brandLogo" },
+    { path: "vehicleInfo.catalogModel", select: "name" },
+  ]);
 };
 
 const findVideoUploadListingOrFail = async (listingId, userId) => {
@@ -5199,10 +5201,18 @@ export const completeListingImageDirectUploadService = async (
   const remainingExistingImages = (listing.media.images || []).filter(
     (image) => !removedImageKeys.includes(image.key)
   );
-  const uploadedImages = images.map((image) => normalizeDirectImage(image, listingId));
-  const uploadedSecondaryImages = secondaryImages.map((image) =>
-    normalizeDirectImage(image, listingId)
-  );
+  const newImagesOnly = (incoming, existing) => {
+    const keys = new Set(existing.map((image) => image.key));
+    return incoming.map((image) => normalizeDirectImage(image, listingId)).filter((image) => {
+      if (keys.has(image.key)) return false;
+      keys.add(image.key);
+      return true;
+    });
+  };
+  // Completing an already-uploaded batch after a lost response must not append
+  // the same S3 keys again or consume gallery capacity twice.
+  const uploadedImages = newImagesOnly(images, remainingExistingImages);
+  const uploadedSecondaryImages = newImagesOnly(secondaryImages, listing.media.secondaryImages || []);
   const totalImagesAfterSave = remainingExistingImages.length + uploadedImages.length;
 
   enforceGalleryLimit({
@@ -5242,10 +5252,11 @@ export const completeListingImageDirectUploadService = async (
 
   await listing.save();
 
-  return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage vehicleFormType")
-    .populate("vehicleInfo.brand", "name brandLogo")
-    .populate("vehicleInfo.catalogModel", "name");
+  return listing.populate([
+    { path: "category", select: "name parentCategory categoryImage vehicleFormType" },
+    { path: "vehicleInfo.brand", select: "name brandLogo" },
+    { path: "vehicleInfo.catalogModel", select: "name" },
+  ]);
 };
 
 const validateVideoUploadRequest = ({ contentType, fileSize }) => {
@@ -5343,10 +5354,11 @@ export const completeListingVideoMultipartUploadService = async (
 
   await listing.save();
 
-  return VehicleListing.findById(listing._id)
-    .populate("category", "name parentCategory categoryImage vehicleFormType")
-    .populate("vehicleInfo.brand", "name brandLogo")
-    .populate("vehicleInfo.catalogModel", "name");
+  return listing.populate([
+    { path: "category", select: "name parentCategory categoryImage vehicleFormType" },
+    { path: "vehicleInfo.brand", select: "name brandLogo" },
+    { path: "vehicleInfo.catalogModel", select: "name" },
+  ]);
 };
 
 export const abortListingVideoMultipartUploadService = async (
@@ -6015,6 +6027,60 @@ const getBulkListingSourceContext = async (userId, subscriptionId, subscription 
   };
 };
 
+// Eligibility comes from the saved business listing and server-owned profile /
+// subscription relationships, never a client-supplied role or origin header.
+const publishDealerBusinessDraft = async (listing, userId, subscription, session) => {
+  if (
+    listing.listingSource !== LISTING_SOURCES.DEALER_BUSINESS ||
+    subscription.subscriptionSource !== USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS
+  ) return false;
+
+  const dealer = await Dealer.findOne({
+    _id: listing.dealer,
+    user: userId,
+    status: "APPROVED",
+    isDeleted: { $ne: true },
+    "business.businessSubscriptionRef": subscription._id,
+    subscription: listing.dealerSubscriptionUsed,
+  }).session(session);
+  if (!dealer || String(subscription.user) !== String(userId) ||
+      String(subscription.dealer) !== String(dealer._id) ||
+      String(subscription.dealerSubscription) !== String(dealer.subscription)) {
+    throw ApiError(403, "An approved dealer business profile and its linked plan are required to publish");
+  }
+  const dealerSubscription = await DealerSubscription.findOne({
+    _id: dealer.subscription,
+    dealer: dealer._id,
+    status: "ACTIVE",
+  }).session(session);
+  const now = new Date();
+  const cycleEnd = getDealerSubscriptionCycleEndDate(dealerSubscription);
+  if (!dealerSubscription || !cycleEnd || cycleEnd <= now) {
+    throw ApiError(400, "Your dealer package cycle is no longer active");
+  }
+
+  // Same activation, usage and expiry rules as admin approval. Both writes are
+  // in the submission transaction, including concurrent attempts at the last slot.
+  const durationDays = getListingDurationDaysFromSnapshot(listing);
+  if (!subscription.activatedAt) {
+    const validityDays = subscription.validityDaysSnapshot || durationDays || 30;
+    subscription.activatedAt = now;
+    subscription.expiresAt = new Date(now.getTime() + validityDays * 86400000);
+    subscription.firstApprovedListing = listing._id;
+  }
+  subscription.listingsUsed += 1;
+  const max = subscription.activeListingCountSnapshot;
+  if (max !== null && max !== undefined && subscription.listingsUsed >= max) subscription.status = "EXHAUSTED";
+  await subscription.save({ session });
+  listing.status = "PUBLISHED";
+  listing.publishedAt = now;
+  listing.expiresAt = cycleEnd;
+  listing.rejectionReason = null;
+  listing.rejectionReasonCategory = null;
+  listing.resubmissionPaymentRequired = false;
+  return true;
+};
+
 const getBulkBumpAddOnUsage = async ({ userId, subscription, subscriptionId, listingSource }) => {
   const addOnQuery = {
     user: userId,
@@ -6492,6 +6558,7 @@ export const submitBulkSessionService = async (userId, subscriptionId) => {
       draft.dealerSubscriptionUsed = sourceContext.dealerSubscriptionId;
       draft.submittedAt = new Date();
       draft.currentStep = 11;
+      await publishDealerBusinessDraft(draft, userId, subscription, session);
       syncListingPromotions(draft);
 
       await draft.save({ session });
@@ -6701,6 +6768,7 @@ export const submitSingleBulkListingService = async (listingId, userId) => {
     listing.dealerSubscriptionUsed = sourceContext.dealerSubscriptionId;
     listing.submittedAt = new Date();
     listing.currentStep = 11;
+    await publishDealerBusinessDraft(listing, userId, subscription, session);
     syncListingPromotions(listing);
 
     await listing.save({ session });

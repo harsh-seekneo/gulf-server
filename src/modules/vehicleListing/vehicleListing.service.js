@@ -3235,6 +3235,7 @@ export const getPublicSellerProfileService = async ({
       isPlatform: isPlatformSeller,
       name: sellerName,
       fullName: seller.fullName,
+      businessCategory: publicDealer ? dealerBusiness.category || "" : "",
       companyName: publicDealer ? dealerBusiness.name || seller.dealerProfile?.businessName || "" : "",
       accountType: seller.accountType,
       profileImage: publicDealer?.branding?.logoUrl

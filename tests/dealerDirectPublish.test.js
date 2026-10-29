@@ -54,6 +54,7 @@ test("dealer business submission publishes with the same cycle expiry and consum
   assert.equal(c.subscription.listingsUsed, 1);
   assert.equal(c.subscription.firstApprovedListing, "listing");
   assert.equal(result.reviewedBy, undefined);
+  assert.equal(result.savedDraftInputs, undefined);
   assert.deepEqual(c.events, ["start", "quota saved", "listing saved", "commit", "end"]);
   await assert.rejects(c.submit(), /Draft listing not found/);
   assert.equal(c.subscription.listingsUsed, 1);
@@ -166,4 +167,74 @@ test("retrying media completion does not duplicate images and existing gallery l
   doc.media.secondaryImages = Array.from({ length: 10 }, (_, i) => image(`interior-${i}`));
   await assert.rejects(complete("listing", "user", { secondaryImages: [image("eleventh")] }), /maximum of 10 interior photos/);
   await assert.rejects(complete("listing", "user", { images: [{ key: "someone-else/photo.jpg" }] }), /Invalid image upload key/);
+});
+
+const formSource = source.slice(source.indexOf("const getBulkDraftPlanSnapshot"), source.indexOf("const getBulkSessionListingsService"));
+const prepareFormCase = ({ remaining = 2, maxPhotos = 20, maxVideos = 1, pending = false } = {}) => {
+  let writes = 0;
+  const plan = { _id: "plan", planName: "Business", listingDuration: "30 days", maxPhotos, maxVideos, promotionType: "NONE" };
+  const subscription = pending ? null : { _id: "quota", plan: "plan", planNameSnapshot: "Business", listingDurationSnapshot: "30 days", maxPhotosSnapshot: maxPhotos, maxVideosSnapshot: maxVideos, pricePaid: 0, listingsUsed: 1, promotionTypeSnapshot: "NONE" };
+  const quota = { subscription, pendingPlan: pending ? plan : null, remaining, listingSource: "DEALER_BUSINESS", dealerId: "dealer", dealerSubscriptionId: "cycle" };
+  const functions = vm.runInNewContext(`${formSource}\n({ form: getBulkListingFormService, create: createBulkDraftListingService });`, {
+    getBulkQuotaInfo: async (userId, subscriptionId) => { assert.equal(userId, "owner"); assert.equal(subscriptionId, "quota"); return quota; },
+    PROMOTION_TYPES: { NONE: "NONE" },
+    getSubscriptionPlanPriceSnapshot: () => ({ finalPrice: 0 }),
+    ApiError: (status, message) => Object.assign(Error(message), { status }),
+    findDraftByRequestKey: async () => null,
+    generateListingId: () => "QA-ID",
+    VehicleListing: { exists: async () => false, create: async (data) => { writes++; return { ...data, _id: "saved" }; } },
+  });
+  return { form: () => functions.form("owner", "quota"), create: () => functions.create("owner", "quota", "explicit-save"), writes: () => writes, subscription };
+};
+
+for (const options of [{}, { maxPhotos: 0, maxVideos: 0 }, { maxPhotos: null, maxVideos: 0 }, { pending: true }]) test(`new form is read-only and uses the same plan limits as explicit creation: ${JSON.stringify(options)}`, async () => {
+  const c = prepareFormCase(options);
+  const form = await c.form();
+  assert.equal(c.writes(), 0);
+  assert.equal(form._id, undefined);
+  assert.equal(form.category, undefined);
+  assert.equal(form.isBulkListing, true);
+  const created = await c.create();
+  assert.equal(c.writes(), 1);
+  assert.deepEqual(form.planLimitsSnapshot, created.planLimitsSnapshot);
+  assert.equal(c.subscription?.listingsUsed ?? 1, 1);
+});
+
+test("read-only form initialization cannot bypass exhausted quota", async () => {
+  const c = prepareFormCase({ remaining: 0 });
+  await assert.rejects(c.form(), /No remaining listing slots/);
+  await assert.rejects(c.create(), /No remaining listing slots/);
+  assert.equal(c.writes(), 0);
+});
+
+test("manual draft input save is an atomic owner-only DRAFT update and cannot publish or change quota", async () => {
+  let query, update, options, selected;
+  const save = vm.runInNewContext(`${source}\nsaveDealerDraftInputsService;`, {
+    LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS" },
+    ApiError: (status, message) => Object.assign(Error(message), { status }),
+    VehicleListing: { findOneAndUpdate: (q, u, o) => {
+      query = q; update = u; options = o;
+      return { select: async (fields) => { selected = fields; return { _id: "listing", status: "DRAFT" }; } };
+    } },
+  });
+  const inputs = { categoryId: "car", fields: { Step4VehicleInfo_jsx_form: { title: "Incomplete vehicle" } } };
+  const result = await save("listing", "owner", inputs);
+  assert.equal(query.owner, "owner");
+  assert.equal(query.status, "DRAFT");
+  assert.equal(query.listingSource, "DEALER_BUSINESS");
+  assert.equal(query.isDeleted, false);
+  assert.deepEqual(Object.keys(update.$set), ["savedDraftInputs"]);
+  assert.equal(update.$set.savedDraftInputs, inputs);
+  assert.equal(options.runValidators, true);
+  assert.equal(selected, "_id status");
+  assert.equal(result.status, "DRAFT");
+});
+
+test("draft input save rejects an unowned, published, deleted or non-dealer listing without a fallback write", async () => {
+  const save = vm.runInNewContext(`${source}\nsaveDealerDraftInputsService;`, {
+    LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS" },
+    ApiError: (status, message) => Object.assign(Error(message), { status }),
+    VehicleListing: { findOneAndUpdate: () => ({ select: async () => null }) },
+  });
+  await assert.rejects(save("listing", "other-owner", { fields: {} }), /Dealer draft listing not found/);
 });

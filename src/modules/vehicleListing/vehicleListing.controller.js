@@ -32,6 +32,8 @@ import {
   deleteDraftListingService,
   toggleListingActiveService,
   createBulkDraftListingService,
+  getBulkListingFormService,
+  saveDealerDraftInputsService,
   getBulkSessionListingsService,
   submitBulkSessionService,
   toggleBumpToTopService,
@@ -396,6 +398,17 @@ export const getBulkSessionListings = asyncHandler(async (req, res) => {
   const result = await getBulkSessionListingsService(userId, subscriptionId);
 
   return ApiResponse(res, 200, result, "Bulk session listings fetched successfully");
+});
+
+export const getBulkListingForm = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const result = await getBulkListingFormService(req.user._id, req.validated.params.subscriptionId);
+  return ApiResponse(res, 200, result, "Listing form loaded successfully");
+});
+
+export const saveDealerDraftInputs = asyncHandler(async (req, res) => {
+  const result = await saveDealerDraftInputsService(req.validated.params.listingId, req.user._id, req.validated.body);
+  return ApiResponse(res, 200, result, "Draft inputs saved successfully");
 });
 
 export const submitBulkSession = asyncHandler(async (req, res) => {

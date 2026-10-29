@@ -333,6 +333,9 @@ const vehicleListingSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    // Private, explicitly saved incomplete form inputs. Never used as public
+    // listing data or as a replacement for publication validation.
+    savedDraftInputs: { type: Schema.Types.Mixed, default: undefined, select: false },
 
     listingSource: {
       type: String,

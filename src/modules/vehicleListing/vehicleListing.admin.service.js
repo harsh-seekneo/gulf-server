@@ -887,6 +887,7 @@ export const approveListingService = async (listingId, adminId) => {
   await activateBulkPackageForApprovedListing(listing, approvedAt);
 
   listing.status = "PUBLISHED";
+  listing.savedDraftInputs = undefined;
   
   listing.publishedAt = approvedAt;
   const dealerCycleExpiry = await getDealerBusinessListingExpiry(listing);

@@ -32,6 +32,8 @@ import {
   dealerRatingSchema,
   homeCategoryTypeCountsQuerySchema,
   createBulkDraftSchema,
+  bulkListingFormParamSchema,
+  savedDraftInputsSchema,
   toggleBumpToTopSchema,
   brochureDirectUploadStartSchema,
   imageDirectUploadCompleteSchema,
@@ -66,6 +68,8 @@ import {
   toggleListingActive,
   createBulkDraftListing,
   getBulkSessionListings,
+  getBulkListingForm,
+  saveDealerDraftInputs,
   submitBulkSession,
   toggleBumpToTop,
   toggleListingSold,
@@ -177,7 +181,10 @@ router.get(
   getRecentViewedListings
 );
 
+router.get("/bulk/:subscriptionId/form", validateRequest(bulkListingFormParamSchema, "params"), getBulkListingForm);
 router.get("/bulk/:subscriptionId", getBulkSessionListings);
+
+router.patch("/:listingId/draft-inputs", validateRequest(vehicleListingIdParamSchema, "params"), validateRequest(savedDraftInputsSchema, "body"), saveDealerDraftInputs);
 
 router.post("/bulk/:subscriptionId/submit", submitBulkSession);
 

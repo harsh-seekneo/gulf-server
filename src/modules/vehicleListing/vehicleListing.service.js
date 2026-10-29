@@ -3441,6 +3441,7 @@ export const getListingByIdService = async (listingId, userId) => {
     owner: userId,
     isDeleted: false,
   })
+    .select("+savedDraftInputs")
     .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name");
@@ -3450,6 +3451,15 @@ export const getListingByIdService = async (listingId, userId) => {
   }
 
   return listing;
+};
+
+export const saveDealerDraftInputsService = async (listingId, userId, inputs) => {
+  const listing = await VehicleListing.findOneAndUpdate({
+    _id: listingId, owner: userId, status: "DRAFT", isDeleted: false,
+    listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+  }, { $set: { savedDraftInputs: inputs } }, { new: true, runValidators: true }).select("_id status");
+  if (!listing) throw ApiError(404, "Dealer draft listing not found");
+  return { _id: listing._id, status: listing.status };
 };
 
 /*
@@ -6074,6 +6084,7 @@ const publishDealerBusinessDraft = async (listing, userId, subscription, session
   await subscription.save({ session });
   listing.status = "PUBLISHED";
   listing.publishedAt = now;
+  listing.savedDraftInputs = undefined;
   listing.expiresAt = cycleEnd;
   listing.rejectionReason = null;
   listing.rejectionReasonCategory = null;
@@ -6240,6 +6251,37 @@ const findDraftByRequestKey = (userId, draftRequestKey) => {
 
 const isDuplicateKeyError = (error) => error?.code === 11000;
 
+const getBulkDraftPlanSnapshot = (subscription, pendingPlan) => {
+  const planSource = subscription || pendingPlan;
+  return {
+    planId: subscription?.plan || pendingPlan._id,
+    planNameSnapshot: planSource.planNameSnapshot || planSource.planName,
+    listingDurationSnapshot: planSource.listingDurationSnapshot || planSource.listingDuration,
+    maxPhotosSnapshot: planSource.maxPhotosSnapshot ?? planSource.maxPhotos,
+    maxVideosSnapshot: planSource.maxVideosSnapshot ?? planSource.maxVideos,
+    priceSnapshot: subscription?.pricePaid ?? getSubscriptionPlanPriceSnapshot(pendingPlan).finalPrice,
+    promotionTypeSnapshot: planSource.promotionTypeSnapshot || planSource.promotionType || PROMOTION_TYPES.NONE,
+  };
+};
+
+// Read-only initialization: opening or refreshing the form reserves no slot and
+// creates no listing. Creation still rechecks the same quota when the user saves.
+export const getBulkListingFormService = async (userId, subscriptionId) => {
+  const quota = await getBulkQuotaInfo(userId, subscriptionId);
+  if (quota.remaining !== null && quota.remaining <= 0) {
+    throw ApiError(403, "No remaining listing slots on this plan. Continue as an individual listing or upgrade your plan.");
+  }
+  return {
+    status: "DRAFT",
+    currentStep: 1,
+    isBulkListing: true,
+    listingSource: quota.listingSource,
+    subscriptionUsed: subscriptionId,
+    planLimitsSnapshot: getBulkDraftPlanSnapshot(quota.subscription, quota.pendingPlan),
+    vehicleInfo: {}, specs: {}, features: {}, location: {}, pricing: {}, media: {},
+  };
+};
+
 export const createBulkDraftListingService = async (userId, subscriptionId, draftRequestKey = "") => {
   const normalizedDraftRequestKey = String(draftRequestKey || "").trim();
   const existingDraft = await findDraftByRequestKey(userId, normalizedDraftRequestKey);
@@ -6256,7 +6298,6 @@ export const createBulkDraftListingService = async (userId, subscriptionId, draf
     dealerId,
     dealerSubscriptionId,
   } = await getBulkQuotaInfo(userId, subscriptionId);
-  const planSource = subscription || pendingPlan;
 
   if (remaining !== null && remaining <= 0) {
     throw ApiError(
@@ -6286,15 +6327,7 @@ export const createBulkDraftListingService = async (userId, subscriptionId, draf
       dealer: dealerId,
       dealerSubscriptionUsed: dealerSubscriptionId,
       subscriptionUsed: subscription?._id || pendingPlan._id,
-      planLimitsSnapshot: {
-        planId: subscription?.plan || pendingPlan._id,
-        planNameSnapshot: planSource.planNameSnapshot || planSource.planName,
-        listingDurationSnapshot: planSource.listingDurationSnapshot || planSource.listingDuration,
-        maxPhotosSnapshot: planSource.maxPhotosSnapshot ?? planSource.maxPhotos,
-        maxVideosSnapshot: planSource.maxVideosSnapshot ?? planSource.maxVideos,
-        priceSnapshot: subscription?.pricePaid ?? getSubscriptionPlanPriceSnapshot(pendingPlan).finalPrice,
-        promotionTypeSnapshot: planSource.promotionTypeSnapshot || planSource.promotionType || PROMOTION_TYPES.NONE,
-      },
+      planLimitsSnapshot: getBulkDraftPlanSnapshot(subscription, pendingPlan),
     });
   } catch (error) {
     const draft = await findDraftByRequestKey(userId, normalizedDraftRequestKey);

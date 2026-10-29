@@ -12,6 +12,13 @@ const objectId = Joi.string()
   })
   .messages({ "objectId.invalid": "{{#label}} is invalid" });
 
+export const bulkListingFormParamSchema = Joi.object({ subscriptionId: objectId.required() });
+
+export const savedDraftInputsSchema = Joi.object({
+  categoryId: objectId.required(),
+  fields: Joi.object().pattern(/^[A-Za-z0-9_]+$/, Joi.any()).required(),
+});
+
 const publicSlugObjectId = Joi.string()
   .trim()
   .custom((value, helpers) => {

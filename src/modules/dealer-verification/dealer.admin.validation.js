@@ -187,7 +187,7 @@ export const adminCreateVerifiedDealerSchema = Joi.object({
       instagram: Joi.string().trim().allow("").default(""),
       twitter: Joi.string().trim().allow("").default(""),
       facebook: Joi.string().trim().allow("").default(""),
-      tradeLicenseUrl: Joi.string().trim().required(),
+      tradeLicenseUrl: Joi.string().trim().allow("").default(""),
     }).required(),
 
     branding: Joi.object({

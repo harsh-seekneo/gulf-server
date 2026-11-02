@@ -982,7 +982,7 @@ if (tourVideo?.key) {
       ...payload.dealer,
       selectedAddOns: [],
       currentStep: 7,
-      documents: [
+      documents: payload.dealer.business.tradeLicenseUrl ? [
         {
           name: "Trade License Certificate",
           url: payload.dealer.business.tradeLicenseUrl,
@@ -990,7 +990,7 @@ if (tourVideo?.key) {
           type: "TRADE_LICENSE_CERTIFICATE",
           status: "PENDING",
         },
-      ],
+      ] : [],
       payment: {
         paymentMethod: "admin_grant",
       },

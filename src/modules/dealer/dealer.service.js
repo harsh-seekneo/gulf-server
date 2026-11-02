@@ -248,17 +248,6 @@ const activateBusinessSubscriptionForApproval = async (dealer, approvedAt) => {
   return subscription;
 };
 
-const hasTradeLicenseCertificate = (dealer) =>
-  Boolean(
-    dealer?.business?.tradeLicenseUrl ||
-      dealer?.documents?.some(
-        (document) =>
-          document?.type === TRADE_LICENSE_DOCUMENT_TYPE ||
-          document?.name === TRADE_LICENSE_DOCUMENT_NAME ||
-          document?.name === "Trade Licence Certificate"
-      )
-  );
-
 const isTradeLicenseDocument = (document) =>
   document?.type === TRADE_LICENSE_DOCUMENT_TYPE ||
   document?.name === TRADE_LICENSE_DOCUMENT_NAME ||
@@ -301,15 +290,6 @@ const buildTradeLicenseDocumentFromBusiness = (dealer) => {
   };
 };
 
-const assertTradeLicenseCertificate = (dealer) => {
-  if (!hasTradeLicenseCertificate(dealer)) {
-    throw new ApiError(
-      400,
-      "Trade License Certificate is required before completing dealer onboarding"
-    );
-  }
-};
-
 const collectResubmitValidationErrors = (dealer) => {
   const errors = {};
 
@@ -331,10 +311,6 @@ const collectResubmitValidationErrors = (dealer) => {
 
   if (!dealer.business?.phone?.trim()) {
     errors.phone = "Business phone is required";
-  }
-
-  if (!hasTradeLicenseCertificate(dealer)) {
-    errors.tradeLicenseUrl = "Trade License Certificate is required";
   }
 
   if (!dealer.branding?.logoUrl?.trim()) {
@@ -1233,8 +1209,6 @@ export const submitPlan = async (
     );
   }
 
-  assertTradeLicenseCertificate(dealer);
-
   const renewalSelection = await assertRenewalSelection({
     dealer,
     plan: resolvedPlan,
@@ -1342,8 +1316,6 @@ export const processPayment = async (
     );
 
   }
-
-  assertTradeLicenseCertificate(dealer);
 
 
   return initiateDealerSubscriptionPaymentService({

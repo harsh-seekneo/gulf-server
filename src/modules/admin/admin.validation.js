@@ -1,5 +1,10 @@
 import Joi from "joi";
 import ApiError from "../../utils/ApiError.js";
+import { ADMIN_COUNTRY_ISOS } from "../../utils/adminCountryFilter.js";
+
+export const pendingApprovalCountsQuerySchema = Joi.object({
+  country: Joi.string().trim().uppercase().valid(...ADMIN_COUNTRY_ISOS, "ALL").allow(""),
+});
 
 export const createAdminSchema = Joi.object({
   name: Joi.string().trim().min(2).max(100).required().messages({

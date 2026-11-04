@@ -162,6 +162,10 @@ export const refreshUserToken = asyncHandler(async (req, res) => {
   const refreshToken = req.cookies?.userRefreshToken;
 
   if (!refreshToken) {
+    // Session discovery may run for guests. Explicit refresh still requires a session.
+    if (req.query.bootstrap === "1") {
+      return res.set("Cache-Control", "no-store").status(204).end();
+    }
     throw ApiError(401, "Refresh token cookie not found");
   }
 

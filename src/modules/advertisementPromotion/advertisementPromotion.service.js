@@ -173,8 +173,8 @@ const attachBundleComputedFields = async (bundle) => {
     isValidForSale:
       bundleObject.status === "ACTIVE" &&
       pricing.missingPricing.length === 0 &&
-      pricing.originalPrice > 0 &&
-      savings > 0,
+      pricing.originalPrice >= 0 &&
+      savings >= 0,
   };
 };
 
@@ -198,12 +198,12 @@ const assertBundleCanBeActive = async (payload) => {
     );
   }
 
-  if (pricing.originalPrice <= 0) {
-    throw ApiError(400, "Cannot activate bundle without an original price");
+  if (pricing.originalPrice < 0) {
+    throw ApiError(400, "Cannot activate bundle with a negative original price");
   }
 
-  if (savings <= 0) {
-    throw ApiError(400, "Bundle price must be lower than the calculated original price");
+  if (savings < 0) {
+    throw ApiError(400, "Bundle price must be less than or equal to the calculated original price");
   }
 };
 

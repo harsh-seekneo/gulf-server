@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import ApiResponse from "../../utils/ApiResponse.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiError from "../../utils/ApiError.js";
@@ -36,6 +37,45 @@ import {
 } from "../notifications/notification.service.js";
 
 const creativeDevices = ["desktop", "tablet", "mobile"];
+const homepageCreativeSizes = {
+  desktop: { width: 1440, height: 300 },
+  tablet: { width: 1024, height: 213 },
+  mobile: { width: 816, height: 300 },
+};
+const optimizableCreativeTypes = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+
+const optimizeHomepageCreative = async (file, device, category) => {
+  if (category !== "HOME_PAGE_BANNER" || !optimizableCreativeTypes.has(file.mimetype)) {
+    return file;
+  }
+
+  try {
+    const image = sharp(file.buffer, { limitInputPixels: 32_000_000 });
+    const { width, height, orientation, pages } = await image.metadata();
+    if (pages > 1) return file;
+
+    // Fit within the slot without changing the creative's aspect ratio or crop.
+    const bounds = homepageCreativeSizes[device];
+    const buffer = await image.autoOrient()
+      .resize({ ...bounds, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 90, alphaQuality: 100, smartSubsample: true })
+      .toBuffer();
+    const displayWidth = orientation >= 5 ? height : width;
+    const displayHeight = orientation >= 5 ? width : height;
+    const fits = displayWidth <= bounds.width && displayHeight <= bounds.height;
+    if (fits && buffer.length >= file.buffer.length) return file;
+
+    return {
+      ...file,
+      buffer,
+      mimetype: "image/webp",
+      originalname: file.originalname.replace(/(?:\.[^.]+)?$/, ".webp"),
+    };
+  } catch {
+    // Keep uploads compatible with existing formats and files the encoder cannot process.
+    return file;
+  }
+};
 
 const getFilesByField = (files = {}) => {
   if (Array.isArray(files)) {
@@ -49,7 +89,7 @@ const getFilesByField = (files = {}) => {
   return files || {};
 };
 
-const uploadCreatives = async (files = {}, isRequired = false) => {
+const uploadCreatives = async (files = {}, isRequired = false, category) => {
   const filesByField = getFilesByField(files);
   const creatives = {};
 
@@ -66,7 +106,7 @@ const uploadCreatives = async (files = {}, isRequired = false) => {
       }
 
       creatives[device] = await uploadFile({
-        file,
+        file: await optimizeHomepageCreative(file, device, category),
         folder: `advertisements/${device}`,
       });
     }
@@ -78,7 +118,7 @@ const uploadCreatives = async (files = {}, isRequired = false) => {
   }
 };
 
-const uploadBundleSlotCreatives = async (files = {}) => {
+const uploadBundleSlotCreatives = async (files = {}, slots = []) => {
   const filesByField = getFilesByField(files);
   const slotCreatives = {};
 
@@ -93,7 +133,7 @@ const uploadBundleSlotCreatives = async (files = {}) => {
 
       slotCreatives[index] = slotCreatives[index] || {};
       slotCreatives[index][device] = await uploadFile({
-        file,
+        file: await optimizeHomepageCreative(file, device, slots[index]?.category),
         folder: `advertisements/${device}`,
       });
     }
@@ -142,8 +182,8 @@ const getAdvertisementSourceFromRequest = (req) => {
 
 export const createAdvertisement = asyncHandler(async (req, res) => {
   const isBundlePackage = req.validated.body.packageType === "BUNDLE";
-  const creatives = await uploadCreatives(req.files, !isBundlePackage);
-  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files);
+  const creatives = await uploadCreatives(req.files, !isBundlePackage, req.validated.body.category);
+  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files, req.validated.body.bundleSlots);
   const behalfUserId = req.validated.body.behalfUserId || null;
   const ownerUserId = behalfUserId || req.auth?.userId || null;
 
@@ -268,8 +308,8 @@ export const getAdvertisements = asyncHandler(async (req, res) => {
 });
 
 export const saveAdvertisementDraft = asyncHandler(async (req, res) => {
-  const creatives = await uploadCreatives(req.files, false);
-  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files);
+  const creatives = await uploadCreatives(req.files, false, req.validated.body.category);
+  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files, req.validated.body.bundleSlots);
 
   let advertisement;
 
@@ -320,8 +360,8 @@ export const deleteDealerAdvertisementDraft = asyncHandler(async (req, res) => {
 });
 
 export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
-  const creatives = await uploadCreatives(req.files, false);
-  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files);
+  const creatives = await uploadCreatives(req.files, false, req.validated.body.category);
+  const bundleSlotCreatives = await uploadBundleSlotCreatives(req.files, req.validated.body.bundleSlots);
 
   let advertisement;
 
@@ -368,7 +408,7 @@ export const submitAdvertisementDraft = asyncHandler(async (req, res) => {
 });
 
 export const renewAdvertisement = asyncHandler(async (req, res) => {
-  const uploadedCreatives = await uploadCreatives(req.files, false);
+  const uploadedCreatives = await uploadCreatives(req.files, false, req.validated.body.category);
 
   let advertisement;
 
@@ -575,7 +615,7 @@ export const rejectAdvertisement = asyncHandler(async (req, res) => {
 });
 
 export const updateAdvertisement = asyncHandler(async (req, res) => {
-  const creatives = await uploadCreatives(req.files, false);
+  const creatives = await uploadCreatives(req.files, false, req.validated.body.category);
 
   let advertisement;
 

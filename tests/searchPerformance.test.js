@@ -2,12 +2,44 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import { buildSellerPath, buildSellerSlug } from "../src/utils/seoSlug.js";
 
 // Exercise the real service with isolated database/translation boundaries,
 // without booting payment, storage, Firebase or any external services.
 const source = (await readFile(new URL("../src/modules/vehicleListing/vehicleListing.service.js", import.meta.url), "utf8"))
   .replace(/^import\s+[\s\S]*?\s+from\s+["'][^"']+["'];/gm, "")
   .replace(/^export /gm, "");
+
+test("dealer cards regenerate old paths using the same country and seller ID as profiles", async () => {
+  const sellerId = "6ae1a33377ce4799f37c74e0";
+  const name = "Hamad 89 Cars";
+  const location = "Sitra, Bahrain";
+  const legacyPath = `/seller/hamad-89-cars-sitra-bahrain-${sellerId}`;
+  const cases = [
+    { dealerCountry: "Bahrain", sellerCountry: "BH", expectedCountry: "Bahrain" },
+    { dealerCountry: "", sellerCountry: "BH", expectedCountry: "BH" },
+    { sellerCountryFallback: "BH", expectedCountry: "BH" },
+    { expectedCountry: "" },
+  ];
+  const service = vm.runInNewContext(`${source}\ngetFeaturedDealersService;`, {
+    LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER: "USER" },
+    Dealer: { aggregate: async () => [{ items: cases.map(({ expectedCountry, ...countries }) => ({
+      ...countries, sellerId, name, location, canonicalPath: legacyPath, sellerPath: legacyPath,
+    })) }] },
+    buildSellerSlug,
+    translateDocuments: async ({ documents }) => {
+      for (const item of documents) item.name = "Translated name";
+    },
+  });
+
+  const { items } = await service({}, "ar");
+  for (const [index, { expectedCountry }] of cases.entries()) {
+    const path = buildSellerPath({ id: sellerId, name, countryIso: expectedCountry });
+    assert.equal(items[index].canonicalPath, path);
+    assert.equal(items[index].sellerPath, path);
+    assert.equal(items[index].location, location);
+  }
+});
 
 async function captureSearch(t, query = {}, userId = null) {
   let pipeline;

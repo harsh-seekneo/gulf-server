@@ -3788,6 +3788,7 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
   const dealerMatch = {
     status: "APPROVED",
     isPublished: true,
+    isDeleted: { $ne: true },
   };
 
   if (search) {
@@ -3913,12 +3914,28 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
       },
     },
     {
+      $lookup: {
+        from: "users",
+        localField: "user",
+        foreignField: "_id",
+        as: "seller",
+        pipeline: [
+          { $match: { isActive: true } },
+          { $project: { currentCountryIso: 1, countryIso: 1 } },
+        ],
+      },
+    },
+    { $unwind: "$seller" },
+    {
       $project: {
         _id: 0,
         id: { $toString: "$_id" },
         translations: 1,
         sellerId: { $toString: "$user" },
         name: "$business.name",
+        dealerCountry: "$location.country",
+        sellerCountry: "$seller.currentCountryIso",
+        sellerCountryFallback: "$seller.countryIso",
         category: "$business.category",
         description: "$business.description",
         establishedYear: "$business.establishedYear",
@@ -3972,12 +3989,16 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
     },
   ]);
 
-  const items = result?.items || [];
-  const totalItems = result?.total?.[0]?.count || 0;
-  items.forEach((item) => {
-    decoratePublicSellerSeo(item);
-    item.sellerPath = item.canonicalPath;
+  const items = (result?.items || []).map(({ dealerCountry, sellerCountry, sellerCountryFallback, ...item }) => {
+    // The display location includes the city, which is not part of the profile URL.
+    const { slug, canonicalPath } = decoratePublicSellerSeo({
+      sellerId: item.sellerId,
+      name: item.name,
+      country: dealerCountry || sellerCountry || sellerCountryFallback,
+    });
+    return { ...item, slug, canonicalPath, sellerPath: canonicalPath };
   });
+  const totalItems = result?.total?.[0]?.count || 0;
 
   await translateDocuments({
     documents: items,

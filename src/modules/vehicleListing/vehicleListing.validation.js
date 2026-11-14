@@ -12,6 +12,11 @@ const objectId = Joi.string()
   })
   .messages({ "objectId.invalid": "{{#label}} is invalid" });
 
+export const listingMapPreviewSchema = Joi.object({
+  mapsLink: Joi.string().trim().max(2048).required(),
+  country: Joi.string().trim().max(80).allow(""),
+});
+
 export const bulkListingFormParamSchema = Joi.object({ subscriptionId: objectId.required() });
 
 export const savedDraftInputsSchema = Joi.object({

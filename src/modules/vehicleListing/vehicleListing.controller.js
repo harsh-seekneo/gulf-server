@@ -2,6 +2,7 @@ import { protectPublicContacts } from "../../utils/publicContactPrivacy.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import { updateListingPriceService } from "./vehicleListing.price.js";
 import asyncHandler from "../../utils/asyncHandler.js";
+import { resolveListingMapLink } from "./listingMap.js";
 
 export const updateListingPrice = asyncHandler(async (req, res) => {
   const result = await updateListingPriceService(req.validated.params.listingId, { userId: req.user._id }, req.validated.body);
@@ -22,6 +23,7 @@ import {
   getListingByIdService,
   getMyListingsService,
   getPublicListingByIdService,
+  getPublicListingMapService,
   saveListingStepService,
   saveListingPlanStepService,
   saveListingMediaStepService,
@@ -71,6 +73,17 @@ export const getPublicListingById = asyncHandler(async (req, res) => {
   }, resolveLanguage(req));
 
   return ApiResponse(res, 200, protectPublicContacts(listing, Boolean(req.user || req.admin)), "Listing fetched successfully");
+});
+
+export const getPublicListingMap = asyncHandler(async (req, res) => {
+  const result = await getPublicListingMapService(req.validated.params.listingId);
+  return ApiResponse(res, 200, result);
+});
+
+export const previewListingMap = asyncHandler(async (req, res) => {
+  const { mapsLink, country } = req.validated.body;
+  const result = await resolveListingMapLink(mapsLink, country);
+  return ApiResponse(res, 200, result);
 });
 
 export const createListingReport = asyncHandler(async (req, res) => {

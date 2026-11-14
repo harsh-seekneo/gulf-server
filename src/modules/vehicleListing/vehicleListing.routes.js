@@ -19,6 +19,7 @@ import {
 import {
   vehicleListingIdParamSchema,
   publicVehicleListingIdParamSchema,
+  listingMapPreviewSchema,
   sellerIdParamSchema,
   listingIdWithStepParamSchema,
   stepSchemaMap,
@@ -56,6 +57,8 @@ import {
   createDraftListing,
   getListingById,
   getPublicListingById,
+  getPublicListingMap,
+  previewListingMap,
   createListingReport,
   getMyListings,
   saveListingStep,
@@ -149,10 +152,22 @@ router.post(
   createListingReport
 );
 
+router.get(
+  "/public/:listingId/map",
+  validateRequest(publicVehicleListingIdParamSchema, "params"),
+  getPublicListingMap
+);
+
 /**
  * Protected Routes
  */
 router.use(authenticateUser);
+
+router.post(
+  "/map-preview",
+  validateRequest(listingMapPreviewSchema, "body"),
+  previewListingMap
+);
 
 router.patch(
   "/:listingId/price",

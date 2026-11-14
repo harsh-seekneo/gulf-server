@@ -12,6 +12,7 @@ import { validateListingAttributeValues } from "../catalog/listingAttributeMaste
 import User from "../user/user.model.js";
 import Lead from "../leads/lead.model.js";
 import ApiError from "../../utils/ApiError.js";
+import { hasListingCoordinates, resolveListingMapLink } from "./listingMap.js";
 import {
   buildListingSlug,
   buildSellerSlug,
@@ -2770,6 +2771,22 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}, l
   return listing;
 };
 
+export const getPublicListingMapService = async (listingId) => {
+  const listing = await VehicleListing.findOne({
+    _id: listingId,
+    ...getPublicVisibleListingMatch(),
+  }).select("location").lean();
+  if (!listing) throw ApiError(404, "Listing not found");
+  const location = listing.location;
+  if (hasListingCoordinates(location)) {
+    return { latitude: location.latitude, longitude: location.longitude };
+  }
+  const mapsLink = location?.mapsLink || location?.googleMapsUrl;
+  return mapsLink
+    ? resolveListingMapLink(mapsLink, location.country)
+    : null;
+};
+
 export const createListingReportService = async (listingId, payload = {}, userId = null) => {
   const listing = await VehicleListing.findOne({
     _id: listingId,
@@ -4524,6 +4541,14 @@ export const saveListingStepService = async (listingId, userId, step, data) => {
 
     if (data.country !== expectedCountry) {
       throw ApiError(403, "Listing country must match your registered phone country");
+    }
+
+    if (data.mapsLink) {
+      const current = listing.location;
+      const coordinates = current?.mapsLink === data.mapsLink && hasListingCoordinates(current)
+        ? { latitude: current.latitude, longitude: current.longitude }
+        : await resolveListingMapLink(data.mapsLink, data.country);
+      Object.assign(data, coordinates);
     }
   }
 

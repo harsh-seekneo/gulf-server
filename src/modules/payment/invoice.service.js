@@ -71,11 +71,15 @@ export const baseInvoice = ({ payment, user, title, billedTo, lineItems, meta = 
     issuedAt: payment.paidAt || payment.createdAt,
     paidAt: payment.paidAt || null,
     paymentMethod:
-      payment.provider === "INTERNAL_WALLET"
-        ? "Wallet"
-        : walletAmount && onlineAmount
-          ? "Mixed"
-          : payment.provider === "ADMIN" ? "Manual" : "Card",
+      Number(payment.amount || 0) <= 0
+        ? "Free"
+        : payment.provider === "INTERNAL_WALLET"
+          ? "Wallet"
+          : walletAmount && onlineAmount
+            ? "Mixed"
+            : payment.provider === "ADMIN"
+              ? "Manual"
+              : "Card",
     billedTo: {
       name: billedTo?.name || user?.fullName || user?.name || "Customer",
       email: billedTo?.email || user?.email || "",

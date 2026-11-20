@@ -1036,35 +1036,44 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
       throw ApiError(404, "Advertisement not found for payment");
     }
 
-    const walletPayment = await captureWalletPaymentHoldService({
-      userId: paymentIntent.user,
-      amount: paymentIntent.walletAmount,
-      type: "PAYMENT",
-      referenceModel: "PaymentIntent",
-      referenceId: paymentIntent._id,
-      description: `Advertisement payment for ${advertisement.advertisementId}`,
-      metadata: {
-        paymentIntent: paymentIntent.publicId,
-        advertisementObjectId: String(advertisement._id),
-        advertisementId: advertisement.advertisementId,
-        totalAmount: paymentIntent.amount,
-        walletSourceAllocations:
-          paymentIntent.metadata?.walletSourceAllocations || [],
-      },
-      session,
-    });
+    const walletPayment =
+      Number(paymentIntent.walletAmount || 0) > 0
+        ? await captureWalletPaymentHoldService({
+            userId: paymentIntent.user,
+            amount: paymentIntent.walletAmount,
+            type: "PAYMENT",
+            referenceModel: "PaymentIntent",
+            referenceId: paymentIntent._id,
+            description: `Advertisement payment for ${advertisement.advertisementId}`,
+            metadata: {
+              paymentIntent: paymentIntent.publicId,
+              advertisementObjectId: String(advertisement._id),
+              advertisementId: advertisement.advertisementId,
+              totalAmount: paymentIntent.amount,
+              walletSourceAllocations:
+                paymentIntent.metadata?.walletSourceAllocations || [],
+            },
+            session,
+          })
+        : null;
+    const walletTransaction = walletPayment?.transaction || null;
+    const isFreeSettlement = Number(paymentIntent.amount || 0) <= 0;
 
     const isBundleParentAdvertisement =
       advertisement.packageType === "BUNDLE" && !advertisement.bundleParentAdvertisement;
 
     advertisement.paymentStatus = "PAID";
     advertisement.status = isBundleParentAdvertisement ? "DRAFT" : "PENDING";
-    advertisement.paymentMethod = "WALLET";
+    advertisement.paymentMethod = walletTransaction
+      ? "WALLET"
+      : advertisement.paymentMethod || "CARD";
     advertisement.walletAmountUsed = paymentIntent.walletAmount;
     advertisement.onlineAmountPaid = 0;
-    advertisement.paymentReference = walletPayment.transaction.transactionId;
+    advertisement.paymentReference =
+      walletTransaction?.transactionId ||
+      (isFreeSettlement ? `FREE-${paymentIntent.publicId}` : "");
     advertisement.paymentIntent = paymentIntent._id;
-    advertisement.walletTransaction = walletPayment.transaction._id;
+    advertisement.walletTransaction = walletTransaction?._id || null;
     advertisement.paidAt = new Date();
     advertisement.startsAt = null;
     advertisement.endsAt = null;
@@ -1072,7 +1081,7 @@ const finalizeWalletOnlyAdvertisementPayment = async (paymentIntent) => {
     paymentIntent.status = PAYMENT_STATUSES.CAPTURED;
     paymentIntent.provider = PAYMENT_PROVIDERS.INTERNAL_WALLET;
     paymentIntent.providerStatus = "CAPTURED";
-    paymentIntent.walletTransaction = walletPayment.transaction._id;
+    paymentIntent.walletTransaction = walletTransaction?._id || null;
     paymentIntent.paidAt = advertisement.paidAt;
 
     await advertisement.save({ session });

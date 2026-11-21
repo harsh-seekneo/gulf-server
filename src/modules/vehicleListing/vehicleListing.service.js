@@ -1150,10 +1150,10 @@ const mapListingTypeFilters = (queryValues, conditionValues) => {
 
 const getSortForSearch = (sort = "relevance") => {
   if (sort === "views") {
-    return { viewCount: -1, publishedAt: -1, createdAt: -1 };
+    return { viewCount: -1, publishedAt: -1, createdAt: -1, _id: -1 };
   }
 
-  return { isBumpedToTop: -1, publishedAt: -1, createdAt: -1 };
+  return { isBumpedToTop: -1, publishedAt: -1, createdAt: -1, _id: -1 };
 };
 
 export const getHomeCategoryTypeCountsService = async (query = {}) => {
@@ -2169,6 +2169,7 @@ const getFeaturedListingsSortStages = () => [
       isFeatured: -1,
       publishedAt: -1,
       createdAt: -1,
+      _id: -1,
     },
   },
 ];
@@ -3976,7 +3977,7 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
       },
     },
     { $match: { name: { $ne: "" } } },
-    { $sort: { listingsCount: -1, totalViews: -1, memberSince: -1 } },
+    { $sort: { listingsCount: -1, totalViews: -1, memberSince: -1, id: -1 } },
   ];
 
   const [result] = await Dealer.aggregate([

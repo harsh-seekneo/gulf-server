@@ -102,7 +102,7 @@ test("featured eligibility and promotion ordering are retained before pagination
   const { pipeline } = await captureSearch(t, { featured: "true" });
   assert.ok(pipeline.some((stage) => stage.$match?.isFeatured === true));
   assert.deepEqual(pipeline.find((stage) => stage.$sort).$sort, {
-    isBumpedToTop: -1, isFeatured: -1, publishedAt: -1, createdAt: -1,
+    isBumpedToTop: -1, isFeatured: -1, publishedAt: -1, createdAt: -1, _id: -1,
   });
   const { items } = pipeline.at(-1).$facet;
   assert.equal(items.some((stage) => stage.$sort), false);
@@ -112,6 +112,6 @@ test("featured eligibility and promotion ordering are retained before pagination
 test("most viewed sorting is preserved in the paginated result branch", async (t) => {
   const { pipeline } = await captureSearch(t, { sort: "views" });
   assert.deepEqual(pipeline.at(-1).$facet.items[0], {
-    $sort: { viewCount: -1, publishedAt: -1, createdAt: -1 },
+    $sort: { viewCount: -1, publishedAt: -1, createdAt: -1, _id: -1 },
   });
 });

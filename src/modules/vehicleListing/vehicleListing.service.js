@@ -1072,7 +1072,25 @@ const resolveCategoryKey = (value = "") => {
   return SEARCH_CATEGORY_CONFIG[normalized] ? normalized : categoryAliases[normalized] || "";
 };
 
+const CATEGORY_CACHE_TTL_MS = 5 * 60 * 1000;
+const categoryIdsCache = new Map();
+
 const getCategoryIdsForSearch = async ({ category, categoryId }) => {
+  const categoryKey = resolveCategoryKey(category);
+  const config = SEARCH_CATEGORY_CONFIG[categoryKey];
+
+  if (!config && !categoryId) return [];
+
+  const cacheKey = `${categoryKey}|${categoryId || ""}`;
+  const cached = categoryIdsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  const value = await getCategoryIdsForSearchUncached({ category, categoryId });
+  categoryIdsCache.set(cacheKey, { value, expiresAt: Date.now() + CATEGORY_CACHE_TTL_MS });
+  return value;
+};
+
+const getCategoryIdsForSearchUncached = async ({ category, categoryId }) => {
   const categoryKey = resolveCategoryKey(category);
   const config = SEARCH_CATEGORY_CONFIG[categoryKey];
 
@@ -2148,7 +2166,10 @@ export const searchPublicListingsService = async (query, userId = null, language
   const limit = Number(query.limit) || 12;
   const skip = (page - 1) * limit;
   const resolvedCategoryKey = resolveCategoryKey(query.category);
+   const T = { start: performance.now() };
+  const mark = (k) => { T[k] = performance.now(); };
   const categoryIds = await getCategoryIdsForSearch(query);
+  mark("categoryIds");
   const searchText = getSearchText(query);
 
   const filter = getPublicVisibleListingMatch();
@@ -2253,6 +2274,8 @@ export const searchPublicListingsService = async (query, userId = null, language
       filter.$and = [...(filter.$and || []), { $or: variantOr }];
     }
   }
+
+  mark("brandModelLookups");
 
   const typeValues = [
     ...parseCsv(query.type),
@@ -2632,6 +2655,7 @@ export const searchPublicListingsService = async (query, userId = null, language
   ];
 
   const [aggregateResult = {}] = await VehicleListing.aggregate(pipeline);
+  mark("aggregate");
   const items = aggregateResult.items || [];
   const totalItems = aggregateResult.metadata?.[0]?.total || 0;
   items.forEach(decoratePublicListingSeo);
@@ -2641,8 +2665,18 @@ export const searchPublicListingsService = async (query, userId = null, language
     language,
     paths: PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
   });
+  mark("translate");
+
+   console.log("[search-timing]", {
+    categoryIds: +(T.categoryIds - T.start).toFixed(1),
+    brandModel: +(T.brandModelLookups - T.categoryIds).toFixed(1),
+    aggregate: +(T.aggregate - T.brandModelLookups).toFixed(1),
+    translate: +(T.translate - T.aggregate).toFixed(1),
+    total: +(T.translate - T.start).toFixed(1),
+  });
 
   return {
+    time:'categoryIds: ${(T.categoryIds - T.start).toFixed(1)}ms brandModel: ${(T.brandModelLookups - T.categoryIds).toFixed(1)}ms aggregate: ${(T.aggregate - T.brandModelLookups).toFixed(1)}ms translate: ${(T.translate - T.aggregate).toFixed(1)}ms total: ${(T.translate - T.start).toFixed(1)}ms translate: ${(T.translate - T.aggregate).toFixed(1)}ms total: ${(T.translate - T.start).toFixed(1)}ms',
     items,
     filters: {
       categoryIds: categoryIds.map(String),

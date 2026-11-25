@@ -85,7 +85,7 @@ export const optionalAuthenticateUser = asyncHandler(async (req, res, next) => {
     return next();
   }
 
-  const user = await User.findById(decodedToken.userId);
+  const user = await User.findById(decodedToken.userId).select().lean();
 
   if (!user || !user.isActive) {
     return next();

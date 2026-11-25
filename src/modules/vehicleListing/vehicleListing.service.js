@@ -2623,41 +2623,40 @@ export const searchPublicListingsService = async (query, userId = null, language
 
   // Join only the fields needed for matching before pagination. Sort and
   // card-only calculations belong in the result branch, outside the count.
-  const pipeline = [
-    { $match: filter },
-    ...(isFeaturedFilterRequested ? [
-      { $set: { isFeatured: listingFeaturedExpression } },
-      { $match: { isFeatured: true } },
-    ] : []),
-    ...(searchText ? catalogLookupStages : []),
-    ...(needsOwnerLookup ? ownerLookupStages : []),
-    ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
-    {
-      $facet: {
-        metadata: [{ $count: "total" }],
-        items: [
-          ...(sortUsesBumpFlag ? [{ $set: { isBumpedToTop: listingBumpedExpression } }] : []),
-          { $sort: sort },
-          { $skip: skip },
-          { $limit: limit },
-          ...(isFeaturedFilterRequested ? [] : [{ $set: { isFeatured: listingFeaturedExpression } }]),
-          ...(sortUsesBumpFlag ? [] : [{ $set: { isBumpedToTop: listingBumpedExpression } }]),
-          ...(searchText ? [] : catalogLookupStages),
-          ...(needsOwnerLookup ? [] : ownerLookupStages),
-          // Public dealer links and saved state affect cards, never matching.
-          getApprovedDealerLookupStage("$ownerDetails._id"),
-          { $set: { owner: ownerWithApprovedDealerExpression } },
-          ...getSavedLookupStages(userId),
-          { $project: publicListingCardProject },
-        ],
-      },
-    },
-  ];
+  const basePipeline = [
+  { $match: filter },
+  ...(isFeaturedFilterRequested ? [
+    { $set: { isFeatured: listingFeaturedExpression } },
+    { $match: { isFeatured: true } },
+  ] : []),
+  ...(searchText ? catalogLookupStages : []),
+  ...(needsOwnerLookup ? ownerLookupStages : []),
+  ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
+];
 
-  const [aggregateResult = {}] = await VehicleListing.aggregate(pipeline);
+const itemStages = [
+  ...(sortUsesBumpFlag ? [{ $set: { isBumpedToTop: listingBumpedExpression } }] : []),
+  { $sort: sort },
+  { $skip: skip },
+  { $limit: limit },
+  ...(isFeaturedFilterRequested ? [] : [{ $set: { isFeatured: listingFeaturedExpression } }]),
+  ...(sortUsesBumpFlag ? [] : [{ $set: { isBumpedToTop: listingBumpedExpression } }]),
+  ...(searchText ? [] : catalogLookupStages),
+  ...(needsOwnerLookup ? [] : ownerLookupStages),
+  getApprovedDealerLookupStage("$ownerDetails._id"),
+  { $set: { owner: ownerWithApprovedDealerExpression } },
+  ...getSavedLookupStages(userId),
+  { $project: publicListingCardProject },
+];
+
+  const [items, countResult] = await Promise.all([
+  VehicleListing.aggregate([...basePipeline, ...itemStages]),
+  VehicleListing.aggregate([...basePipeline, { $count: "total" }]),
+]);
+const totalItems = countResult[0]?.total || 0;
   mark("aggregate");
-  const items = aggregateResult.items || [];
-  const totalItems = aggregateResult.metadata?.[0]?.total || 0;
+  // const items = aggregateResult.items || [];
+  // const totalItems = aggregateResult.metadata?.[0]?.total || 0;
   items.forEach(decoratePublicListingSeo);
   await translateDocuments({
     documents: items,

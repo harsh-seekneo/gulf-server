@@ -59,7 +59,7 @@ export const searchPublicListings = asyncHandler(async (req, res) => {
     resolveLanguage(req),
   );
 
-  return ApiResponse(res, 200, protectPublicContacts(result, Boolean(req.user || req.admin)), "Marketplace listings fetched successfully");
+  return ApiResponse(res, 200, result, Boolean(req.user || req.admin), "Marketplace listings fetched successfully");
 });
 
 export const getPublicListingById = asyncHandler(async (req, res) => {

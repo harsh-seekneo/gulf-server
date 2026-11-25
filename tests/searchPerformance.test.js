@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
-import { buildSellerPath, buildSellerSlug } from "../src/utils/seoSlug.js";
+import { buildListingSlug, buildSellerPath, buildSellerSlug, extractObjectIdFromSlug } from "../src/utils/seoSlug.js";
 
 // Exercise the real service with isolated database/translation boundaries,
 // without booting payment, storage, Firebase or any external services.
@@ -137,4 +137,98 @@ test("most viewed sorting is preserved in the paginated result branch", async (t
   assert.deepEqual(items.slice(1, 3), [{ $skip: 24 }, { $limit: 24 }]);
   assert.ok(items[3].$set.isFeatured);
   assert.ok(items[4].$set.isBumpedToTop);
+});
+
+async function captureSellerProfile(query = {}) {
+  const pipelines = [];
+  const sellerId = "6ae1a33377ce4799f37c74e0";
+  const visitorId = "507f1f77bcf86cd799439011";
+  const item = {
+    id: "612345678901234567890123",
+    title: "Toyota Camry",
+    image: "https://example.test/camry.webp",
+    isSaved: true,
+  };
+  const stats = { totalListings: 55, totalViews: 202, vehicleListings: 44, equipmentListings: 8 };
+  const seller = { _id: sellerId, fullName: "Dealer owner", accountType: "DEALER" };
+  const dealer = {
+    _id: "6ae1a33377ce4799f37c74e1",
+    status: "APPROVED",
+    business: { name: "Example Motors", website: "https://example.test", instagram: "example" },
+    location: { city: "Manama", country: "Bahrain" },
+    branding: { showroomGallery: ["https://example.test/gallery.webp"] },
+    selectedPlan: { plan: "selected" },
+    rating: { average: 4.5, count: 5 },
+  };
+  const service = vm.runInNewContext(`${source}\ngetPublicSellerProfileService;`, {
+    mongoose: { Types: { ObjectId: class {
+      constructor(value) { this.value = value; }
+      static isValid(value) { return /^[a-f0-9]{24}$/i.test(value); }
+    } } },
+    LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS" },
+    buildListingSlug,
+    buildSellerSlug,
+    extractObjectIdFromSlug,
+    User: { findOne: () => ({ select: () => ({ lean: async () => seller }) }) },
+    Dealer: { findOne: () => ({ sort: () => ({ lean: async () => dealer }) }) },
+    DealerSubscription: { findOne: () => ({ populate: () => ({ sort: () => ({
+      lean: async () => ({
+        planNameSnapshot: "Premium",
+        plan: { themeColor: "#123456", businessFeatures: { websiteLink: true } },
+      }),
+    }) }) }) },
+    SubscriptionPlan: { findById: () => ({ select: () => ({
+      lean: async () => ({ businessFeatures: { socialMediaLinks: true } }),
+    }) }) },
+    DealerRating: { exists: async () => ({ _id: "rating" }) },
+    VehicleListing: { aggregate: async (pipeline) => {
+      pipelines.push(pipeline);
+      return pipeline.at(-1).$facet ? [{ items: [item], metadata: [{ total: 13 }] }] : [stats];
+    } },
+    translateDocuments: async () => {},
+  });
+  const result = await service({ sellerId, userId: visitorId, query: { page: 2, limit: 10, ...query } });
+  return structuredClone({ pipelines, result });
+}
+
+test("public seller profile paginates before card joins and classifies stats by category", async () => {
+  const { pipelines: [listings, stats], result } = await captureSellerProfile();
+  assert.equal(listings.length, 2);
+  const { items, metadata } = listings.at(-1).$facet;
+  assert.deepEqual(metadata, [{ $count: "total" }]);
+  assert.deepEqual(items.slice(1, 4), [
+    { $sort: { isBumpedToTop: -1, publishedAt: -1, createdAt: -1 } },
+    { $skip: 10 },
+    { $limit: 10 },
+  ]);
+  assert.deepEqual(items.slice(4).flatMap(({ $lookup }) => $lookup ? [$lookup.from] : []),
+    ["categories", "brands", "catalogmodels", "savedvehicles"]);
+  assert.equal(stats[1].$group._id, "$category");
+  assert.deepEqual(stats.flatMap(({ $lookup }) => $lookup ? [$lookup.from] : []), ["categories"]);
+  assert.equal(stats[3].$unwind.preserveNullAndEmptyArrays, true);
+  assert.equal(stats.at(-1).$group.totalListings.$sum, "$totalListings");
+  assert.deepEqual(result.stats, { totalListings: 55, totalViews: 202, vehicleListings: 44, equipmentListings: 8 });
+  assert.deepEqual(result.pagination, {
+    page: 2, limit: 10, totalItems: 13, totalPages: 2, hasNextPage: false, hasPreviousPage: true,
+  });
+  assert.deepEqual(result.seller.dealerPlan.businessFeatures, { websiteLink: true, socialMediaLinks: true });
+  assert.equal(result.seller.dealerPlan.themeColor, "#123456");
+  assert.equal(result.seller.hasRated, true);
+  assert.equal(result.seller.instagram, "example");
+  assert.equal(result.items[0].isSaved, true);
+});
+
+test("seller filters join only the fields needed for matching before the exact count", async () => {
+  for (const [query, joins] of [
+    [{ categoryGroup: "equipment", condition: "USED" }, ["categories"]],
+    [{ q: "Camry" }, ["brands", "catalogmodels"]],
+    [{ categoryGroup: "vehicles", q: "Camry" }, ["categories", "brands", "catalogmodels"]],
+  ]) {
+    const { pipelines: [listings, stats] } = await captureSellerProfile(query);
+    assert.deepEqual(listings.flatMap(({ $lookup }) => $lookup ? [$lookup.from] : []), joins);
+    assert.equal(listings[0].$match.condition, query.condition);
+    assert.equal(stats[0].$match.condition, undefined);
+    assert.deepEqual(listings.at(-1).$facet.metadata, [{ $count: "total" }]);
+    assert.equal(listings.at(-1).$facet.items.filter((stage) => stage.$lookup?.from === "savedvehicles").length, 1);
+  }
 });

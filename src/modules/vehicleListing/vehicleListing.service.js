@@ -2138,10 +2138,6 @@ const listingBumpedExpression = {
   ],
 };
 
-const getListingPromotionFlagStages = () => [
-  { $set: { isFeatured: listingFeaturedExpression, isBumpedToTop: listingBumpedExpression } },
-];
-
 /*
 |--------------------------------------------------------------------------
 | Public marketplace search
@@ -3028,44 +3024,6 @@ export const getPublicSellerProfileService = async ({
     throw ApiError(404, "Dealer profile not found");
   }
 
-  const activeDealerSubscription = publicDealer
-    ? await DealerSubscription.findOne({
-        dealer: publicDealer._id,
-        status: "ACTIVE",
-      })
-        .populate({
-          path: "plan",
-          select: "businessFeatures themeColor",
-        })
-        .sort({ endDate: -1, createdAt: -1 })
-        .lean()
-    : null;
-  const selectedDealerPlan = publicDealer?.selectedPlan?.plan
-    ? await SubscriptionPlan.findById(publicDealer.selectedPlan.plan)
-        .select("businessFeatures themeColor")
-        .lean()
-    : null;
-
-  const activePlanSnapshot = activeDealerSubscription?.planNameSnapshot || "";
-  const selectedPlanSnapshot = publicDealer?.selectedPlan?.planNameSnapshot || "";
-  const activePlanTier = getDealerPlanTier(activePlanSnapshot);
-  const selectedPlanTier = getDealerPlanTier(selectedPlanSnapshot);
-  const dealerPlanSnapshot = activePlanTier ? activePlanSnapshot : selectedPlanSnapshot || activePlanSnapshot;
-  const dealerPlanTier = activePlanTier || selectedPlanTier;
-  const dealerBusinessFeatures = getDealerBusinessFeatureEntitlements(
-    activeDealerSubscription,
-  );
-  if (selectedDealerPlan?.businessFeatures) {
-    dealerBusinessFeatures.websiteLink =
-      dealerBusinessFeatures.websiteLink ||
-      Boolean(selectedDealerPlan.businessFeatures.websiteLink);
-    dealerBusinessFeatures.socialMediaLinks =
-      dealerBusinessFeatures.socialMediaLinks ||
-      Boolean(selectedDealerPlan.businessFeatures.socialMediaLinks);
-  }
-  const canShowWebsite = Boolean(publicDealer && dealerBusinessFeatures.websiteLink);
-  const canShowSocialMedia = Boolean(publicDealer && dealerBusinessFeatures.socialMediaLinks);
-
   const baseMatch = {
     ...(isPlatformSeller ? { createdByAdmin: true } : { owner: sellerObjectId }),
     ...getPublicVisibleListingMatch(),
@@ -3078,21 +3036,32 @@ export const getPublicSellerProfileService = async ({
   }
 
   const searchText = String(query.q || "").trim();
-  const postLookupMatches = [];
+  const parentCategory = query.categoryGroup === "vehicles" ? "VEHICLE" :
+    query.categoryGroup === "equipment" ? "EQUIPMENT" : null;
+  const categoryLookupStages = (categoryId, projection) => [
+    {
+      $lookup: {
+        from: "categories",
+        let: { categoryId },
+        as: "categoryDetails",
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
+          { $project: projection },
+        ],
+      },
+    },
+    { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
+  ];
+  const cardCategoryStages = categoryLookupStages("$category", {
+    name: 1, parentCategory: 1, vehicleFormType: 1, categoryImage: 1,
+  });
 
-  if (query.categoryGroup === "vehicles") {
-    postLookupMatches.push({ "category.parentCategory": "VEHICLE" });
-  }
-
-  if (query.categoryGroup === "equipment") {
-    postLookupMatches.push({ "category.parentCategory": "EQUIPMENT" });
-  }
-
+  const searchMatch = [];
   if (searchText) {
     const searchRegex = createLooseRegex(searchText);
 
-    postLookupMatches.push({
-      $or: [
+    searchMatch.push({
+      $match: { $or: [
         { "vehicleInfo.title": searchRegex },
         { listingId: searchRegex },
         { "vehicleInfo.variantTrim": searchRegex },
@@ -3103,7 +3072,7 @@ export const getPublicSellerProfileService = async ({
         { "location.country": searchRegex },
         { "location.governorate": searchRegex },
         { "location.city": searchRegex },
-      ],
+      ] },
     });
   }
 
@@ -3112,18 +3081,7 @@ export const getPublicSellerProfileService = async ({
     publicDealerId: publicDealer?._id ? String(publicDealer._id) : null,
   };
 
-  const lookupStages = [
-    {
-      $lookup: {
-        from: "categories",
-        let: { categoryId: "$category" },
-        as: "categoryDetails",
-        pipeline: [
-          { $match: { $expr: { $eq: ["$_id", "$$categoryId"] } } },
-          { $project: { name: 1, parentCategory: 1, vehicleFormType: 1, categoryImage: 1 } },
-        ],
-      },
-    },
+  const brandAndModelStages = [
     {
       $lookup: {
         from: "brands",
@@ -3146,32 +3104,42 @@ export const getPublicSellerProfileService = async ({
         ],
       },
     },
-    { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
     {
       $set: {
-        category: "$categoryDetails",
         "vehicleInfo.brand": "$brandDetails",
         "vehicleInfo.catalogModel": "$modelDetails",
-        owner: { $literal: sellerForListings },
       },
     },
   ];
 
   const pipeline = [
     { $match: match },
-    ...lookupStages,
-    ...getListingPromotionFlagStages(),
-    ...getSavedLookupStages(userId),
-    ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
+    ...(parentCategory ? [
+      ...cardCategoryStages,
+      { $match: { "categoryDetails.parentCategory": parentCategory } },
+    ] : []),
+    ...(searchText ? brandAndModelStages : []),
+    ...searchMatch,
     {
       $facet: {
         metadata: [{ $count: "total" }],
         items: [
+          { $set: { isBumpedToTop: listingBumpedExpression } },
           { $sort: getSellerSort(query.sort) },
           { $skip: skip },
           { $limit: limit },
+          ...(parentCategory ? [] : cardCategoryStages),
+          ...(searchText ? [] : brandAndModelStages),
+          {
+            $set: {
+              category: "$categoryDetails",
+              owner: { $literal: sellerForListings },
+              isFeatured: listingFeaturedExpression,
+            },
+          },
+          ...getSavedLookupStages(userId),
           { $project: publicListingCardProject },
         ],
       },
@@ -3180,26 +3148,56 @@ export const getPublicSellerProfileService = async ({
 
   const statsPipeline = [
     { $match: baseMatch },
-    ...lookupStages,
+    // Classify each category once while retaining totals for uncategorized listings.
+    {
+      $group: {
+        _id: "$category",
+        totalListings: { $sum: 1 },
+        totalViews: { $sum: "$viewCount" },
+      },
+    },
+    ...categoryLookupStages("$_id", { parentCategory: 1 }),
     {
       $group: {
         _id: null,
-        totalListings: { $sum: 1 },
-        totalViews: { $sum: "$viewCount" },
+        totalListings: { $sum: "$totalListings" },
+        totalViews: { $sum: "$totalViews" },
         vehicleListings: {
-          $sum: { $cond: [{ $eq: ["$category.parentCategory", "VEHICLE"] }, 1, 0] },
+          $sum: { $cond: [{ $eq: ["$categoryDetails.parentCategory", "VEHICLE"] }, "$totalListings", 0] },
         },
         equipmentListings: {
-          $sum: { $cond: [{ $eq: ["$category.parentCategory", "EQUIPMENT"] }, 1, 0] },
+          $sum: { $cond: [{ $eq: ["$categoryDetails.parentCategory", "EQUIPMENT"] }, "$totalListings", 0] },
         },
       },
     },
   ];
 
-  const [aggregateResult = {}, statsResult = {}] = await Promise.all([
+  const [aggregateResult, statsResult, activeDealerSubscription, selectedDealerPlan, rating] = await Promise.all([
     VehicleListing.aggregate(pipeline).then((result) => result[0] || {}),
     VehicleListing.aggregate(statsPipeline).then((result) => result[0] || {}),
+    publicDealer
+      ? DealerSubscription.findOne({ dealer: publicDealer._id, status: "ACTIVE" })
+          .populate({ path: "plan", select: "businessFeatures themeColor" })
+          .sort({ endDate: -1, createdAt: -1 })
+          .lean()
+      : null,
+    publicDealer?.selectedPlan?.plan
+      ? SubscriptionPlan.findById(publicDealer.selectedPlan.plan).select("businessFeatures themeColor").lean()
+      : null,
+    userId && publicDealer?._id ? DealerRating.exists({ dealer: publicDealer._id, user: userId }) : null,
   ]);
+
+  const activePlanSnapshot = activeDealerSubscription?.planNameSnapshot || "";
+  const selectedPlanSnapshot = publicDealer?.selectedPlan?.planNameSnapshot || "";
+  const activePlanTier = getDealerPlanTier(activePlanSnapshot);
+  const selectedPlanTier = getDealerPlanTier(selectedPlanSnapshot);
+  const dealerPlanSnapshot = activePlanTier ? activePlanSnapshot : selectedPlanSnapshot || activePlanSnapshot;
+  const dealerPlanTier = activePlanTier || selectedPlanTier;
+  const dealerBusinessFeatures = getDealerBusinessFeatureEntitlements(activeDealerSubscription);
+  dealerBusinessFeatures.websiteLink ||= Boolean(selectedDealerPlan?.businessFeatures?.websiteLink);
+  dealerBusinessFeatures.socialMediaLinks ||= Boolean(selectedDealerPlan?.businessFeatures?.socialMediaLinks);
+  const canShowWebsite = Boolean(publicDealer && dealerBusinessFeatures.websiteLink);
+  const canShowSocialMedia = Boolean(publicDealer && dealerBusinessFeatures.socialMediaLinks);
 
   const items = aggregateResult.items || [];
   const totalItems = aggregateResult.metadata?.[0]?.total || 0;
@@ -3275,11 +3273,7 @@ export const getPublicSellerProfileService = async ({
         average: Number(publicDealer?.rating?.average || 0),
         count: Number(publicDealer?.rating?.count || 0),
       },
-      hasRated: Boolean(
-        userId &&
-          publicDealer?._id &&
-          (await DealerRating.exists({ dealer: publicDealer._id, user: userId }))
-      ),
+      hasRated: Boolean(rating),
       isDealer: Boolean(publicDealer && dealerPlanTier),
       dealerStatus: publicDealer?.status || "",
       dealerPlan: dealerPlanTier

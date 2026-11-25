@@ -10,8 +10,11 @@ export const LISTING_SOURCES = Object.freeze({
 });
 
 const imageSchema = new Schema(
-  { url: { type: String, default: null }, key: { type: String, default: null } },
-  { _id: false }
+  {
+    url: { type: String, default: null },
+    key: { type: String, default: null },
+  },
+  { _id: false },
 );
 
 const vehicleInfoSchema = new Schema(
@@ -19,7 +22,11 @@ const vehicleInfoSchema = new Schema(
     title: { type: String, trim: true, default: null },
     brand: { type: Schema.Types.ObjectId, ref: "Brand", default: null },
     brandOther: { type: String, trim: true, default: null },
-    catalogModel: { type: Schema.Types.ObjectId, ref: "CatalogModel", default: null },
+    catalogModel: {
+      type: Schema.Types.ObjectId,
+      ref: "CatalogModel",
+      default: null,
+    },
     catalogModelOther: { type: String, trim: true, default: null },
     variantTrim: { type: String, trim: true, default: null },
     variantIsOther: { type: Boolean, default: false },
@@ -32,7 +39,11 @@ const vehicleInfoSchema = new Schema(
     exteriorColor: { type: String, trim: true, default: null },
     interiorColor: { type: String, trim: true, default: null },
     vinNumber: { type: String, trim: true, uppercase: true, default: null },
-    status: { type: String, enum: ["draft", "pending", "active", "rejected"], default: "draft" },
+    status: {
+      type: String,
+      enum: ["draft", "pending", "active", "rejected"],
+      default: "draft",
+    },
     seatUpholstery: { type: String, trim: true, default: null },
     registrationExpiry: { type: Date, default: null },
     registrationCountry: { type: String, trim: true, default: null },
@@ -67,7 +78,7 @@ const vehicleInfoSchema = new Schema(
     // above. Explicitly declared fields still get type casting;
     // anything extra is stored as-is.
     strict: false,
-  }
+  },
 );
 
 const specsSchema = new Schema(
@@ -126,7 +137,7 @@ const specsSchema = new Schema(
   {
     _id: false,
     strict: false,
-  }
+  },
 );
 
 const featuresSchema = new Schema(
@@ -142,7 +153,7 @@ const featuresSchema = new Schema(
     plateBenefits: { type: [String], default: [] },
     registrationFeatures: { type: [String], default: [] },
   },
-  { _id: false, strict: false }
+  { _id: false, strict: false },
 );
 
 const mediaSchema = new Schema(
@@ -153,7 +164,7 @@ const mediaSchema = new Schema(
     video: { type: imageSchema, default: null },
     brochure: { type: imageSchema, default: null },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const locationSchema = new Schema(
@@ -168,7 +179,7 @@ const locationSchema = new Schema(
     showPhoneNumber: { type: Boolean, default: true },
     showWhatsappNumber: { type: Boolean, default: true },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const pricingSchema = new Schema(
@@ -182,7 +193,7 @@ const pricingSchema = new Schema(
     currency: { type: String, trim: true, uppercase: true, default: null },
     isNegotiable: { type: Boolean, default: false },
   },
-  { _id: false }
+  { _id: false },
 );
 
 // Copied from the plan at the moment it's selected in Step 3.
@@ -190,13 +201,22 @@ const pricingSchema = new Schema(
 // against THIS snapshot, never a live subscription lookup.
 const planLimitsSnapshotSchema = new Schema(
   {
-    planId: { type: Schema.Types.ObjectId, ref: "SubscriptionPlan", default: null },
+    planId: {
+      type: Schema.Types.ObjectId,
+      ref: "SubscriptionPlan",
+      default: null,
+    },
     planNameSnapshot: { type: String, default: null },
     listingDurationSnapshot: { type: String, default: null },
     maxPhotosSnapshot: { type: Number, default: null },
     maxVideosSnapshot: { type: Number, default: null },
     priceSnapshot: { type: Number, default: null },
-    currencySnapshot: { type: String, trim: true, uppercase: true, default: null },
+    currencySnapshot: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
     basePriceSnapshot: { type: Number, default: null },
     vatEnabledSnapshot: { type: Boolean, default: false },
     vatPercentageSnapshot: { type: Number, default: 0 },
@@ -210,16 +230,29 @@ const planLimitsSnapshotSchema = new Schema(
       default: "NONE",
     },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const addOnSchema = new Schema(
   {
-    subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
-    planId: { type: Schema.Types.ObjectId, ref: "SubscriptionPlan", default: null },
+    subscriptionId: {
+      type: Schema.Types.ObjectId,
+      ref: "UserSubscription",
+      default: null,
+    },
+    planId: {
+      type: Schema.Types.ObjectId,
+      ref: "SubscriptionPlan",
+      default: null,
+    },
     planNameSnapshot: { type: String, required: true },
     priceSnapshot: { type: Number, required: true },
-    currencySnapshot: { type: String, trim: true, uppercase: true, default: null },
+    currencySnapshot: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
     basePriceSnapshot: { type: Number, default: null },
     vatEnabledSnapshot: { type: Boolean, default: false },
     vatPercentageSnapshot: { type: Number, default: 0 },
@@ -232,7 +265,7 @@ const addOnSchema = new Schema(
       default: "NONE",
     },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const rejectionHistorySchema = new Schema(
@@ -264,19 +297,27 @@ const rejectionHistorySchema = new Schema(
       set: (value) => Number(Number(value || 0).toFixed(3)),
     },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const promotionDetailSchema = new Schema(
   {
     isActive: { type: Boolean, default: false },
     source: { type: String, enum: ["", "PLAN", "ADD_ON"], default: "" },
-    planId: { type: Schema.Types.ObjectId, ref: "SubscriptionPlan", default: null },
-    subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
+    planId: {
+      type: Schema.Types.ObjectId,
+      ref: "SubscriptionPlan",
+      default: null,
+    },
+    subscriptionId: {
+      type: Schema.Types.ObjectId,
+      ref: "UserSubscription",
+      default: null,
+    },
     activatedAt: { type: Date, default: null },
     expiresAt: { type: Date, default: null },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const promotionsSchema = new Schema(
@@ -286,11 +327,15 @@ const promotionsSchema = new Schema(
     featured: { type: promotionDetailSchema, default: () => ({}) },
     bumpToTop: { type: promotionDetailSchema, default: () => ({}) },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const viewLogSchema = new Schema({
-  listingId: { type: Schema.Types.ObjectId, ref: "VehicleListing", required: true },
+  listingId: {
+    type: Schema.Types.ObjectId,
+    ref: "VehicleListing",
+    required: true,
+  },
   dealerId: { type: Schema.Types.ObjectId, ref: "Dealer", default: null },
   userId: { type: Schema.Types.ObjectId, ref: "User", default: null },
   visitorKey: { type: String, trim: true, default: "" },
@@ -325,7 +370,11 @@ const vehicleListingSchema = new Schema(
 
     filledByAdmin: {
       isFilled: { type: Boolean, default: false },
-      admin: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      admin: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Admin",
+        default: null,
+      },
       filledAt: { type: Date, default: null },
     },
 
@@ -335,7 +384,11 @@ const vehicleListingSchema = new Schema(
     },
     // Private, explicitly saved incomplete form inputs. Never used as public
     // listing data or as a replacement for publication validation.
-    savedDraftInputs: { type: Schema.Types.Mixed, default: undefined, select: false },
+    savedDraftInputs: {
+      type: Schema.Types.Mixed,
+      default: undefined,
+      select: false,
+    },
 
     listingSource: {
       type: String,
@@ -412,11 +465,23 @@ const vehicleListingSchema = new Schema(
     category: { type: Schema.Types.ObjectId, ref: "Category", default: null },
 
     // Step 2
-    listingType: { type: String, enum: ["SALE", "RENT", "AUCTION"], default: null },
-    condition: { type: String, enum: ["NEW", "USED", "CERTIFIED"], default: null },
+    listingType: {
+      type: String,
+      enum: ["SALE", "RENT", "AUCTION"],
+      default: null,
+    },
+    condition: {
+      type: String,
+      enum: ["NEW", "USED", "CERTIFIED"],
+      default: null,
+    },
 
     // Step 3
-    subscriptionUsed: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
+    subscriptionUsed: {
+      type: Schema.Types.ObjectId,
+      ref: "UserSubscription",
+      default: null,
+    },
     listingPlanPurchase: {
       type: Schema.Types.ObjectId,
       ref: "ListingPlanPurchase",
@@ -427,7 +492,11 @@ const vehicleListingSchema = new Schema(
 
     bumpToTop: {
       isActive: { type: Boolean, default: false },
-      subscriptionId: { type: Schema.Types.ObjectId, ref: "UserSubscription", default: null },
+      subscriptionId: {
+        type: Schema.Types.ObjectId,
+        ref: "UserSubscription",
+        default: null,
+      },
       activatedAt: { type: Date, default: null },
     },
     promotions: { type: promotionsSchema, default: () => ({}) },
@@ -495,7 +564,7 @@ const vehicleListingSchema = new Schema(
   },
   {
     timestamps: true,
-  }
+  },
 );
 
 vehicleListingSchema.index({ owner: 1, status: 1 });
@@ -508,9 +577,14 @@ vehicleListingSchema.index(
       draftRequestKey: { $gt: "" },
       isDeleted: false,
     },
-  }
+  },
 );
-vehicleListingSchema.index({ "location.country": 1, status: 1, isDeleted: 1, createdAt: -1 });
+vehicleListingSchema.index({
+  "location.country": 1,
+  status: 1,
+  isDeleted: 1,
+  createdAt: -1,
+});
 vehicleListingSchema.index({
   status: 1,
   isActive: 1,
@@ -531,7 +605,7 @@ vehicleListingSchema.index(
       "vehicleInfo.vinNumber": { $type: "string" },
       status: { $ne: "DRAFT" },
     },
-  }
+  },
 );
 
 export const ViewLog = model("ViewLog", viewLogSchema);

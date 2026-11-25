@@ -406,7 +406,6 @@ const vehicleListingSchema = new Schema(
       type: String,
       trim: true,
       default: "",
-      index: true,
     },
 
     // Step 1
@@ -521,12 +520,9 @@ vehicleListingSchema.index({
   publishedAt: -1,
 });
 vehicleListingSchema.index({ "vehicleInfo.brand": 1, category: 1, status: 1 });
-vehicleListingSchema.index({ "vehicleInfo.fuelType": 1, status: 1 });
-vehicleListingSchema.index({ "vehicleInfo.transmission": 1, status: 1 });
 vehicleListingSchema.index({ "pricing.price": 1, status: 1 });
 vehicleListingSchema.index({ "vehicleInfo.manufacturingYear": 1, status: 1 });
 vehicleListingSchema.index({ "vehicleInfo.mileage": 1, status: 1 });
-vehicleListingSchema.index({ "promotions.isFeatured": 1, "promotions.isBumpedToTop": 1, status: 1 });
 vehicleListingSchema.index(
   { "vehicleInfo.vinNumber": 1 },
   {

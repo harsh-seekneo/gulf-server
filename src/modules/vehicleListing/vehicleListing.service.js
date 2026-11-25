@@ -1098,7 +1098,7 @@ const getCategoryIdsForSearch = async ({ category, categoryId }) => {
           ? [{ vehicleFormType: { $in: config.vehicleFormTypes } }]
           : []),
       ],
-    }).select("_id");
+    }).select("_id").lean();
 
     if (matchingCategory) {
       return [matchingCategory._id];
@@ -1121,7 +1121,7 @@ const getCategoryIdsForSearch = async ({ category, categoryId }) => {
         ? [{ vehicleFormType: { $in: config.vehicleFormTypes } }]
         : []),
     ],
-  }).select("_id");
+  }).select("_id").lean();
 
   return categories.map((item) => item._id);
 };
@@ -2102,37 +2102,20 @@ const mapCompareVehicle = (listing) => {
   };
 };
 
-const getListingPromotionFlagStages = () => [
-  {
-    $addFields: {
-      featuredAddOns: {
+const hasPromotionAddOn = (promotionType, planNameRegex) => ({
+  $gt: [
+    {
+      $size: {
         $filter: {
           input: { $ifNull: ["$addOns", []] },
           as: "addOn",
           cond: {
             $or: [
-              { $eq: ["$$addOn.promotionTypeSnapshot", PROMOTION_TYPES.HOMEPAGE_FEATURED] },
+              { $eq: ["$$addOn.promotionTypeSnapshot", promotionType] },
               {
                 $regexMatch: {
                   input: { $ifNull: ["$$addOn.planNameSnapshot", ""] },
-                  regex: homepageFeaturedAddOnRegex,
-                },
-              },
-            ],
-          },
-        },
-      },
-      bumpAddOns: {
-        $filter: {
-          input: { $ifNull: ["$addOns", []] },
-          as: "addOn",
-          cond: {
-            $or: [
-              { $eq: ["$$addOn.promotionTypeSnapshot", PROMOTION_TYPES.BUMP_TO_TOP] },
-              {
-                $regexMatch: {
-                  input: { $ifNull: ["$$addOn.planNameSnapshot", ""] },
-                  regex: bumpAddOnRegex,
+                  regex: planNameRegex,
                 },
               },
             ],
@@ -2140,38 +2123,23 @@ const getListingPromotionFlagStages = () => [
         },
       },
     },
-  },
-  {
-    $addFields: {
-      isFeatured: {
-        $gt: [{ $size: "$featuredAddOns" }, 0],
-      },
-      isBumpedToTop: {
-        $or: [
-          { $eq: ["$bumpToTop.isActive", true] },
-          { $gt: [{ $size: "$bumpAddOns" }, 0] },
-        ],
-      },
-    },
-  },
-];
+    0,
+  ],
+});
 
-const getFeaturedListingsSortStages = () => [
-  ...getListingPromotionFlagStages(),
-  {
-    $match: {
-      isFeatured: true,
-    },
-  },
-  {
-    $sort: {
-      isBumpedToTop: -1,
-      isFeatured: -1,
-      publishedAt: -1,
-      createdAt: -1,
-      _id: -1,
-    },
-  },
+const listingFeaturedExpression = hasPromotionAddOn(
+  PROMOTION_TYPES.HOMEPAGE_FEATURED,
+  homepageFeaturedAddOnRegex,
+);
+const listingBumpedExpression = {
+  $or: [
+    { $eq: ["$bumpToTop.isActive", true] },
+    hasPromotionAddOn(PROMOTION_TYPES.BUMP_TO_TOP, bumpAddOnRegex),
+  ],
+};
+
+const getListingPromotionFlagStages = () => [
+  { $set: { isFeatured: listingFeaturedExpression, isBumpedToTop: listingBumpedExpression } },
 ];
 
 /*
@@ -2495,14 +2463,14 @@ export const searchPublicListingsService = async (query, userId = null, language
     query.maxEngine,
   );
 
-  const sort = getSortForSearch(query.sort);
   const isFeaturedFilterRequested = String(query.featured || "").toLowerCase() === "true";
-  const shouldUseFeaturedAggregation = isFeaturedFilterRequested;
-  const featuredStages = shouldUseFeaturedAggregation
-    ? getFeaturedListingsSortStages()
-    : [];
+  const sort = isFeaturedFilterRequested
+    ? { isBumpedToTop: -1, isFeatured: -1, publishedAt: -1, createdAt: -1, _id: -1 }
+    : getSortForSearch(query.sort);
+  const sortUsesBumpFlag = Object.hasOwn(sort, "isBumpedToTop");
   const sellerValues = parseCsv(query.sellerType).map(normalizeToken);
   const postLookupMatches = [];
+  const needsOwnerLookup = Boolean(searchText || sellerValues.includes("owner"));
 
   if (sellerValues.length) {
     const sellerOr = [];
@@ -2521,7 +2489,12 @@ export const searchPublicListingsService = async (query, userId = null, language
     }
 
     if (sellerOr.length) {
-      postLookupMatches.push({ $or: sellerOr });
+      const sellerMatch = { $or: sellerOr };
+      if (sellerValues.includes("owner")) {
+        postLookupMatches.push(sellerMatch);
+      } else {
+        (filter.$and ??= []).push(sellerMatch);
+      }
     }
   }
 
@@ -2563,7 +2536,7 @@ export const searchPublicListingsService = async (query, userId = null, language
     });
   }
 
-  const lookupStages = [
+  const catalogLookupStages = [
     {
       $lookup: {
         from: "categories",
@@ -2597,6 +2570,18 @@ export const searchPublicListingsService = async (query, userId = null, language
         ],
       },
     },
+    { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
+    { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
+    {
+      $set: {
+        category: "$categoryDetails",
+        "vehicleInfo.brand": "$brandDetails",
+        "vehicleInfo.catalogModel": "$modelDetails",
+      },
+    },
+  ];
+  const ownerLookupStages = [
     {
       $lookup: {
         from: "users",
@@ -2613,37 +2598,33 @@ export const searchPublicListingsService = async (query, userId = null, language
         ],
       },
     },
-    { $unwind: { path: "$categoryDetails", preserveNullAndEmptyArrays: true } },
-    { $unwind: { path: "$brandDetails", preserveNullAndEmptyArrays: true } },
-    { $unwind: { path: "$modelDetails", preserveNullAndEmptyArrays: true } },
     { $unwind: { path: "$ownerDetails", preserveNullAndEmptyArrays: true } },
-    {
-      $set: {
-        category: "$categoryDetails",
-        "vehicleInfo.brand": "$brandDetails",
-        "vehicleInfo.catalogModel": "$modelDetails",
-        owner: "$ownerDetails",
-      },
-    },
+    { $set: { owner: "$ownerDetails" } },
   ];
 
-  // Keyword/seller filters depend on joined fields. Ordinary category/filter
-  // browsing can paginate first, so joins only run for the requested page.
-  const needsLookupBeforePagination = postLookupMatches.length > 0;
+  // Join only the fields needed for matching before pagination. Sort and
+  // card-only calculations belong in the result branch, outside the count.
   const pipeline = [
     { $match: filter },
-    ...featuredStages,
-    ...(shouldUseFeaturedAggregation ? [] : getListingPromotionFlagStages()),
-    ...(needsLookupBeforePagination ? lookupStages : []),
-    ...(needsLookupBeforePagination ? [{ $match: { $and: postLookupMatches } }] : []),
+    ...(isFeaturedFilterRequested ? [
+      { $set: { isFeatured: listingFeaturedExpression } },
+      { $match: { isFeatured: true } },
+    ] : []),
+    ...(searchText ? catalogLookupStages : []),
+    ...(needsOwnerLookup ? ownerLookupStages : []),
+    ...(postLookupMatches.length ? [{ $match: { $and: postLookupMatches } }] : []),
     {
       $facet: {
         metadata: [{ $count: "total" }],
         items: [
-          ...(shouldUseFeaturedAggregation ? [] : [{ $sort: sort }]),
+          ...(sortUsesBumpFlag ? [{ $set: { isBumpedToTop: listingBumpedExpression } }] : []),
+          { $sort: sort },
           { $skip: skip },
           { $limit: limit },
-          ...(needsLookupBeforePagination ? [] : lookupStages),
+          ...(isFeaturedFilterRequested ? [] : [{ $set: { isFeatured: listingFeaturedExpression } }]),
+          ...(sortUsesBumpFlag ? [] : [{ $set: { isBumpedToTop: listingBumpedExpression } }]),
+          ...(searchText ? [] : catalogLookupStages),
+          ...(needsOwnerLookup ? [] : ownerLookupStages),
           // Public dealer links and saved state affect cards, never matching.
           getApprovedDealerLookupStage("$ownerDetails._id"),
           { $set: { owner: ownerWithApprovedDealerExpression } },

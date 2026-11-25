@@ -51,7 +51,7 @@ async function captureSearch(t, query = {}, userId = null) {
   const searchPublicListingsService = vm.runInNewContext(`${source}\nsearchPublicListingsService;`, {
     mongoose: { Types: { ObjectId } },
     LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER: "USER" },
-    Category: { find: () => ({ select: async () => [] }) },
+    Category: { find: () => ({ select: () => ({ lean: async () => [] }) }) },
     VehicleListing: { aggregate: async (value) => {
       pipeline = value;
       return [{ metadata: [{ total: 55 }], items: [] }];
@@ -72,9 +72,12 @@ test("2027 year filters reach the database query for every vehicle category", as
 test("category browsing joins only the requested page and counts all matching listings", async (t) => {
   const { pipeline, result } = await captureSearch(t, { country: "Bahrain", minPrice: "1000" });
   assert.equal(pipeline.some((stage) => stage.$lookup), false);
+  assert.equal(pipeline.some((stage) => stage.$set || stage.$sort), false);
   const { metadata, items } = pipeline.at(-1).$facet;
   assert.deepEqual(metadata, [{ $count: "total" }]);
-  assert.deepEqual(items.slice(1, 3), [{ $skip: 24 }, { $limit: 24 }]);
+  assert.ok(items[0].$set.isBumpedToTop);
+  assert.deepEqual(items.slice(2, 4), [{ $skip: 24 }, { $limit: 24 }]);
+  assert.ok(items[4].$set.isFeatured);
   assert.equal(items.filter((stage) => stage.$lookup).length, 5);
   assert.deepEqual(result.pagination, {
     page: 2, limit: 24, totalItems: 55, totalPages: 3,
@@ -85,33 +88,53 @@ test("category browsing joins only the requested page and counts all matching li
   assert.deepEqual(pipeline[0].$match["pricing.price"], { $gte: 1000 });
 });
 
-for (const query of [{ q: "Toyota Corolla" }, { sellerType: "owner" }, { sellerType: "dealer" }]) {
-  test(`joined-field filters still apply before counting and pagination: ${JSON.stringify(query)}`, async (t) => {
+for (const [query, earlyJoins] of [
+  [{ q: "Toyota Corolla" }, ["categories", "brands", "catalogmodels", "users"]],
+  [{ sellerType: "owner" }, ["users"]],
+  [{ sellerType: "dealer,owner" }, ["users"]],
+]) {
+  test(`matching joins run before counting and other joins only run on the page: ${JSON.stringify(query)}`, async (t) => {
     const { pipeline } = await captureSearch(t, query, "507f1f77bcf86cd799439011");
-    assert.equal(pipeline.filter((stage) => stage.$lookup).length, 4);
+    const getJoins = (stages) => stages.flatMap(({ $lookup }) => $lookup ? [$lookup.from] : []);
+    assert.deepEqual(getJoins(pipeline), earlyJoins);
     assert.ok(pipeline.at(-2).$match.$and.length);
     const { metadata, items } = pipeline.at(-1).$facet;
     assert.deepEqual(metadata, [{ $count: "total" }]);
-    assert.deepEqual(items.slice(1, 3), [{ $skip: 24 }, { $limit: 24 }]);
-    assert.deepEqual(items.filter((stage) => stage.$lookup).map((stage) => stage.$lookup.from), ["dealers", "savedvehicles"]);
-    assert.ok(items.findIndex((stage) => stage.$lookup?.from === "savedvehicles") > items.findIndex((stage) => stage.$limit));
+    assert.deepEqual(items.slice(2, 4), [{ $skip: 24 }, { $limit: 24 }]);
+    assert.deepEqual(getJoins(items.slice(4)), [
+      ...["categories", "brands", "catalogmodels", "users"].filter((name) => !earlyJoins.includes(name)),
+      "dealers", "savedvehicles",
+    ]);
   });
 }
+
+test("dealer-only filtering does not join owners before counting", async (t) => {
+  const { pipeline } = await captureSearch(t, { sellerType: "dealer" });
+  assert.deepEqual(pipeline[0].$match.$and.at(-1), {
+    $or: [{ listingSource: "DEALER_BUSINESS" }, { createdByAdmin: true }],
+  });
+  assert.equal(pipeline.some((stage) => stage.$lookup), false);
+  assert.equal(pipeline.at(-1).$facet.items.slice(4).filter((stage) => stage.$lookup).length, 5);
+});
 
 test("featured eligibility and promotion ordering are retained before pagination", async (t) => {
   const { pipeline } = await captureSearch(t, { featured: "true" });
   assert.ok(pipeline.some((stage) => stage.$match?.isFeatured === true));
-  assert.deepEqual(pipeline.find((stage) => stage.$sort).$sort, {
+  const { items } = pipeline.at(-1).$facet;
+  assert.deepEqual(items.find((stage) => stage.$sort).$sort, {
     isBumpedToTop: -1, isFeatured: -1, publishedAt: -1, createdAt: -1, _id: -1,
   });
-  const { items } = pipeline.at(-1).$facet;
-  assert.equal(items.some((stage) => stage.$sort), false);
-  assert.deepEqual(items.slice(0, 2), [{ $skip: 24 }, { $limit: 24 }]);
+  assert.ok(items[0].$set.isBumpedToTop);
+  assert.deepEqual(items.slice(2, 4), [{ $skip: 24 }, { $limit: 24 }]);
 });
 
 test("most viewed sorting is preserved in the paginated result branch", async (t) => {
   const { pipeline } = await captureSearch(t, { sort: "views" });
-  assert.deepEqual(pipeline.at(-1).$facet.items[0], {
+  const { items } = pipeline.at(-1).$facet;
+  assert.deepEqual(items[0], {
     $sort: { viewCount: -1, publishedAt: -1, createdAt: -1, _id: -1 },
   });
+  assert.deepEqual(items.slice(1, 3), [{ $skip: 24 }, { $limit: 24 }]);
+  assert.ok(items[3].$set.isFeatured);
+  assert.ok(items[4].$set.isBumpedToTop);
 });

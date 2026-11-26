@@ -2642,10 +2642,7 @@ const totalItems = countResult[0]?.total || 0;
     paths: PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
   });
 
-
-
   return {
-    time:`categoryIds: ${(T.categoryIds - T.start).toFixed(1)}ms brandModel: ${(T.brandModelLookups - T.categoryIds).toFixed(1)}ms aggregate: ${(T.aggregate - T.brandModelLookups).toFixed(1)}ms translate: ${(T.translate - T.aggregate).toFixed(1)}ms total: ${(T.translate - T.start).toFixed(1)}ms translate: ${(T.translate - T.aggregate).toFixed(1)}ms total: ${(T.translate - T.start).toFixed(1)}ms`,
     items,
     filters: {
       categoryIds: categoryIds.map(String),

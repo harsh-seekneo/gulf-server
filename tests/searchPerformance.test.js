@@ -96,8 +96,9 @@ test("recently viewed listings match the selected country and visibility before 
   assert.ok(!match["location.country"].$in.some((pattern) => pattern.test("Bahrain")));
 });
 
-async function captureSearch(t, query = {}, userId = null) {
-  let pipeline;
+async function captureSearch(query = {}, userId = null) {
+  let itemPipeline;
+  let countPipeline;
   class ObjectId {
     constructor(value) { this.value = value; }
     static isValid(value) { return /^[a-f0-9]{24}$/i.test(String(value)); }
@@ -109,28 +110,32 @@ async function captureSearch(t, query = {}, userId = null) {
     LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER: "USER" },
     Category: { find: () => ({ select: () => ({ lean: async () => [] }) }) },
     VehicleListing: { aggregate: async (value) => {
-      pipeline = value;
-      return [{ metadata: [{ total: 55 }], items: [] }];
+      if (value.at(-1).$count === "total") {
+        countPipeline = value;
+        return [{ total: 55 }];
+      }
+      itemPipeline = value;
+      return [];
     } },
     translateDocuments: async () => {},
   });
   const result = await searchPublicListingsService({ category: "cars", page: 2, limit: 24, ...query }, userId);
-  return structuredClone({ pipeline, result });
+  return structuredClone({ itemPipeline, countPipeline, result });
 }
 
-test("2027 year filters reach the database query for every vehicle category", async (t) => {
+test("2027 year filters reach the database query for every vehicle category", async () => {
   for (const category of ["cars", "motorcycles", "commercial-vehicles", "heavy-equipments", "buggy", "caravan"]) {
-    const { pipeline } = await captureSearch(t, { category, minYear: "2027", maxYear: "2027" });
-    assert.deepEqual(pipeline[0].$match["vehicleInfo.manufacturingYear"], { $gte: 2027, $lte: 2027 });
+    const { countPipeline } = await captureSearch({ category, minYear: "2027", maxYear: "2027" });
+    assert.deepEqual(countPipeline[0].$match["vehicleInfo.manufacturingYear"], { $gte: 2027, $lte: 2027 });
   }
 });
 
-test("category browsing joins only the requested page and counts all matching listings", async (t) => {
-  const { pipeline, result } = await captureSearch(t, { country: "Bahrain", minPrice: "1000" });
-  assert.equal(pipeline.some((stage) => stage.$lookup), false);
-  assert.equal(pipeline.some((stage) => stage.$set || stage.$sort), false);
-  const { metadata, items } = pipeline.at(-1).$facet;
-  assert.deepEqual(metadata, [{ $count: "total" }]);
+test("category browsing joins only the requested page and counts all matching listings", async () => {
+  const { itemPipeline, countPipeline, result } = await captureSearch({ country: "Saudi Arabia", minPrice: "1000" });
+  assert.equal(countPipeline.some((stage) => stage.$lookup), false);
+  assert.equal(countPipeline.some((stage) => stage.$set || stage.$sort), false);
+  assert.deepEqual(countPipeline.at(-1), { $count: "total" });
+  const items = itemPipeline.slice(1);
   assert.ok(items[0].$set.isBumpedToTop);
   assert.deepEqual(items.slice(2, 4), [{ $skip: 24 }, { $limit: 24 }]);
   assert.ok(items[4].$set.isFeatured);
@@ -139,9 +144,11 @@ test("category browsing joins only the requested page and counts all matching li
     page: 2, limit: 24, totalItems: 55, totalPages: 3,
     hasNextPage: true, hasPreviousPage: true,
   });
-  assert.equal(pipeline[0].$match.status, "PUBLISHED");
-  assert.equal(pipeline[0].$match.isBlocked, false);
-  assert.deepEqual(pipeline[0].$match["pricing.price"], { $gte: 1000 });
+  assert.deepEqual(itemPipeline[0], countPipeline[0]);
+  assert.ok(countPipeline[0].$match["location.country"].$in.some((pattern) => pattern.test("Saudi Arabia")));
+  assert.equal(countPipeline[0].$match.status, "PUBLISHED");
+  assert.equal(countPipeline[0].$match.isBlocked, false);
+  assert.deepEqual(countPipeline[0].$match["pricing.price"], { $gte: 1000 });
 });
 
 for (const [query, earlyJoins] of [
@@ -149,13 +156,13 @@ for (const [query, earlyJoins] of [
   [{ sellerType: "owner" }, ["users"]],
   [{ sellerType: "dealer,owner" }, ["users"]],
 ]) {
-  test(`matching joins run before counting and other joins only run on the page: ${JSON.stringify(query)}`, async (t) => {
-    const { pipeline } = await captureSearch(t, query, "507f1f77bcf86cd799439011");
+  test(`matching joins run before counting and other joins only run on the page: ${JSON.stringify(query)}`, async () => {
+    const { itemPipeline, countPipeline } = await captureSearch(query, "507f1f77bcf86cd799439011");
     const getJoins = (stages) => stages.flatMap(({ $lookup }) => $lookup ? [$lookup.from] : []);
-    assert.deepEqual(getJoins(pipeline), earlyJoins);
-    assert.ok(pipeline.at(-2).$match.$and.length);
-    const { metadata, items } = pipeline.at(-1).$facet;
-    assert.deepEqual(metadata, [{ $count: "total" }]);
+    assert.deepEqual(getJoins(countPipeline), earlyJoins);
+    assert.ok(countPipeline.at(-2).$match.$and.length);
+    assert.deepEqual(countPipeline.at(-1), { $count: "total" });
+    const items = itemPipeline.slice(countPipeline.length - 1);
     assert.deepEqual(items.slice(2, 4), [{ $skip: 24 }, { $limit: 24 }]);
     assert.deepEqual(getJoins(items.slice(4)), [
       ...["categories", "brands", "catalogmodels", "users"].filter((name) => !earlyJoins.includes(name)),
@@ -164,19 +171,19 @@ for (const [query, earlyJoins] of [
   });
 }
 
-test("dealer-only filtering does not join owners before counting", async (t) => {
-  const { pipeline } = await captureSearch(t, { sellerType: "dealer" });
-  assert.deepEqual(pipeline[0].$match.$and.at(-1), {
+test("dealer-only filtering does not join owners before counting", async () => {
+  const { itemPipeline, countPipeline } = await captureSearch({ sellerType: "dealer" });
+  assert.deepEqual(countPipeline[0].$match.$and.at(-1), {
     $or: [{ listingSource: "DEALER_BUSINESS" }, { createdByAdmin: true }],
   });
-  assert.equal(pipeline.some((stage) => stage.$lookup), false);
-  assert.equal(pipeline.at(-1).$facet.items.slice(4).filter((stage) => stage.$lookup).length, 5);
+  assert.equal(countPipeline.some((stage) => stage.$lookup), false);
+  assert.equal(itemPipeline.slice(5).filter((stage) => stage.$lookup).length, 5);
 });
 
-test("featured eligibility and promotion ordering are retained before pagination", async (t) => {
-  const { pipeline } = await captureSearch(t, { featured: "true" });
-  assert.ok(pipeline.some((stage) => stage.$match?.isFeatured === true));
-  const { items } = pipeline.at(-1).$facet;
+test("featured eligibility and promotion ordering are retained before pagination", async () => {
+  const { itemPipeline, countPipeline } = await captureSearch({ featured: "true" });
+  assert.ok(countPipeline.some((stage) => stage.$match?.isFeatured === true));
+  const items = itemPipeline.slice(countPipeline.length - 1);
   assert.deepEqual(items.find((stage) => stage.$sort).$sort, {
     isBumpedToTop: -1, isFeatured: -1, publishedAt: -1, createdAt: -1, _id: -1,
   });
@@ -184,9 +191,9 @@ test("featured eligibility and promotion ordering are retained before pagination
   assert.deepEqual(items.slice(2, 4), [{ $skip: 24 }, { $limit: 24 }]);
 });
 
-test("most viewed sorting is preserved in the paginated result branch", async (t) => {
-  const { pipeline } = await captureSearch(t, { sort: "views" });
-  const { items } = pipeline.at(-1).$facet;
+test("most viewed sorting is preserved in the paginated result branch", async () => {
+  const { itemPipeline } = await captureSearch({ sort: "views" });
+  const items = itemPipeline.slice(1);
   assert.deepEqual(items[0], {
     $sort: { viewCount: -1, publishedAt: -1, createdAt: -1, _id: -1 },
   });

@@ -7,7 +7,8 @@ const connectDB = async () => {
     throw new Error("MONGO_URI is required");
   }
 
-  await mongoose.connect(process.env.MONGO_URI);
+  await mongoose.connect('mongodb+srv://gulfincartbh_db_user:teSHhTjUkKckJgtU@cluster0.edl6yre.mongodb.net/gulfincart_prod?retryWrites=true&w=majority');
+  // await mongoose.connect(process.env.MONGO_URI);
   console.log("MongoDB connected");
 };
 

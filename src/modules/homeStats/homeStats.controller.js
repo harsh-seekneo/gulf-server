@@ -3,11 +3,11 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import { getHomeStatsService, recordSiteVisitorService } from "./homeStats.service.js";
 
 export const recordSiteVisitor = asyncHandler(async (req, res) => {
-  await recordSiteVisitorService(req.body?.visitorId);
-  return ApiResponse(res, 200, null, "Site visit recorded successfully");
+  const countryIso = await recordSiteVisitorService(req.body?.visitorId, req.body?.countryIso);
+  return ApiResponse(res, 200, countryIso ? { countryIso } : null, "Site visit recorded successfully");
 });
 
-export const getHomeStats = asyncHandler(async (_req, res) => {
-  const stats = await getHomeStatsService();
+export const getHomeStats = asyncHandler(async (req, res) => {
+  const stats = await getHomeStatsService(req.query.countryIso);
   return ApiResponse(res, 200, stats, "Home stats fetched successfully");
 });

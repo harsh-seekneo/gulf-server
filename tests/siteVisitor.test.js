@@ -32,6 +32,49 @@ test("duplicate-key races succeed; database failures remain retryable", async (t
   await assert.rejects(recordSiteVisitorService(visitorId), /database unavailable/);
 });
 
+test("a returning browser stays one global visitor and counts once in each new market", async (t) => {
+  const browsers = new Map([[visitorId, { createdAt: new Date(0) }]]);
+  t.mock.method(SiteVisitor, "updateOne", async (filter, update, options) => {
+    let browser = browsers.get(filter._id);
+    if (!browser && options?.upsert) {
+      browser = { ...update.$setOnInsert };
+      browsers.set(filter._id, browser);
+    }
+    const countryIso = update.$addToSet?.countryIsos;
+    if (countryIso) {
+      browser.countryIsos ??= new Set();
+      browser.countryIsos.add(countryIso);
+    }
+  });
+
+  await Promise.all([
+    recordSiteVisitorService(visitorId, " bh "),
+    recordSiteVisitorService(visitorId.toUpperCase(), "BH"),
+    recordSiteVisitorService(visitorId, "SA"),
+  ]);
+  assert.equal(browsers.size, 1);
+  assert.equal(browsers.get(visitorId).createdAt.getTime(), 0);
+  assert.deepEqual(browsers.get(visitorId).countryIsos, new Set(["BH", "SA"]));
+});
+
+test("a country visit that races with another insert still adds its country", async (t) => {
+  const calls = [];
+  t.mock.method(SiteVisitor, "updateOne", async (...args) => {
+    calls.push(args);
+    if (calls.length === 1) throw Object.assign(Error("duplicate"), { code: 11000 });
+  });
+
+  assert.equal(await recordSiteVisitorService(visitorId, "QA"), "QA");
+  assert.deepEqual(calls[1], [{ _id: visitorId }, { $addToSet: { countryIsos: "QA" } }]);
+});
+
+test("invalid country codes are rejected before database access", async () => {
+  for (const value of [null, "", "JO", "Bahrain", ["BH", "SA"], { countryIso: "BH" }]) {
+    await assert.rejects(recordSiteVisitorService(visitorId, value), { statusCode: 400 });
+    await assert.rejects(getHomeStatsService(value), { statusCode: 400 });
+  }
+});
+
 test("home visitors comes from browser records independently of listing/ad views", async (t) => {
   t.mock.method(SiteVisitor, "countDocuments", async () => 17);
   t.mock.method(VehicleListing, "countDocuments", async () => 2);
@@ -40,5 +83,51 @@ test("home visitors comes from browser records independently of listing/ad views
   assert.deepEqual(await getHomeStatsService(), {
     visitors: 17, activeListings: 2, registeredUsers: 3,
     dealersAndShowrooms: 4, vehiclesSold: 2, gccCountries: 6,
+  });
+});
+
+test("scoped home stats use the selected marketplace while keeping global visitors and GCC coverage", async (t) => {
+  const countries = ["Bahrain", "KSA"];
+  const matchingCountries = (match) => countries.filter((country) =>
+    match["location.country"].$in.some((pattern) => pattern.test(country)),
+  );
+  t.mock.method(VehicleListing, "countDocuments", async (match) => {
+    if (match.status === "PUBLISHED") {
+      assert.deepEqual(match.isSold, { $ne: true });
+      assert.ok(match.$or.some((condition) => condition.expiresAt?.$gt instanceof Date));
+    } else {
+      assert.equal(match.isSold, true);
+    }
+    return matchingCountries(match).length;
+  });
+  t.mock.method(User, "countDocuments", async (match) => {
+    assert.equal(match.isActive, true);
+    assert.deepEqual(match["accountDeletion.isDeleted"], { $ne: true });
+    assert.ok(!Object.hasOwn(match, "currentCountryIso"));
+    return { BH: 2, SA: 3 }[match.countryIso] ?? 0;
+  });
+  t.mock.method(Dealer, "aggregate", async (stages) => {
+    assert.equal(stages[0].$match.status, "APPROVED");
+    assert.equal(stages[0].$match.isPublished, true);
+    assert.equal(stages[1].$lookup.pipeline[0].$match.isAddOn, false);
+    assert.equal(stages[3].$lookup.pipeline[0].$match.isActive, true);
+    assert.deepEqual(stages.at(-1), { $count: "total" });
+    return matchingCountries(stages[0].$match).map((country) => ({ total: country === "Bahrain" ? 5 : 6 }));
+  });
+  t.mock.method(SiteVisitor, "countDocuments", async (match) =>
+    match.countryIsos ? ({ BH: 3, SA: 4 }[match.countryIsos] ?? 0) : 17,
+  );
+
+  assert.deepEqual(await getHomeStatsService(" bh "), {
+    countryIso: "BH", visitors: 17, countryVisitors: 3, activeListings: 1, registeredUsers: 2,
+    dealersAndShowrooms: 5, vehiclesSold: 1, gccCountries: 6,
+  });
+  assert.deepEqual(await getHomeStatsService("SA"), {
+    countryIso: "SA", visitors: 17, countryVisitors: 4, activeListings: 1, registeredUsers: 3,
+    dealersAndShowrooms: 6, vehiclesSold: 1, gccCountries: 6,
+  });
+  assert.deepEqual(await getHomeStatsService("OM"), {
+    countryIso: "OM", visitors: 17, countryVisitors: 0, activeListings: 0, registeredUsers: 0,
+    dealersAndShowrooms: 0, vehiclesSold: 0, gccCountries: 6,
   });
 });

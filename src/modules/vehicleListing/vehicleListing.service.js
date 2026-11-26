@@ -12,6 +12,11 @@ import { validateListingAttributeValues } from "../catalog/listingAttributeMaste
 import User from "../user/user.model.js";
 import Lead from "../leads/lead.model.js";
 import ApiError from "../../utils/ApiError.js";
+import {
+  getPublicDealerEligibilityStages,
+  getPublicVisibleListingMatch,
+  getPublishedDealerMatch,
+} from "../../utils/publicMarketplaceMatch.js";
 import { hasListingCoordinates, resolveListingMapLink } from "./listingMap.js";
 import {
   buildListingSlug,
@@ -307,28 +312,6 @@ const getSelectedCountryFilter = (query = {}) => {
 
   return selectedCountry ? createCountryLocationFilter(selectedCountry) : null;
 };
-
-const getPublicVisibleListingMatch = (now = new Date()) => ({
-  isDeleted: false,
-  status: "PUBLISHED",
-  isActive: true,
-  isBlocked: false,
-  isSold: { $ne: true },
-  $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }],
-});
-
-const getJoinedPublicVisibleListingMatch = (now = new Date()) => ({
-  "listing.isDeleted": false,
-  "listing.status": "PUBLISHED",
-  "listing.isActive": true,
-  "listing.isBlocked": false,
-  "listing.isSold": { $ne: true },
-  $or: [
-    { "listing.expiresAt": null },
-    { "listing.expiresAt": { $exists: false } },
-    { "listing.expiresAt": { $gt: now } },
-  ],
-});
 
 const firstNonEmptyExpression = (...values) =>
   values.reduceRight(
@@ -2166,10 +2149,7 @@ export const searchPublicListingsService = async (query, userId = null, language
   const limit = Number(query.limit) || 12;
   const skip = (page - 1) * limit;
   const resolvedCategoryKey = resolveCategoryKey(query.category);
-   const T = { start: performance.now() };
-  const mark = (k) => { T[k] = performance.now(); };
   const categoryIds = await getCategoryIdsForSearch(query);
-  mark("categoryIds");
   const searchText = getSearchText(query);
 
   const filter = getPublicVisibleListingMatch();
@@ -2274,8 +2254,6 @@ export const searchPublicListingsService = async (query, userId = null, language
       filter.$and = [...(filter.$and || []), { $or: variantOr }];
     }
   }
-
-  mark("brandModelLookups");
 
   const typeValues = [
     ...parseCsv(query.type),
@@ -2654,7 +2632,6 @@ const itemStages = [
   VehicleListing.aggregate([...basePipeline, { $count: "total" }]),
 ]);
 const totalItems = countResult[0]?.total || 0;
-  mark("aggregate");
   // const items = aggregateResult.items || [];
   // const totalItems = aggregateResult.metadata?.[0]?.total || 0;
   items.forEach(decoratePublicListingSeo);
@@ -2664,15 +2641,8 @@ const totalItems = countResult[0]?.total || 0;
     language,
     paths: PUBLIC_LISTING_CARD_TRANSLATION_PATHS,
   });
-  mark("translate");
 
-   console.log("[search-timing]", {
-    categoryIds: +(T.categoryIds - T.start).toFixed(1),
-    brandModel: +(T.brandModelLookups - T.categoryIds).toFixed(1),
-    aggregate: +(T.aggregate - T.brandModelLookups).toFixed(1),
-    translate: +(T.translate - T.aggregate).toFixed(1),
-    total: +(T.translate - T.start).toFixed(1),
-  });
+
 
   return {
     time:`categoryIds: ${(T.categoryIds - T.start).toFixed(1)}ms brandModel: ${(T.brandModelLookups - T.categoryIds).toFixed(1)}ms aggregate: ${(T.aggregate - T.brandModelLookups).toFixed(1)}ms translate: ${(T.translate - T.aggregate).toFixed(1)}ms total: ${(T.translate - T.start).toFixed(1)}ms translate: ${(T.translate - T.aggregate).toFixed(1)}ms total: ${(T.translate - T.start).toFixed(1)}ms`,
@@ -3557,6 +3527,7 @@ const recordListingView = async (listing, viewContext = {}) => {
 
 export const getRecentViewedListingsService = async (userId, query = {}, language = "en") => {
   const limit = Number(query.limit) || 4;
+  const countryFilter = getSelectedCountryFilter(query);
   const userObjectId = toObjectId(userId);
 
   if (!userObjectId) {
@@ -3578,21 +3549,18 @@ export const getRecentViewedListingsService = async (userId, query = {}, languag
       },
     },
     { $sort: { viewedAt: -1 } },
-    { $limit: limit },
+    ...(countryFilter ? [] : [{ $limit: limit }]),
     {
       $lookup: {
         from: "vehiclelistings",
         localField: "_id",
         foreignField: "_id",
         as: "listing",
+        pipeline: [{ $match: { ...getPublicVisibleListingMatch(), ...countryFilter } }],
       },
     },
     { $unwind: "$listing" },
-    {
-      $match: {
-        ...getJoinedPublicVisibleListingMatch(),
-      },
-    },
+    ...(countryFilter ? [{ $limit: limit }] : []),
     {
       $lookup: {
         from: "categories",
@@ -3795,9 +3763,8 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
     },
   };
   const dealerMatch = {
-    status: "APPROVED",
-    isPublished: true,
-    isDeleted: { $ne: true },
+    ...getPublishedDealerMatch(),
+    ...selectedCountryFilter,
   };
 
   if (search) {
@@ -3822,29 +3789,7 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
     {
       $match: dealerMatch,
     },
-    {
-      $lookup: {
-        from: "dealersubscriptions",
-        let: { dealerId: "$_id" },
-        as: "activeDealerSubscriptions",
-        pipeline: [
-          {
-            $match: {
-              $expr: { $eq: ["$dealer", "$$dealerId"] },
-              isAddOn: false,
-              status: "ACTIVE",
-              $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
-            },
-          },
-          { $limit: 1 },
-        ],
-      },
-    },
-    {
-      $match: {
-        "activeDealerSubscriptions.0": { $exists: true },
-      },
-    },
+    ...getPublicDealerEligibilityStages(),
     ...(featuredOnly
       ? [
           {
@@ -3923,19 +3868,6 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
       },
     },
     {
-      $lookup: {
-        from: "users",
-        localField: "user",
-        foreignField: "_id",
-        as: "seller",
-        pipeline: [
-          { $match: { isActive: true } },
-          { $project: { currentCountryIso: 1, countryIso: 1 } },
-        ],
-      },
-    },
-    { $unwind: "$seller" },
-    {
       $project: {
         _id: 0,
         id: { $toString: "$_id" },
@@ -3984,7 +3916,6 @@ export const getFeaturedDealersService = async (query = {}, language = "en") => 
         memberSince: "$createdAt",
       },
     },
-    { $match: { name: { $ne: "" } } },
     { $sort: { listingsCount: -1, totalViews: -1, memberSince: -1, id: -1 } },
   ];
 

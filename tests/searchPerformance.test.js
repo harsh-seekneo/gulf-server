@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import mongoose from "mongoose";
+import { recentViewedListingsQuerySchema } from "../src/modules/vehicleListing/vehicleListing.validation.js";
+import * as publicMarketplaceMatch from "../src/utils/publicMarketplaceMatch.js";
 import { buildListingSlug, buildSellerPath, buildSellerSlug, extractObjectIdFromSlug } from "../src/utils/seoSlug.js";
 
 // Exercise the real service with isolated database/translation boundaries,
@@ -22,6 +25,7 @@ test("dealer cards regenerate old paths using the same country and seller ID as 
     { expectedCountry: "" },
   ];
   const service = vm.runInNewContext(`${source}\ngetFeaturedDealersService;`, {
+    ...publicMarketplaceMatch,
     LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER: "USER" },
     Dealer: { aggregate: async () => [{ items: cases.map(({ expectedCountry, ...countries }) => ({
       ...countries, sellerId, name, location, canonicalPath: legacyPath, sellerPath: legacyPath,
@@ -41,6 +45,57 @@ test("dealer cards regenerate old paths using the same country and seller ID as 
   }
 });
 
+test("dealer directory and featured dealers filter by business country before pagination", async () => {
+  let pipeline;
+  const service = vm.runInNewContext(`${source}\ngetFeaturedDealersService;`, {
+    ...publicMarketplaceMatch,
+    LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER: "USER" },
+    Dealer: { aggregate: async (stages) => {
+      pipeline = stages;
+      return [];
+    } },
+    translateDocuments: async () => {},
+  });
+
+  for (const featuredOnly of [false, true]) {
+    await service({ country: "Bahrain", featuredOnly, q: "Motors" });
+    const match = pipeline[0].$match;
+    const countries = match["location.country"].$in;
+    assert.ok(countries.some((pattern) => pattern.test("Bahrain")));
+    assert.ok(countries.some((pattern) => pattern.test("BH")));
+    assert.ok(!countries.some((pattern) => pattern.test("Saudi Arabia")));
+    assert.ok(match.$or.some((filter) => filter["business.name"]?.$regex === "Motors"));
+    assert.ok(pipeline.at(-1).$facet.total);
+  }
+});
+
+test("recently viewed listings match the selected country and visibility before applying the limit", async () => {
+  let pipeline;
+  const service = vm.runInNewContext(`${source}\ngetRecentViewedListingsService;`, {
+    ...publicMarketplaceMatch,
+    mongoose,
+    LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER: "USER" },
+    VehicleListing: {},
+    ViewLog: { aggregate: async (stages) => {
+      pipeline = stages;
+      return [];
+    } },
+    translateDocuments: async () => {},
+  });
+  const { error, value: query } = recentViewedListingsQuerySchema.validate({ country: " sa ", limit: 12 });
+  assert.equal(error, undefined);
+  await service("507f1f77bcf86cd799439011", query);
+
+  const lookupIndex = pipeline.findIndex((stage) => stage.$lookup?.as === "listing");
+  const limitIndex = pipeline.findIndex((stage) => stage.$limit);
+  assert.ok(lookupIndex > 0 && limitIndex > lookupIndex);
+  assert.equal(pipeline[limitIndex].$limit, 12);
+  const match = pipeline[lookupIndex].$lookup.pipeline[0].$match;
+  assert.equal(match.status, "PUBLISHED");
+  assert.ok(match["location.country"].$in.some((pattern) => pattern.test("Saudi Arabia")));
+  assert.ok(!match["location.country"].$in.some((pattern) => pattern.test("Bahrain")));
+});
+
 async function captureSearch(t, query = {}, userId = null) {
   let pipeline;
   class ObjectId {
@@ -49,6 +104,7 @@ async function captureSearch(t, query = {}, userId = null) {
     toString() { return this.value; }
   }
   const searchPublicListingsService = vm.runInNewContext(`${source}\nsearchPublicListingsService;`, {
+    ...publicMarketplaceMatch,
     mongoose: { Types: { ObjectId } },
     LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER: "USER" },
     Category: { find: () => ({ select: () => ({ lean: async () => [] }) }) },
@@ -161,6 +217,7 @@ async function captureSellerProfile(query = {}) {
     rating: { average: 4.5, count: 5 },
   };
   const service = vm.runInNewContext(`${source}\ngetPublicSellerProfileService;`, {
+    ...publicMarketplaceMatch,
     mongoose: { Types: { ObjectId: class {
       constructor(value) { this.value = value; }
       static isValid(value) { return /^[a-f0-9]{24}$/i.test(value); }

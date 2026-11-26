@@ -466,6 +466,7 @@ export const publicListingSearchQuerySchema = Joi.object({
 
 export const recentViewedListingsQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(12).default(4),
+  country: Joi.string().trim().max(120).allow(""),
   lang: Joi.string().valid("en", "ar").optional(),
 });
 

@@ -7,6 +7,7 @@ import {
   CompleteMultipartUploadCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
+  GetObjectCommand,
   CopyObjectCommand,
   PutObjectCommand,
   UploadPartCommand,
@@ -213,6 +214,45 @@ export const buildStoragePublicUrl = (key) => {
   }
 
   return `${getPublicBaseUrl()}/${String(key).replace(/^\/+/, "")}`;
+};
+
+export const getStorageKeyFromPublicUrl = (url) => {
+  if (typeof url !== "string" || !url) return null;
+  const baseUrl = getPublicBaseUrl();
+  if (!url.startsWith(`${baseUrl}/`)) return null;
+
+  try {
+    return decodeURIComponent(new URL(url).pathname.slice(new URL(baseUrl).pathname.replace(/\/$/, "").length + 1));
+  } catch {
+    return null;
+  }
+};
+
+export const readStorageObject = async (key) => {
+  requireS3Config();
+  const response = await createS3Client().send(new GetObjectCommand({
+    Bucket: getBucketName(),
+    Key: key,
+  }));
+
+  if (!response.Body) {
+    throw ApiError(404, "Stored image was not found");
+  }
+
+  return Buffer.from(await response.Body.transformToByteArray());
+};
+
+export const writeStorageWebp = async ({ key, body }) => {
+  requireS3Config();
+  await createS3Client().send(new PutObjectCommand({
+    Bucket: getBucketName(),
+    Key: key,
+    Body: body,
+    ContentType: "image/webp",
+    CacheControl: "public, max-age=31536000, immutable",
+  }));
+
+  return { key, url: buildStoragePublicUrl(key) };
 };
 
 export const createMultipartUpload = async ({

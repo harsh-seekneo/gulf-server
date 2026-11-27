@@ -37,6 +37,10 @@ import {
   buildStoragePublicUrl,
   getDirectPutUploadUrl,
 } from "../../utils/storage.service.js";
+import {
+  optimizeListingImageBestEffort,
+  optimizeListingImagesBestEffort,
+} from "./vehicleImageOptimization.service.js";
 
 const COUNTRY_CURRENCY_MAP = {
   Bahrain: "BHD",
@@ -1459,9 +1463,9 @@ export const createListingByAdminService = async (adminId, payload) => {
   );
   const mediaPayload = payload.media || {};
   const media = {
-    featuredImage: normalizeDirectMediaItem(mediaPayload.featuredImage),
-    images: normalizeDirectMediaList(mediaPayload.images),
-    secondaryImages: normalizeDirectMediaList(mediaPayload.secondaryImages),
+    featuredImage: await optimizeListingImageBestEffort(normalizeDirectMediaItem(mediaPayload.featuredImage)),
+    images: await optimizeListingImagesBestEffort(normalizeDirectMediaList(mediaPayload.images)),
+    secondaryImages: await optimizeListingImagesBestEffort(normalizeDirectMediaList(mediaPayload.secondaryImages)),
     video: normalizeDirectMediaItem(mediaPayload.video),
     brochure: normalizeDirectMediaItem(mediaPayload.brochure),
   };

@@ -70,9 +70,10 @@ export const getPublicListingById = asyncHandler(async (req, res) => {
     userId: req.auth?.userId,
     accountType: req.auth?.accountType,
     ip: req.ip,
+    canViewContacts: Boolean(req.user || req.admin),
   }, resolveLanguage(req));
 
-  return ApiResponse(res, 200, protectPublicContacts(listing, Boolean(req.user || req.admin)), "Listing fetched successfully");
+  return ApiResponse(res, 200, listing, "Listing fetched successfully");
 });
 
 export const getPublicListingMap = asyncHandler(async (req, res) => {

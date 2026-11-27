@@ -20,10 +20,10 @@ export const getSitemapUrlsService = async () => {
   const publicListingMatch = getPublicVisibleListingMatch(now);
   const [listings, dealers, hasPlatformListings] = await Promise.all([
     VehicleListing.find(publicListingMatch)
-      .select("_id vehicleInfo location updatedAt publishedAt createdAt")
+      .select("_id vehicleInfo location contentModifiedAt publishedAt createdAt")
       .populate("vehicleInfo.brand", "name")
       .populate("vehicleInfo.catalogModel", "name")
-      .sort({ publishedAt: -1, updatedAt: -1 })
+      .sort({ publishedAt: -1, contentModifiedAt: -1, _id: -1 })
       .lean(),
     Dealer.find({
       status: "APPROVED",
@@ -48,7 +48,8 @@ export const getSitemapUrlsService = async () => {
   const listingUrls = listings
     .map((listing) => ({
       path: buildListingPath(listing),
-      lastModified: toSitemapDate(listing.updatedAt, listing.publishedAt, listing.createdAt),
+      // Older listings have no content edit history. Use their recorded publication date.
+      lastModified: toSitemapDate(listing.contentModifiedAt, listing.publishedAt, listing.createdAt),
       changeFrequency: "daily",
       priority: 0.8,
       type: "listing",

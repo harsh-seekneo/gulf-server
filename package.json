@@ -46,6 +46,8 @@
     "assets:ads-fallbacks:dry": "node src/scripts/uploadAdvertisementFallbackBanners.js",
     "assets:ads-fallbacks:prepare": "node src/scripts/uploadAdvertisementFallbackBanners.js --apply",
     "assets:ads-fallbacks:upload": "node src/scripts/uploadAdvertisementFallbackBanners.js --apply --upload-s3",
+    "images:vehicle:optimize:dry": "node src/scripts/optimizeVehicleListingImages.js",
+    "images:vehicle:optimize": "node src/scripts/optimizeVehicleListingImages.js --apply",
     "backfill:category-form-types": "node src/scripts/auditCategoryFormTypes.js --apply",
     "seed:master-data": "npm run seed:subscriptions && npm run seed:catalog && npm run seed:dealer-profile-masters && npm run seed:admin",
     "seed:admin:dry": "node src/scripts/seedAdmin.js --dry-run",

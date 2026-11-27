@@ -59,7 +59,8 @@ for (const category of ["cars", "bikes", "trucks", "heavy-equipment", "boats", "
     const before = structuredClone(listing);
     await withListing(t, listing, async (writes) => {
       const result = await updateListingPriceService("listing", { userId: "owner" }, { price: 250.125 });
-      assert.deepEqual(writes[0].update, { $set: { "pricing.price": 250.125 } });
+      assert.deepEqual(writes[0].update.$set, { "pricing.price": 250.125 });
+      assert.ok(writes[0].update.$max.contentModifiedAt instanceof Date);
       assert.equal(writes[0].filter.owner, "owner");
       assert.equal(writes[0].filter.status, "PUBLISHED");
       before.pricing.price = 250.125;
@@ -113,9 +114,12 @@ test("draft, pending, rejected, expired and deleted listings are rejected", asyn
 
 test("rental changes preserve unspecified rates and keep the public primary price in sync", async (t) => {
   const listing = fixture({ listingType: "RENT", pricing: { price: 10, currency: "AED", isNegotiable: true, rentalPrices: { daily: 10, weekly: 60, monthly: 200 } } });
-  await withListing(t, listing, async () => {
+  await withListing(t, listing, async (writes) => {
     await updateListingPriceService("listing", { userId: "owner" }, { rentalPrices: { daily: null, weekly: 80 } });
+    assert.ok(writes[0].update.$max.contentModifiedAt instanceof Date);
     assert.deepEqual(listing.pricing, { price: 80, currency: "AED", isNegotiable: true, rentalPrices: { daily: null, weekly: 80, monthly: 200 } });
+    await updateListingPriceService("listing", { userId: "owner" }, { rentalPrices: { weekly: 80 } });
+    assert.equal(writes[1].update.$max, undefined);
   });
 });
 

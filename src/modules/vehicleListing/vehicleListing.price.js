@@ -38,11 +38,18 @@ export const updateListingPriceService = async (listingId, actor, payload) => {
     updates["pricing.price"] = value.price;
   }
 
+  const priceChanged = Object.entries(updates).some(([path, value]) => {
+    const current = path === "pricing.price"
+      ? listing.pricing?.price
+      : listing.pricing?.rentalPrices?.[path.split(".").at(-1)];
+    return (current ?? null) !== value;
+  });
+
   // Keep the ownership and publication checks in the write as well.
   const updated = await VehicleListing.findOneAndUpdate(
     { ...filter, status: "PUBLISHED", listingType: listing.listingType, "pricing.price": listing.pricing?.price,
       ...Object.fromEntries(periods.map((period) => [`pricing.rentalPrices.${period}`, listing.pricing?.rentalPrices?.[period] ?? null])) },
-    { $set: updates },
+    { $set: updates, ...(priceChanged ? { $max: { contentModifiedAt: new Date() } } : {}) },
     { new: true, runValidators: true },
   );
   if (!updated) throw ApiError(409, "Listing changed. Refresh and try again");

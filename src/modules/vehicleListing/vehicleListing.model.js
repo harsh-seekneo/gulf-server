@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { isDeepStrictEqual } from "node:util";
 
 const { Schema, model } = mongoose;
 
@@ -9,10 +10,20 @@ export const LISTING_SOURCES = Object.freeze({
   ADMIN: "ADMIN",
 });
 
+const imageVariantSchema = new Schema(
+  {
+    width: { type: Number, min: 1, max: 8192, required: true },
+    url: { type: String, required: true },
+    key: { type: String, required: true },
+  },
+  { _id: false },
+);
+
 const imageSchema = new Schema(
   {
     url: { type: String, default: null },
     key: { type: String, default: null },
+    variants: { type: [imageVariantSchema], default: [] },
   },
   { _id: false },
 );
@@ -48,7 +59,7 @@ const vehicleInfoSchema = new Schema(
     registrationExpiry: { type: Date, default: null },
     registrationCountry: { type: String, trim: true, default: null },
     description: { type: String, trim: true, default: null },
-    images360: { type: [{ url: String, key: String }], default: [] },
+    images360: { type: [imageSchema], default: [] },
     companyName: { type: String, trim: true, default: null },
     sellerName: { type: String, trim: true, default: null },
     hasLoanOption: { type: Boolean, default: false },
@@ -526,6 +537,7 @@ const vehicleListingSchema = new Schema(
     // Step 10/11
     submittedAt: { type: Date, default: null },
     publishedAt: { type: Date, default: null },
+    contentModifiedAt: { type: Date },
     expiresAt: { type: Date, default: null },
     rejectionReason: { type: String, default: null },
     rejectionReasonCategory: {
@@ -566,6 +578,59 @@ const vehicleListingSchema = new Schema(
     timestamps: true,
   },
 );
+
+const listingContentPaths = [
+  "category", "listingType", "condition", "vehicleInfo", "specs", "features",
+  "media", "location", "pricing",
+];
+
+const snapshotListingContent = (listing) => {
+  const content = Object.fromEntries(listingContentPaths.map((path) => {
+    const value = listing.get(path);
+    return [path, value?.toObject ? value.toObject({ depopulate: true }) : value];
+  }));
+  if (listing.populated("category")) content.category = listing.populated("category");
+  if (content.vehicleInfo) {
+    const { mobileNumber, whatsappNumber, contactEmail, whatsappAvailable, status, ...vehicleInfo } = content.vehicleInfo;
+    vehicleInfo.images360 = vehicleInfo.images360?.map(({ url, key }) => ({ url, key }));
+    content.vehicleInfo = vehicleInfo;
+  }
+  if (content.media) {
+    const stripImageVariants = (image) => {
+      if (!image) return image;
+      const { variants, ...sourceImage } = image;
+      return sourceImage;
+    };
+    content.media = {
+      ...content.media,
+      featuredImage: stripImageVariants(content.media.featuredImage),
+      images: content.media.images?.map(stripImageVariants),
+      secondaryImages: content.media.secondaryImages?.map(stripImageVariants),
+    };
+  }
+  if (content.location) {
+    const { showPhoneNumber, showWhatsappNumber, ...location } = content.location;
+    content.location = location;
+  }
+  return content;
+};
+
+vehicleListingSchema.post("init", function (listing) {
+  listing.$locals.savedListingContent = snapshotListingContent(listing);
+});
+
+vehicleListingSchema.pre("save", function () {
+  if (!this.isNew && !this.isModified(listingContentPaths)) return;
+
+  // Wizard saves can replace a whole section even when its persisted values match.
+  if (!isDeepStrictEqual(snapshotListingContent(this), this.$locals.savedListingContent)) {
+    this.contentModifiedAt = new Date();
+  }
+});
+
+vehicleListingSchema.post("save", function (listing) {
+  listing.$locals.savedListingContent = snapshotListingContent(listing);
+});
 
 vehicleListingSchema.index({ owner: 1, status: 1 });
 vehicleListingSchema.index({ owner: 1, listingSource: 1, status: 1 });

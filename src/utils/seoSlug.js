@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { stripListingContactText } from "./publicContactPrivacy.js";
 
 const OBJECT_ID_PATTERN = /([a-f0-9]{24})$/i;
 
@@ -44,7 +45,8 @@ export const buildListingSlug = (listing = {}) => {
   const year = listing.year || info.manufacturingYear;
   const country = listing.country || listing.location?.country || listing.location;
   const plateNumber = info.plateNumber ? `vip number ${info.plateNumber}` : "";
-  const base = title || compactJoin(year, brand, model, plateNumber, country);
+  const base = stripListingContactText(title, info.plateNumber || listing.plateNumber)
+    || compactJoin(year, brand, model, plateNumber, country);
 
   return `${slugify(base, "vehicle-listing")}-${id}`;
 };

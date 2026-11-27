@@ -19,6 +19,11 @@ import {
 } from "../../utils/publicMarketplaceMatch.js";
 import { hasListingCoordinates, resolveListingMapLink } from "./listingMap.js";
 import {
+  LISTING_CONTACT_FIELDS,
+  omitListingContactFields,
+  stripListingContactText,
+} from "../../utils/publicContactPrivacy.js";
+import {
   buildListingSlug,
   buildSellerSlug,
   extractObjectIdFromSlug,
@@ -52,6 +57,10 @@ import {
   getDirectPutUploadUrl,
   getMultipartPartUploadUrl,
 } from "../../utils/storage.service.js";
+import {
+  optimizeListingImageBestEffort,
+  optimizeListingImagesBestEffort,
+} from "./vehicleImageOptimization.service.js";
 
 const COUNTRY_CURRENCY_MAP = {
   Bahrain: "BHD",
@@ -589,6 +598,13 @@ const publicListingCardProject = {
   dealer: publicSellerNameExpression,
   image: {
     $ifNull: ["$media.featuredImage.url", { $first: "$media.images.url" }],
+  },
+  imageVariants: {
+    $cond: [
+      { $ne: [{ $ifNull: ["$media.featuredImage.url", null] }, null] },
+      { $ifNull: ["$media.featuredImage.variants", []] },
+      { $first: "$media.images.variants" },
+    ],
   },
   views: { $ifNull: ["$viewCount", 0] },
   viewCount: { $ifNull: ["$viewCount", 0] },
@@ -1496,7 +1512,10 @@ export const mapPublicListing = (listing) => {
   const brandName = vehicleInfo.brand?.name || "";
   const modelName = vehicleInfo.catalogModel?.name || "";
   const title = vehicleInfo.title || [brandName, modelName].filter(Boolean).join(" ") || "Listing";
-  const featuredImage = listing.media?.featuredImage?.url || listing.media?.images?.[0]?.url || null;
+  const featuredMedia = listing.media?.featuredImage?.url
+    ? listing.media.featuredImage
+    : listing.media?.images?.[0] || null;
+  const featuredImage = featuredMedia?.url || null;
   const expiresAt = listing.expiresAt ? new Date(listing.expiresAt) : null;
   const isExpired =
     listing.status === "EXPIRED" ||
@@ -1587,6 +1606,7 @@ export const mapPublicListing = (listing) => {
     sellerId: isDirectAdminListing ? "gulfincart" : owner._id ? String(owner._id) : null,
     dealer: sellerDisplayName,
     image: featuredImage,
+    imageVariants: featuredMedia?.variants || [],
     views: listing.viewCount || 0,
     viewCount: listing.viewCount || 0,
     isSaved: Boolean(listing.isSaved),
@@ -2660,6 +2680,7 @@ const totalItems = countResult[0]?.total || 0;
 
 export const getPublicListingByIdService = async (listingId, viewContext = {}, language = "en") => {
   const userId = viewContext?.userId || null;
+  const canViewContacts = viewContext.canViewContacts === true;
   const [listing] = await VehicleListing.aggregate([
     {
       $match: {
@@ -2667,6 +2688,7 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}, l
         ...getPublicVisibleListingMatch(),
       },
     },
+    { $unset: ["savedDraftInputs", ...(!canViewContacts ? LISTING_CONTACT_FIELDS : [])] },
     {
       $lookup: {
         from: "categories",
@@ -2707,7 +2729,13 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}, l
         as: "ownerDetails",
         pipeline: [
           { $match: { $expr: { $eq: ["$_id", "$$ownerId"] }, isActive: true } },
-          { $project: { fullName: 1, email: 1, phone: 1, accountType: 1, dealerProfile: 1 } },
+          {
+            $project: {
+              fullName: 1, accountType: 1,
+              "dealerProfile.businessName": 1, "dealerProfile.legalName": 1, "dealerProfile.dealer": 1,
+              ...(canViewContacts ? { email: 1, phone: 1 } : {}),
+            },
+          },
         ],
       },
     },
@@ -2737,6 +2765,7 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}, l
     listing.viewCount = Number(listing.viewCount || 0) + 1;
   }
 
+  sanitizeListingCopy(listing);
   decoratePublicListingSeo(listing);
 
   await translateDocument({
@@ -2746,8 +2775,26 @@ export const getPublicListingByIdService = async (listingId, viewContext = {}, l
     paths: PUBLIC_LISTING_DETAIL_TRANSLATION_PATHS,
   });
 
-  return listing;
+  // The cache may contain the original, unredacted text from older requests.
+  delete listing.translations;
+  sanitizeListingCopy(listing);
+  return canViewContacts ? listing : omitListingContactFields(listing);
 };
+
+function sanitizeListingCopy(listing) {
+  for (const path of [
+    ...PUBLIC_LISTING_DETAIL_TRANSLATION_PATHS,
+    "vehicleInfo.sellerName", "vehicleInfo.brandOther", "vehicleInfo.catalogModelOther",
+    "owner.fullName", "owner.dealerProfile.businessName", "owner.dealerProfile.legalName",
+    "ownerDetails.fullName", "ownerDetails.dealerProfile.businessName", "ownerDetails.dealerProfile.legalName",
+  ]) {
+    const parts = path.split(".");
+    const key = parts.pop();
+    const section = parts.reduce((value, part) => value?.[part], listing);
+    const plateNumber = path === "vehicleInfo.title" ? listing.vehicleInfo?.plateNumber : undefined;
+    if (typeof section?.[key] === "string") section[key] = stripListingContactText(section[key], plateNumber);
+  }
+}
 
 export const getPublicListingMapService = async (listingId) => {
   const listing = await VehicleListing.findOne({
@@ -3634,6 +3681,13 @@ export const getRecentViewedListingsService = async (userId, query = {}, languag
           $ifNull: [
             "$listing.media.featuredImage.url",
             { $first: "$listing.media.images.url" },
+          ],
+        },
+        imageVariants: {
+          $cond: [
+            { $ne: [{ $ifNull: ["$listing.media.featuredImage.url", null] }, null] },
+            { $ifNull: ["$listing.media.featuredImage.variants", []] },
+            { $first: "$listing.media.images.variants" },
           ],
         },
         location: {
@@ -5205,8 +5259,12 @@ export const completeListingImageDirectUploadService = async (
   };
   // Completing an already-uploaded batch after a lost response must not append
   // the same S3 keys again or consume gallery capacity twice.
-  const uploadedImages = newImagesOnly(images, remainingExistingImages);
-  const uploadedSecondaryImages = newImagesOnly(secondaryImages, listing.media.secondaryImages || []);
+  const uploadedImages = await optimizeListingImagesBestEffort(
+    newImagesOnly(images, remainingExistingImages)
+  );
+  const uploadedSecondaryImages = await optimizeListingImagesBestEffort(
+    newImagesOnly(secondaryImages, listing.media.secondaryImages || [])
+  );
   const totalImagesAfterSave = remainingExistingImages.length + uploadedImages.length;
 
   enforceGalleryLimit({
@@ -5223,7 +5281,13 @@ export const completeListingImageDirectUploadService = async (
   });
 
   if (featuredImage) {
-    listing.media.featuredImage = normalizeDirectImage(featuredImage, listingId);
+    const normalizedFeatured = normalizeDirectImage(featuredImage, listingId);
+    const existingFeaturedKey = listing.media.featuredImage?.key;
+    const uploadedFeatured = [...uploadedImages, ...uploadedSecondaryImages]
+      .find((image) => image.key === normalizedFeatured.key);
+    listing.media.featuredImage = existingFeaturedKey === normalizedFeatured.key
+      ? listing.media.featuredImage
+      : uploadedFeatured || await optimizeListingImageBestEffort(normalizedFeatured);
   }
 
   listing.media.images = [...remainingExistingImages, ...uploadedImages];

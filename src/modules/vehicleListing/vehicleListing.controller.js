@@ -179,7 +179,7 @@ export const renewDealerExpiredListing = asyncHandler(async (req, res) => {
     res,
     200,
     listing,
-    "Listing sent for renewal review"
+    "Listing renewed for the current cycle"
   );
 });
 

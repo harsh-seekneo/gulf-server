@@ -25,25 +25,70 @@ const createCase = ({ business = true, max = 3, used = 0, pending = 0, dealerApp
     async save({ session: received }) { assert.equal(received, session); events.push("quota saved"); },
   };
   const cycleEnd = new Date(Date.now() + (cycleExpired ? -1 : 1) * 86400000);
-  const dealer = { _id: "dealer", user: "user", subscription: "dealer-plan" };
+  const dealer = { _id: "dealer", user: "user", subscription: "dealer-plan", business: { businessSubscriptionRef: "quota" } };
   const context = {
     mongoose: { startSession: async () => session },
     ApiError: (status, message) => Object.assign(Error(message), { status }),
     LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER_BULK: "USER_BULK" },
     USER_SUBSCRIPTION_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS" },
     VehicleListing: {
-      findOne: (query) => ({ session: async () => listing.status === query.status ? listing : null }),
+      findOne: (query) => ({ session: async () =>
+        listing.status === query.status && listing.owner === query.owner &&
+        (!query.listingSource || listing.listingSource === query.listingSource) ? listing : null }),
+      findById: () => {
+        const query = { populate: () => query, then: (resolve) => resolve(listing) };
+        return query;
+      },
       find: () => ({ session: async () => [listing] }),
       countDocuments: () => ({ session: async () => pending }),
     },
     UserSubscription: { findById: () => ({ session: async () => subscription }), findOne: () => ({ session: async () => subscription }) },
-    Dealer: { findOne: () => ({ select: async () => business && dealerApproved ? dealer : null, session: async () => business && dealerApproved ? dealer : null }) },
+    Dealer: { findOne: () => {
+      const getDealer = async () => business && dealerApproved ? dealer : null;
+      const query = { select: () => query, session: getDealer, then: (resolve) => getDealer().then(resolve) };
+      return query;
+    } },
     DealerSubscription: { findOne: () => ({ session: async () => ({ _id: "dealer-plan", status: "ACTIVE", cycleEndDate: cycleEnd }) }) },
     getDealerSubscriptionCycleEndDate: () => cycleEnd,
   };
-  const { submit, submitBulk } = vm.runInNewContext(`${source}\n({ submit: submitSingleBulkListingService, submitBulk: submitBulkSessionService });`, context);
-  return { submit: () => submit("listing", "user"), submitBulk: () => submitBulk("user", "quota"), listing, subscription, events, cycleEnd };
+  const { submit, submitBulk, renew } = vm.runInNewContext(`${source}\n({
+    submit: submitSingleBulkListingService,
+    submitBulk: submitBulkSessionService,
+    renew: renewDealerExpiredListingService,
+  });`, context);
+  return { submit: () => submit("listing", "user"), submitBulk: () => submitBulk("user", "quota"),
+    renew: () => renew("listing", "user"), listing, subscription, events, cycleEnd };
 };
+
+test("expired dealer listing renewal publishes immediately and consumes the last cycle slot once", async () => {
+  const c = createCase({ max: 3, used: 2 });
+  c.listing.status = "EXPIRED";
+  c.listing.isActive = false;
+
+  const renewed = await c.renew();
+  assert.equal(renewed.status, "PUBLISHED");
+  assert.equal(renewed.isActive, true);
+  assert.equal(renewed.expiresAt, c.cycleEnd);
+  assert.ok(renewed.publishedAt);
+  assert.equal(c.subscription.listingsUsed, 3);
+  assert.equal(c.subscription.status, "EXHAUSTED");
+  assert.deepEqual(c.events, ["start", "quota saved", "listing saved", "commit", "end"]);
+
+  await assert.rejects(c.renew(), /Expired dealer listing not found/);
+  assert.equal(c.subscription.listingsUsed, 3);
+});
+
+for (const [options, message] of [
+  [{ used: 2, pending: 1 }, /no remaining listing quota/],
+  [{ cycleExpired: true }, /cycle has ended/],
+  [{ saveError: true }, /write failed/],
+]) test(`dealer renewal aborts when it cannot publish: ${JSON.stringify(options)}`, async () => {
+  const c = createCase(options);
+  c.listing.status = "EXPIRED";
+  await assert.rejects(c.renew(), message);
+  assert.ok(c.events.includes("abort"));
+  assert.ok(!c.events.includes("commit"));
+});
 
 test("dealer business submission publishes with the same cycle expiry and consumes one slot", async () => {
   const c = createCase();
@@ -157,6 +202,7 @@ test("retrying media completion does not duplicate images and existing gallery l
     ApiError: (status, message) => Object.assign(Error(message), { status }),
     VehicleListing: { findOne: async () => doc },
     buildStoragePublicUrl: (key) => `https://example.test/${key}`,
+    optimizeListingImagesBestEffort: async (images) => images,
   });
   const payload = { images: [image("a"), image("b")], secondaryImages: [image("inside")] };
   await complete("listing", "user", payload);

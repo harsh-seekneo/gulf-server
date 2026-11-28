@@ -5923,99 +5923,102 @@ export const resubmitListingService = async (listingId, userId) => {
 };
 
 export const renewDealerExpiredListingService = async (listingId, userId) => {
-  const listing = await VehicleListing.findOne({
-    _id: listingId,
-    owner: userId,
-    isDeleted: false,
-    listingSource: LISTING_SOURCES.DEALER_BUSINESS,
-    status: "EXPIRED",
-  });
+  const session = await mongoose.startSession();
 
-  if (!listing) {
-    throw ApiError(404, "Expired dealer listing not found");
+  try {
+    session.startTransaction();
+    const listing = await VehicleListing.findOne({
+      _id: listingId,
+      owner: userId,
+      isDeleted: false,
+      listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+      status: "EXPIRED",
+    }).session(session);
+
+    if (!listing) {
+      throw ApiError(404, "Expired dealer listing not found");
+    }
+
+    const dealer = await Dealer.findOne({
+      user: userId,
+      status: "APPROVED",
+      isDeleted: { $ne: true },
+    }).select("_id subscription business.businessSubscriptionRef").session(session);
+
+    if (!dealer?.subscription || !dealer?.business?.businessSubscriptionRef) {
+      throw ApiError(400, "Active dealer package is required to renew this listing");
+    }
+
+    const dealerSubscription = await DealerSubscription.findOne({
+      _id: dealer.subscription,
+      dealer: dealer._id,
+      status: "ACTIVE",
+      $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
+    }).session(session);
+
+    if (!dealerSubscription) {
+      throw ApiError(400, "Dealer package is not active");
+    }
+
+    const cycleEndDate = getDealerSubscriptionCycleEndDate(dealerSubscription);
+
+    const now = new Date();
+    if (!cycleEndDate || cycleEndDate <= now) {
+      throw ApiError(400, "Current dealer package cycle has ended");
+    }
+
+    const subscription = await UserSubscription.findOne({
+      _id: dealer.business.businessSubscriptionRef,
+      user: userId,
+      dealer: dealer._id,
+      dealerSubscription: dealerSubscription._id,
+      subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
+      category: "BULK_LISTING",
+      status: "ACTIVE",
+    }).session(session);
+
+    if (!subscription) {
+      throw ApiError(400, "Dealer listing quota is not active");
+    }
+
+    const maxListings = subscription.activeListingCountSnapshot;
+    const pendingCount = await VehicleListing.countDocuments({
+      owner: userId,
+      dealer: dealer._id,
+      dealerSubscriptionUsed: dealerSubscription._id,
+      listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+      status: "PENDING_REVIEW",
+      isDeleted: false,
+    }).session(session);
+
+    const hasQuota =
+      maxListings === null ||
+      maxListings === undefined ||
+      subscription.listingsUsed + pendingCount < maxListings;
+
+    if (!hasQuota) {
+      throw ApiError(403, "Your current dealer cycle has no remaining listing quota");
+    }
+
+    listing.dealer = dealer._id;
+    listing.subscriptionUsed = subscription._id;
+    listing.dealerSubscriptionUsed = dealerSubscription._id;
+    listing.isActive = true;
+    listing.submittedAt = now;
+    listing.currentStep = 11;
+    await publishDealerBusinessListing(listing, subscription, cycleEndDate, now, session);
+    syncListingPromotions(listing);
+
+    await listing.save({ session });
+    await session.commitTransaction();
+  } catch (error) {
+    await session.abortTransaction();
+    throw error;
+  } finally {
+    await session.endSession();
   }
 
-  const dealer = await Dealer.findOne({
-    user: userId,
-    status: "APPROVED",
-    isDeleted: { $ne: true },
-  }).select("_id subscription business.businessSubscriptionRef");
-
-  if (!dealer?.subscription || !dealer?.business?.businessSubscriptionRef) {
-    throw ApiError(400, "Active dealer package is required to renew this listing");
-  }
-
-  const dealerSubscription = await DealerSubscription.findOne({
-    _id: dealer.subscription,
-    dealer: dealer._id,
-    status: "ACTIVE",
-    $or: [{ endDate: null }, { endDate: { $gt: new Date() } }],
-  });
-
-  if (!dealerSubscription) {
-    throw ApiError(400, "Dealer package is not active");
-  }
-
-  const cycleEndDate = getDealerSubscriptionCycleEndDate(dealerSubscription);
-
-  if (!cycleEndDate || cycleEndDate <= new Date()) {
-    throw ApiError(400, "Current dealer package cycle has ended");
-  }
-
-  const subscription = await UserSubscription.findOne({
-    _id: dealer.business.businessSubscriptionRef,
-    user: userId,
-    dealer: dealer._id,
-    dealerSubscription: dealerSubscription._id,
-    subscriptionSource: USER_SUBSCRIPTION_SOURCES.DEALER_BUSINESS,
-    category: "BULK_LISTING",
-    status: "ACTIVE",
-  });
-
-  if (!subscription) {
-    throw ApiError(400, "Dealer listing quota is not active");
-  }
-
-  const maxListings = subscription.activeListingCountSnapshot;
-  const pendingCount = await VehicleListing.countDocuments({
-    owner: userId,
-    dealer: dealer._id,
-    dealerSubscriptionUsed: dealerSubscription._id,
-    listingSource: LISTING_SOURCES.DEALER_BUSINESS,
-    status: "PENDING_REVIEW",
-    isDeleted: false,
-  });
-
-  const hasQuota =
-    maxListings === null ||
-    maxListings === undefined ||
-    subscription.listingsUsed + pendingCount < maxListings;
-
-  if (!hasQuota) {
-    throw ApiError(403, "Your current dealer cycle has no remaining listing quota");
-  }
-
-  listing.dealer = dealer._id;
-  listing.subscriptionUsed = subscription._id;
-  listing.dealerSubscriptionUsed = dealerSubscription._id;
-  listing.expiresAt = cycleEndDate;
-  listing.status = "PENDING_REVIEW";
-  listing.isActive = true;
-  listing.submittedAt = new Date();
-  listing.currentStep = 11;
-  listing.rejectionReason = null;
-  listing.rejectionReasonCategory = null;
-  listing.resubmissionPaymentRequired = false;
-  syncListingPromotions(listing);
-
-  await listing.save();
-
-  await notifySafely(
-    () => sendListingSubmittedNotification({ listingId: listing._id }),
-    "notification:listings:dealer-cycle-renewed"
-  );
-
-  return VehicleListing.findById(listing._id)
+  return VehicleListing.findById(listingId)
     .populate("category", "name parentCategory categoryImage vehicleFormType")
     .populate("vehicleInfo.brand", "name brandLogo")
     .populate("vehicleInfo.catalogModel", "name")
@@ -6186,6 +6189,11 @@ const publishDealerBusinessDraft = async (listing, userId, subscription, session
     throw ApiError(400, "Your dealer package cycle is no longer active");
   }
 
+  await publishDealerBusinessListing(listing, subscription, cycleEnd, now, session);
+  return true;
+};
+
+const publishDealerBusinessListing = async (listing, subscription, cycleEnd, now, session) => {
   // Same activation, usage and expiry rules as admin approval. Both writes are
   // in the submission transaction, including concurrent attempts at the last slot.
   const durationDays = getListingDurationDaysFromSnapshot(listing);
@@ -6206,7 +6214,6 @@ const publishDealerBusinessDraft = async (listing, userId, subscription, session
   listing.rejectionReason = null;
   listing.rejectionReasonCategory = null;
   listing.resubmissionPaymentRequired = false;
-  return true;
 };
 
 const getBulkBumpAddOnUsage = async ({ userId, subscription, subscriptionId, listingSource }) => {

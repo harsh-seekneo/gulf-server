@@ -153,7 +153,11 @@ export const apiLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 1200,
   keyPrefix: "api",
-  skip: isPublicReadRequest,
+  // User sign-in has its own limiter in the auth router.
+  skip: (req) =>
+    isPublicReadRequest(req) ||
+    (req.method === "POST" &&
+      /^\/api\/v1\/auth\/user\/login\/?$/i.test(getRequestPath(req))),
 });
 
 export const publicReadLimiter = createRateLimiter({
@@ -168,6 +172,13 @@ export const authLimiter = createRateLimiter({
   max: 20,
   keyPrefix: "auth",
   message: "Too many authentication attempts. Please try again later.",
+});
+
+export const userLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyPrefix: "user-login",
+  message: "Too many sign-in attempts. Please try again later.",
 });
 
 export const otpLimiter = createRateLimiter({

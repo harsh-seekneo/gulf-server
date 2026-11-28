@@ -43,6 +43,7 @@ import {
   authLimiter,
   otpLimiter,
   requireAllowedOrigin,
+  userLoginLimiter,
 } from "../../middlewares/security.middleware.js";
 
 import { authenticateAdmin } from "../../middlewares/authAdmin.middleware.js";
@@ -88,7 +89,7 @@ router.post(
 
 router.post(
   "/user/login",
-  authLimiter,
+  userLoginLimiter,
   validateRequest(loginUserSchema),
   loginUser
 );

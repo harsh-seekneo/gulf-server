@@ -14,6 +14,7 @@ import {
   searchPublicListingsService,
   comparePublicListingsService,
   getPublicSellerProfileService,
+  recordPublicDealerProfileViewService,
   ratePublicDealerService,
   getFeaturedDealersService,
   getHomeCategoryTypeCountsService,
@@ -145,6 +146,17 @@ export const getPublicSellerProfile = asyncHandler(async (req, res) => {
   });
 
   return ApiResponse(res, 200, protectPublicContacts(result, Boolean(req.user || req.admin)), "Seller profile fetched successfully");
+});
+
+export const recordPublicDealerProfileView = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const result = await recordPublicDealerProfileViewService(req.validated.params.sellerId, {
+    userId: req.auth?.userId,
+    accountType: req.auth?.accountType,
+    ip: req.ip,
+  });
+
+  return ApiResponse(res, 200, result);
 });
 
 export const ratePublicDealer = asyncHandler(async (req, res) => {

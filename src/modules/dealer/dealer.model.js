@@ -46,6 +46,17 @@ const dealerSchema = new mongoose.Schema(
   },
     },
 
+    profileVisitCount: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    recentProfileVisitors: {
+      type: [{ _id: false, key: String, viewedAt: Date }],
+      default: undefined,
+      select: false,
+    },
+
     // Dealer onboarding status
     status: {
       type: String,

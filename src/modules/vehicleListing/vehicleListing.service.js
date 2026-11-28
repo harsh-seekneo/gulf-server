@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 
 import UserSubscription, {
@@ -2986,6 +2987,77 @@ const mapDealerHours = (hours = {}) =>
     };
   });
 
+const getDealerProfileViews = (dealer) => {
+  const seed = createHash("sha256").update(String(dealer._id)).digest().readUInt32BE();
+  return 100 + (seed % 101) + (dealer.profileVisitCount ?? 0);
+};
+
+export const recordPublicDealerProfileViewService = async (sellerId, viewContext) => {
+  const ownerId = toObjectId(extractObjectIdFromSlug(sellerId));
+  const dealerMatch = { user: ownerId, ...getPublishedDealerMatch() };
+  const [owner, dealer] = ownerId
+    ? await Promise.all([
+        User.exists({ _id: ownerId, isActive: true }),
+        Dealer.findOne(dealerMatch)
+          .sort({ updatedAt: -1, createdAt: -1 })
+          .select("_id profileVisitCount")
+          .lean(),
+      ])
+    : [];
+
+  if (!owner || !dealer) {
+    throw ApiError(404, "Dealer profile not found");
+  }
+
+  const userId = toObjectId(viewContext.userId);
+  const visitor = userId ? `user:${userId}` : getVisitorKey(viewContext);
+  if (viewContext.accountType === "ADMIN" || sameObjectId(userId, ownerId) || !visitor) {
+    return { totalViews: getDealerProfileViews(dealer) };
+  }
+
+  const key = createHash("sha256").update(visitor).digest("hex");
+  const viewedAt = new Date();
+  const cutoff = new Date(viewedAt.getTime() - VIEW_DEDUPE_WINDOW_MS);
+  const profileMatch = { _id: dealer._id, ...dealerMatch };
+
+  // The duplicate check and increment run in a single update, even for simultaneous visits.
+  const updatedDealer = await Dealer.findOneAndUpdate(
+    {
+      ...profileMatch,
+      recentProfileVisitors: { $not: { $elemMatch: { key, viewedAt: { $gte: cutoff } } } },
+    },
+    [
+      {
+        $set: {
+          profileVisitCount: { $add: [{ $ifNull: ["$profileVisitCount", 0] }, 1] },
+          recentProfileVisitors: {
+            $concatArrays: [
+              {
+                $filter: {
+                  input: { $ifNull: ["$recentProfileVisitors", []] },
+                  as: "visitor",
+                  cond: { $gte: ["$$visitor.viewedAt", cutoff] },
+                },
+              },
+              [{ key, viewedAt }],
+            ],
+          },
+        },
+      },
+    ],
+    { returnDocument: "after", timestamps: false, updatePipeline: true },
+  ).select("_id profileVisitCount").lean();
+
+  const currentDealer = updatedDealer || await Dealer.findOne(profileMatch)
+    .select("_id profileVisitCount")
+    .lean();
+  if (!currentDealer) {
+    throw ApiError(404, "Dealer profile not found");
+  }
+
+  return { totalViews: getDealerProfileViews(currentDealer) };
+};
+
 export const getPublicSellerProfileService = async ({
   sellerId,
   query = {},
@@ -3034,10 +3106,8 @@ export const getPublicSellerProfileService = async ({
   if (!isPlatformSeller && !seller) {
     publicDealer = await Dealer.findOne({
       _id: sellerObjectId,
-      status: "APPROVED",
-      isPublished: true,
-      isDeleted: { $ne: true },
-    }).lean();
+      ...getPublishedDealerMatch(),
+    }).select("+profileVisitCount").lean();
 
     if (publicDealer?.user) {
       sellerObjectId = publicDealer.user;
@@ -3059,11 +3129,10 @@ export const getPublicSellerProfileService = async ({
   publicDealer = publicDealer || (!isPlatformSeller
     ? await Dealer.findOne({
         user: sellerObjectId,
-        status: "APPROVED",
-        isPublished: true,
-        isDeleted: { $ne: true },
+        ...getPublishedDealerMatch(),
       })
         .sort({ updatedAt: -1, createdAt: -1 })
+        .select("+profileVisitCount")
         .lean()
     : null);
 
@@ -3200,7 +3269,7 @@ export const getPublicSellerProfileService = async ({
       $group: {
         _id: "$category",
         totalListings: { $sum: 1 },
-        totalViews: { $sum: "$viewCount" },
+        ...(isPlatformSeller ? { totalViews: { $sum: "$viewCount" } } : {}),
       },
     },
     ...categoryLookupStages("$_id", { parentCategory: 1 }),
@@ -3208,7 +3277,7 @@ export const getPublicSellerProfileService = async ({
       $group: {
         _id: null,
         totalListings: { $sum: "$totalListings" },
-        totalViews: { $sum: "$totalViews" },
+        ...(isPlatformSeller ? { totalViews: { $sum: "$totalViews" } } : {}),
         vehicleListings: {
           $sum: { $cond: [{ $eq: ["$categoryDetails.parentCategory", "VEHICLE"] }, "$totalListings", 0] },
         },
@@ -3339,7 +3408,7 @@ export const getPublicSellerProfileService = async ({
     seller: responseSeller,
     stats: {
       totalListings: statsResult.totalListings || 0,
-      totalViews: statsResult.totalViews || 0,
+      totalViews: publicDealer ? getDealerProfileViews(publicDealer) : statsResult.totalViews || 0,
       vehicleListings: statsResult.vehicleListings || 0,
       equipmentListings: statsResult.equipmentListings || 0,
     },

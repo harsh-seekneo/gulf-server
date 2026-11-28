@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import mongoose from "mongoose";
@@ -212,7 +213,7 @@ async function captureSellerProfile(query = {}) {
     image: "https://example.test/camry.webp",
     isSaved: true,
   };
-  const stats = { totalListings: 55, totalViews: 202, vehicleListings: 44, equipmentListings: 8 };
+  const stats = { totalListings: 55, vehicleListings: 44, equipmentListings: 8 };
   const seller = { _id: sellerId, fullName: "Dealer owner", accountType: "DEALER" };
   const dealer = {
     _id: "6ae1a33377ce4799f37c74e1",
@@ -225,6 +226,7 @@ async function captureSellerProfile(query = {}) {
   };
   const service = vm.runInNewContext(`${source}\ngetPublicSellerProfileService;`, {
     ...publicMarketplaceMatch,
+    createHash,
     mongoose: { Types: { ObjectId: class {
       constructor(value) { this.value = value; }
       static isValid(value) { return /^[a-f0-9]{24}$/i.test(value); }
@@ -234,7 +236,7 @@ async function captureSellerProfile(query = {}) {
     buildSellerSlug,
     extractObjectIdFromSlug,
     User: { findOne: () => ({ select: () => ({ lean: async () => seller }) }) },
-    Dealer: { findOne: () => ({ sort: () => ({ lean: async () => dealer }) }) },
+    Dealer: { findOne: () => ({ sort: () => ({ select: () => ({ lean: async () => dealer }) }) }) },
     DealerSubscription: { findOne: () => ({ populate: () => ({ sort: () => ({
       lean: async () => ({
         planNameSnapshot: "Premium",
@@ -271,7 +273,10 @@ test("public seller profile paginates before card joins and classifies stats by 
   assert.deepEqual(stats.flatMap(({ $lookup }) => $lookup ? [$lookup.from] : []), ["categories"]);
   assert.equal(stats[3].$unwind.preserveNullAndEmptyArrays, true);
   assert.equal(stats.at(-1).$group.totalListings.$sum, "$totalListings");
-  assert.deepEqual(result.stats, { totalListings: 55, totalViews: 202, vehicleListings: 44, equipmentListings: 8 });
+  assert.equal(stats[1].$group.totalViews, undefined);
+  const { totalViews, ...listingStats } = result.stats;
+  assert.ok(totalViews >= 100 && totalViews <= 200);
+  assert.deepEqual(listingStats, { totalListings: 55, vehicleListings: 44, equipmentListings: 8 });
   assert.deepEqual(result.pagination, {
     page: 2, limit: 10, totalItems: 13, totalPages: 2, hasNextPage: false, hasPreviousPage: true,
   });
@@ -295,4 +300,63 @@ test("seller filters join only the fields needed for matching before the exact c
     assert.deepEqual(listings.at(-1).$facet.metadata, [{ $count: "total" }]);
     assert.equal(listings.at(-1).$facet.items.filter((stage) => stage.$lookup?.from === "savedvehicles").length, 1);
   }
+});
+
+test("dealer profile views start with a stable baseline and count each eligible visitor once per hour", async () => {
+  const sellerId = "6ae1a33377ce4799f37c74e0";
+  const dealer = { _id: "6ae1a33377ce4799f37c74e1" };
+  let activeOwner = true;
+  let recentVisitors = [];
+  const dealerQuery = (read) => ({
+    sort: () => dealerQuery(read),
+    select: () => ({ lean: async () => read() }),
+  });
+  const trackView = vm.runInNewContext(`${source}\nrecordPublicDealerProfileViewService;`, {
+    ...publicMarketplaceMatch,
+    createHash,
+    mongoose,
+    extractObjectIdFromSlug,
+    LISTING_SOURCES: { DEALER_BUSINESS: "DEALER_BUSINESS", USER: "USER" },
+    ApiError: (status, message) => Object.assign(new Error(message), { status }),
+    User: { exists: async () => activeOwner },
+    Dealer: {
+      findOne: () => dealerQuery(() => ({ ...dealer })),
+      findOneAndUpdate: (match, [update], options) => dealerQuery(() => {
+        assert.equal(match._id, dealer._id);
+        assert.equal(match.status, "APPROVED");
+        assert.equal(match.isPublished, true);
+        assert.equal(options.timestamps, false);
+        const { key, viewedAt: { $gte: cutoff } } = match.recentProfileVisitors.$not.$elemMatch;
+        if (recentVisitors.some((view) => view.key === key && view.viewedAt >= cutoff)) return null;
+
+        const { profileVisitCount, recentProfileVisitors } = update.$set;
+        const [[visitCountField, initialCount], increment] = [
+          profileVisitCount.$add[0].$ifNull,
+          profileVisitCount.$add[1],
+        ];
+        assert.equal(visitCountField, "$profileVisitCount");
+        assert.equal(recentProfileVisitors.$concatArrays[0].$filter.cond.$gte[1], cutoff);
+        recentVisitors = recentVisitors
+          .filter(({ viewedAt }) => viewedAt >= cutoff)
+          .concat(recentProfileVisitors.$concatArrays[1]);
+        dealer.profileVisitCount = (dealer.profileVisitCount ?? initialCount) + increment;
+        return { ...dealer };
+      }),
+    },
+  });
+
+  const owner = { userId: sellerId };
+  const guest = { ip: "192.0.2.1" };
+  const { totalViews: baseline } = await trackView(sellerId, owner);
+  assert.ok(baseline >= 100 && baseline <= 200);
+  assert.equal((await trackView(sellerId, { ...guest, accountType: "ADMIN" })).totalViews, baseline);
+  assert.equal((await trackView(sellerId, {})).totalViews, baseline);
+  const simultaneous = await Promise.all([trackView(sellerId, guest), trackView(sellerId, guest)]);
+  assert.deepEqual(simultaneous.map(({ totalViews }) => totalViews), [baseline + 1, baseline + 1]);
+  assert.equal((await trackView(sellerId, { userId: "507f1f77bcf86cd799439011" })).totalViews, baseline + 2);
+  for (const visit of recentVisitors) visit.viewedAt = new Date(Date.now() - 61 * 60 * 1000);
+  assert.equal((await trackView(sellerId, guest)).totalViews, baseline + 3);
+  assert.equal(recentVisitors.length, 1);
+  activeOwner = false;
+  await assert.rejects(trackView(sellerId, guest), { status: 404 });
 });

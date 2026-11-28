@@ -50,6 +50,7 @@ import {
   searchPublicListings,
   comparePublicListings,
   getPublicSellerProfile,
+  recordPublicDealerProfileView,
   ratePublicDealer,
   getFeaturedDealers,
   getHomeCategoryTypeCounts,
@@ -125,6 +126,14 @@ router.get(
   validateRequest(sellerIdParamSchema, "params"),
   validateRequest(publicSellerListingsQuerySchema, "query"),
   getPublicSellerProfile
+);
+
+router.post(
+  "/sellers/:sellerId/views",
+  optionalAuthenticateUser,
+  optionalAuthenticateAdmin,
+  validateRequest(sellerIdParamSchema, "params"),
+  recordPublicDealerProfileView
 );
 
 router.post(

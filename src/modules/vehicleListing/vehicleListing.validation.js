@@ -393,6 +393,7 @@ export const listQuerySchema = Joi.object({
     "ADMIN"
   ),
   activeOnly: Joi.boolean().truthy("true").falsy("false").default(false),
+  excludeExpired: Joi.boolean().default(false),
   sellerType: Joi.string().valid("all", "individual", "dealer").default("all"),
   search: Joi.string().trim().allow(""),
 });

@@ -4177,6 +4177,31 @@ export const getMyListingsService = async (userId, query) => {
     matchStage.isActive = true;
   }
 
+  if (query.excludeExpired) {
+    const tomorrow = new Date();
+    tomorrow.setHours(24, 0, 0, 0);
+
+    // Older listings may only store their duration and publication date.
+    const legacyListings = await VehicleListing.find({
+      ...matchStage,
+      status: "PUBLISHED",
+      expiresAt: null,
+      publishedAt: { $ne: null },
+      "planLimitsSnapshot.listingDurationSnapshot": { $ne: null },
+    })
+      .select("_id status publishedAt planLimitsSnapshot.listingDurationSnapshot")
+      .lean();
+    const expiredLegacyIds = legacyListings
+      .filter((listing) => getListingDaysMeta(listing).daysLabel === "Expired")
+      .map((listing) => listing._id);
+
+    matchStage.$or = [
+      { status: { $ne: "PUBLISHED" } },
+      { expiresAt: { $gte: tomorrow } },
+      { expiresAt: null, _id: { $nin: expiredLegacyIds } },
+    ];
+  }
+
   const lookupStages = [
     {
       $lookup: {
@@ -4235,7 +4260,7 @@ export const getMyListingsService = async (userId, query) => {
     {
       $facet: {
         items: [
-          { $sort: { updatedAt: -1 } },
+          { $sort: { updatedAt: -1, _id: -1 } },
           { $skip: skip },
           { $limit: limit },
           {

@@ -49,7 +49,13 @@ const vehicleInfoSchema = new Schema(
     mileage: { type: Number, default: null },
     exteriorColor: { type: String, trim: true, default: null },
     interiorColor: { type: String, trim: true, default: null },
-    vinNumber: { type: String, trim: true, uppercase: true, default: null },
+    vinNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+      set: (value) => typeof value === "string" && value.trim() === "" ? null : value,
+    },
     status: {
       type: String,
       enum: ["draft", "pending", "active", "rejected"],
@@ -620,6 +626,11 @@ vehicleListingSchema.post("init", function (listing) {
 });
 
 vehicleListingSchema.pre("save", function () {
+  const vinNumber = this.vehicleInfo?.vinNumber;
+  if (typeof vinNumber === "string" && vinNumber.trim() === "") {
+    this.vehicleInfo.vinNumber = null;
+  }
+
   if (!this.isNew && !this.isModified(listingContentPaths)) return;
 
   // Wizard saves can replace a whole section even when its persisted values match.

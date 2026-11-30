@@ -345,7 +345,9 @@ export const validateListingAttributeValues = async ({
     : null;
 
   for (const attribute of attributes) {
-    if (DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(attribute.key))) {
+    const key = normalizeAttributeKey(attribute.key);
+    // VIN is optional free text validated by the vehicle listing request schema.
+    if (DISABLED_CREATE_ATTRIBUTE_KEYS.has(key) || (section === "vehicleInfo" && key === "vinnumber")) {
       continue;
     }
 

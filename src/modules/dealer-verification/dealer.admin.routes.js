@@ -28,6 +28,11 @@ router.get(
   adminController.getStats
 );
 router.get(
+  "/subscription-reminders",
+  validateRequest(dealerStatsQuerySchema, "query"),
+  adminController.getSubscriptionReminders
+);
+router.get(
   "/",
   validateRequest(dealerListQuerySchema, "query"),
   adminController.getAll

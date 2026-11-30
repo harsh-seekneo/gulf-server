@@ -27,6 +27,7 @@ import {
 } from "../notifications/notification.service.js";
 import {
   addOfferDays,
+  getDealerSubscriptionCycleEndDate,
   getOfferDays,
   initializeDealerSubscriptionCycle,
 } from "../dealerSubscription/dealerSubscription.utils.js";
@@ -436,6 +437,76 @@ export const getStats = async (query = {}) => {
     rejected
   };
 
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export const getSubscriptionReminders = async ({ country } = {}, now = new Date()) => {
+  const windowEnd = new Date(now.getTime() + 3 * DAY_MS);
+  const upcoming = { $gt: now, $lte: windowEnd };
+  const subscriptions = await DealerSubscription.find({
+    status: "ACTIVE",
+    isAddOn: { $ne: true },
+    endDate: { $gt: now },
+    $or: [
+      { endDate: upcoming },
+      { cycleEndDate: upcoming },
+      // Legacy plans can have a calculable cycle end without a stored date.
+      { cycleEndDate: null, startDate: { $ne: null, $lte: windowEnd } },
+    ],
+  })
+    .select("dealer planNameSnapshot startDate endDate cycleEndDate cycleNumber")
+    .lean();
+
+  const deadlines = new Map();
+  for (const subscription of subscriptions) {
+    const cycleEnd = getDealerSubscriptionCycleEndDate(subscription);
+    const isCycleEnd = cycleEnd > now && cycleEnd < subscription.endDate;
+    const dueAt = isCycleEnd ? cycleEnd : subscription.endDate;
+    if (dueAt > windowEnd) continue;
+
+    deadlines.set(String(subscription._id), {
+      ownerId: String(subscription.dealer),
+      planName: subscription.planNameSnapshot,
+      kind: isCycleEnd ? "CYCLE_END" : "PLAN_EXPIRY",
+      dueAt,
+      daysLeft: Math.ceil((dueAt - now) / DAY_MS),
+    });
+  }
+  if (!deadlines.size) return [];
+
+  const ownerIds = new Set([...deadlines.values()].map(({ ownerId }) => ownerId));
+  const dealers = await Dealer.find({
+    ...(await getAdminCountryUserFilter(country)),
+    _id: { $in: [...ownerIds] },
+    isDeleted: { $ne: true },
+    status: { $ne: "DELETED" },
+    subscription: { $in: [...deadlines.keys()] },
+  })
+    .select("appId business.name business.email user subscription")
+    .populate({
+      path: "user",
+      select: "fullName email",
+      match: { "accountDeletion.isDeleted": { $ne: true } },
+    })
+    .lean();
+
+  const reminders = [];
+  for (const dealer of dealers) {
+    const { ownerId, ...deadline } = deadlines.get(String(dealer.subscription));
+    if (ownerId !== String(dealer._id) || !dealer.user) continue;
+
+    reminders.push({
+      dealerId: dealer._id,
+      dealerCode: dealer.appId || String(dealer._id),
+      dealerName: dealer.business?.name,
+      personName: dealer.user.fullName,
+      email: dealer.user.email || dealer.business?.email,
+      ...deadline,
+    });
+  }
+
+  return reminders.sort((a, b) => a.dueAt - b.dueAt || a.dealerCode.localeCompare(b.dealerCode));
 };
 
 

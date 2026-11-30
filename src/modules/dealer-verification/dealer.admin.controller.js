@@ -20,6 +20,11 @@ export const getStats = asyncHandler(async (req, res) => {
 
 });
 
+export const getSubscriptionReminders = asyncHandler(async (req, res) => {
+  const reminders = await dealerService.getSubscriptionReminders(req.validated.query);
+  return ApiResponse(res, 200, reminders, "Subscription reminders fetched");
+});
+
 
 /*
 |--------------------------------------------------------------------------

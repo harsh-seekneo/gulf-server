@@ -40,13 +40,13 @@ const deliverOtp = async (session) => {
     session.provider = "messagecentral";
   } else {
     otp = String(crypto.randomInt(100000, 1000000));
+    console.log("OTP:", otp);
     // A local OTP is an explicit development opt-in, never a production fallback.
     const local = process.env.NODE_ENV !== "production" && process.env.REGISTRATION_OTP_TEST_MODE === "true";
     if (!local) await sendTransactionalSms({ destinationPhoneNumber: `${session.countryCode}${session.phone}`, messageContent: `Your GulfInCart registration OTP is ${otp}. It expires in 5 minutes.` });
     session.otpHash = hash(otp);
     session.verificationId = null;
     session.provider = local ? "local" : "sms";
-    console.log(otp);
   }
   session.otpExpiresAt = new Date(Math.min(after(300).getTime(), session.expiresAt.getTime()));
   await session.save();

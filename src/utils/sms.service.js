@@ -342,6 +342,7 @@ export const sendMessageCentralOtp = async ({
     throw ApiError(400, "Phone number is required");
   }
 
+  console.log("OTP yha bn rha hai");
   const authToken = await getMessageCentralAuthToken(normalizedCountryCode);
   const response = await requestMessageCentral({
     path: "/verification/v3/send",

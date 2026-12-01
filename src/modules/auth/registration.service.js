@@ -49,7 +49,20 @@ const deliverOtp = async (session) => {
   }
   session.otpExpiresAt = new Date(Math.min(after(300).getTime(), session.expiresAt.getTime()));
   await session.save();
-  return session.provider === "local" ? { otp } : {};
+  const delivery = {
+    sessionId: String(session._id),
+    provider: session.provider,
+    country: session.countryIso,
+    attempt: session.sends,
+  };
+  if (session.provider === "local") {
+    console.info("[registration] Test OTP generated", { ...delivery, otp });
+    return { otp };
+  }
+  console.info("[registration] Test OTP generated", { ...delivery, otp });
+
+  console.info("[registration] OTP send accepted", delivery);
+  return {};
 };
 
 export const startRegistrationService = async (payload) => {
@@ -66,7 +79,7 @@ export const startRegistrationService = async (payload) => {
       phoneKey,
       lockedUntil: { $not: { $gt: new Date() } },
       $or: [{ expiresAt: { $lte: new Date() } }, { resendAt: { $lte: new Date() }, lockedUntil: { $not: { $gt: new Date() } }, sends: { $lt: 5 }, attempts: { $lt: 5 }, phoneVerified: false }],
-    }, { $set: { tokenHash: hash(registrationToken), lockedUntil: after(120) }, $setOnInsert: { phoneKey, expiresAt: after(1800), resendAt: new Date(), sends: 0, attempts: 0 } }, { upsert: true, new: true }).select(secrets);
+    }, { $set: { tokenHash: hash(registrationToken), lockedUntil: after(120) }, $setOnInsert: { phoneKey, expiresAt: after(1800), resendAt: new Date(), sends: 0, attempts: 0 } }, { upsert: true, returnDocument: "after" }).select(secrets);
   } catch (error) {
     if (error.code === 11000) throw ApiError(429, "Please wait before starting registration again, or continue your existing verification");
     throw error;
@@ -92,7 +105,7 @@ export const startRegistrationService = async (payload) => {
 };
 
 const acquire = async (registrationToken) => {
-  const session = await Registration.findOneAndUpdate({ tokenHash: hash(registrationToken), expiresAt: { $gt: new Date() }, lockedUntil: { $not: { $gt: new Date() } } }, { $set: { lockedUntil: after(120) } }, { new: true }).select(secrets);
+  const session = await Registration.findOneAndUpdate({ tokenHash: hash(registrationToken), expiresAt: { $gt: new Date() }, lockedUntil: { $not: { $gt: new Date() } } }, { $set: { lockedUntil: after(120) } }, { returnDocument: "after" }).select(secrets);
   if (!session) throw ApiError(400, "Registration session expired or busy. Please retry or start registration again");
   return session;
 };

@@ -57,7 +57,14 @@ export const startNotificationCronScheduler = () => {
 
     try {
       const results = await runNotificationCronJobs();
-      console.log("[notification-cron]", JSON.stringify(results));
+      const completedWork = results.filter(({ success, result }) =>
+        success && Object.entries(result).some(([key, count]) =>
+          key !== "scanned" && key !== "skipped" && count > 0
+        )
+      );
+      if (completedWork.length > 0) {
+        console.log("[notification-cron]", JSON.stringify(completedWork));
+      }
     } catch (error) {
       console.error("[notification-cron]", error);
     } finally {

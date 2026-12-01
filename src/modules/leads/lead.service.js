@@ -468,7 +468,7 @@ export const createLeadService = async (buyer, listingId, payload) => {
         $set: leadPayload,
       },
       {
-        new: true,
+        returnDocument: "after",
         upsert: true,
         setDefaultsOnInsert: true,
       },
@@ -486,7 +486,7 @@ export const createLeadService = async (buyer, listingId, payload) => {
       {
         $set: leadPayload,
       },
-      { new: true },
+      { returnDocument: "after" },
     );
 
     if (!lead) {

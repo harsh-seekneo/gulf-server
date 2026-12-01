@@ -118,9 +118,32 @@ export const updateCompanyAddress = asyncHandler(async (req, res) => {
   return ApiResponse(res, 200, result, "Company address updated successfully");
 });
 
+const runRegistrationRequest = async (operation, service, payload) => {
+  try {
+    return await service(payload);
+  } catch (error) {
+    const statusCode = error?.statusCode || 500;
+    const details = {
+      operation,
+      statusCode,
+      errorName: error?.name,
+      errorCode: error?.code,
+      // Only include messages explicitly created for API responses.
+      ...(error?.success === false ? { reason: error.message } : {}),
+    };
+
+    if (statusCode >= 500) {
+      console.error("[registration] Request failed", details);
+    } else {
+      console.warn("[registration] Request rejected", details);
+    }
+    throw error;
+  }
+};
+
 export const registerUser = asyncHandler(async (req, res) => {
   const payload = req.validated?.body || req.body;
-  const result = await registerUserService(payload);
+  const result = await runRegistrationRequest("send-otp", registerUserService, payload);
 
   res.clearCookie("userRefreshToken", {
     httpOnly: true,
@@ -263,11 +286,11 @@ export const updatePassword = asyncHandler(async (req, res) => {
 });
 
 export const resendRegistrationOtp = asyncHandler(async (req, res) => {
-  const result = await resendRegistrationOtpService(req.validated?.body || req.body);
+  const result = await runRegistrationRequest("resend-otp", resendRegistrationOtpService, req.validated?.body || req.body);
   return ApiResponse(res, 200, result, "Phone verification OTP sent successfully");
 });
 export const completeRegistration = asyncHandler(async (req, res) => {
-  const result = await completeRegistrationService(req.validated?.body || req.body);
+  const result = await runRegistrationRequest("verify-otp-and-complete-signup", completeRegistrationService, req.validated?.body || req.body);
   return ApiResponse(res, 200, result, result.emailSent === false
     ? "Phone verified. Please resend the verification email to finish signing up."
     : "Phone verified. Please check your email to finish signing up.");

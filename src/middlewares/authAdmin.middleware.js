@@ -60,9 +60,11 @@ export const authenticateAdmin = asyncHandler(async (req, res, next) => {
 
     next();
   } catch (error) {
-    console.error(
-      error.stack || "[authAdmin.middleware.js] Unknown authentication error"
-    );
+    if (error.statusCode !== 401 && error.statusCode !== 403) {
+      console.error(
+        error.stack || "[authAdmin.middleware.js] Unknown authentication error"
+      );
+    }
 
     next(error);
   }
@@ -121,9 +123,11 @@ export const authorizeAdminRoles = (...allowedRoles) => {
 
       next();
     } catch (error) {
-      console.error(
-        error.stack || "[authAdmin.middleware.js] Unknown authorization error"
-      );
+      if (error.statusCode !== 401 && error.statusCode !== 403) {
+        console.error(
+          error.stack || "[authAdmin.middleware.js] Unknown authorization error"
+        );
+      }
 
       next(error);
     }

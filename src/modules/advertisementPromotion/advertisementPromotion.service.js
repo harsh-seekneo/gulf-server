@@ -237,7 +237,7 @@ export const seedAdvertisementPromotionDefaults = async ({
     const saved = await AdvertisementPromotionBundle.findOneAndUpdate(
       { code: bundle.code, countryIso: normalizedCountryIso },
       { $setOnInsert: bundle },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
+      { returnDocument: "after", upsert: true, setDefaultsOnInsert: true },
     );
     bundles.push(saved);
   }
@@ -245,7 +245,7 @@ export const seedAdvertisementPromotionDefaults = async ({
   const launchOffer = await AdvertisementLaunchOffer.findOneAndUpdate(
     { countryIso: normalizedCountryIso },
     { $setOnInsert: offerPayload },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
+    { returnDocument: "after", upsert: true, setDefaultsOnInsert: true },
   );
 
   return {
@@ -305,7 +305,7 @@ export const syncAdvertisementPromotionBundleDefaults = async ({
       await AdvertisementPromotionBundle.findOneAndUpdate(
         { code: payload.code, countryIso: normalizedCountryIso },
         { $set: payload },
-        { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+        { returnDocument: "after", upsert: true, runValidators: true, setDefaultsOnInsert: true },
       );
     }
   }
@@ -432,7 +432,7 @@ export const updateAdvertisementLaunchOfferService = async ({
       },
     },
     {
-      new: true,
+      returnDocument: "after",
       upsert: true,
       runValidators: true,
       setDefaultsOnInsert: true,

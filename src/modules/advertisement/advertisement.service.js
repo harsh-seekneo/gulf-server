@@ -2360,7 +2360,7 @@ export const incrementAdvertisementViewService = async (advertisementId) => {
       $inc: { viewCount: 1 },
     },
     {
-      new: true,
+      returnDocument: "after",
     },
   ).lean();
 
@@ -2450,7 +2450,7 @@ export const incrementAdvertisementClickService = async ({
       },
     },
     {
-      new: true,
+      returnDocument: "after",
     },
   ).lean();
 

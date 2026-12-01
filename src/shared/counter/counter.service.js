@@ -32,7 +32,7 @@ export const getNextSequence = async (
       },
     },
     {
-      new: true,
+      returnDocument: "after",
       upsert: true,
       setDefaultsOnInsert: true,
     }
@@ -86,7 +86,7 @@ export const ensureSequenceAtLeast = async (
       },
     },
     {
-      new: true,
+      returnDocument: "after",
       upsert: true,
       setDefaultsOnInsert: true,
     }
@@ -168,7 +168,7 @@ export const setCounterSequence = async (
       },
     },
     {
-      new: true,
+      returnDocument: "after",
       upsert: true,
       setDefaultsOnInsert: true,
     }

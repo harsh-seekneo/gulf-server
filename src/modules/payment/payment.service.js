@@ -239,7 +239,7 @@ const claimPaymentIntentForFinalization = async ({
       // requests from running the business side effects at the same time.
       $set: { status: PAYMENT_STATUSES.INITIATED },
     },
-    { new: true, session },
+    { returnDocument: "after", session },
   );
 
   if (claimedIntent) {
@@ -974,9 +974,6 @@ const finalizeAdvertisementPayment = async ({ paymentIntent, charge }) => {
 
     if (FAILED_TAP_STATUSES.has(charge.status)) {
       const failureReason = getTapFailureReason(charge);
-      console.log("=========================================================================");
-      console.log(charge);
-      console.log("=========================================================================");
       logTapFailure({
         context: "advertisement",
         charge,

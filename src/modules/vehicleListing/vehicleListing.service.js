@@ -3567,7 +3567,7 @@ export const saveDealerDraftInputsService = async (listingId, userId, inputs) =>
   const listing = await VehicleListing.findOneAndUpdate({
     _id: listingId, owner: userId, status: "DRAFT", isDeleted: false,
     listingSource: LISTING_SOURCES.DEALER_BUSINESS,
-  }, { $set: { savedDraftInputs: inputs } }, { new: true, runValidators: true }).select("_id status");
+  }, { $set: { savedDraftInputs: inputs } }, { returnDocument: "after", runValidators: true }).select("_id status");
   if (!listing) throw ApiError(404, "Dealer draft listing not found");
   return { _id: listing._id, status: listing.status };
 };

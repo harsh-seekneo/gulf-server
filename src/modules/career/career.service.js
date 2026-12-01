@@ -78,7 +78,7 @@ export const getDeletedPositions = async () => {
 };
 
 export const softDeletePosition = async (id) => {
-  return CareerPosition.findByIdAndUpdate(id, { isDeleted: true }, { new: true });
+  return CareerPosition.findByIdAndUpdate(id, { isDeleted: true }, { returnDocument: "after" });
 };
 
 export const getStats = async () => {
@@ -167,12 +167,12 @@ export const getDeletedApplications = async () => {
 };
 
 export const softDeleteApplication = async (id) => {
-  return CareerApplication.findByIdAndUpdate(id, { isDeleted: true }, { new: true });
+  return CareerApplication.findByIdAndUpdate(id, { isDeleted: true }, { returnDocument: "after" });
 };
 
 export const updatePosition = async (id, data) => {
   return CareerPosition.findByIdAndUpdate(id, data, {
-    new: true,
+    returnDocument: "after",
     runValidators: true,
   });
 };

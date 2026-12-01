@@ -196,7 +196,7 @@ export const registerNotificationToken = async ({
         revokedAt: permission === "denied" ? now : null,
       },
     },
-    { new: true, upsert: true, setDefaultsOnInsert: true }
+    { returnDocument: "after", upsert: true, setDefaultsOnInsert: true }
   );
 
   await NotificationToken.updateMany(
@@ -1430,7 +1430,7 @@ export const markNotificationAsRead = async ({ userId, notificationId }) => {
         readAt: new Date(),
       },
     },
-    { new: true }
+    { returnDocument: "after" }
   );
 
   if (!notification) {

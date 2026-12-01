@@ -250,7 +250,9 @@ export const loginAdminService = async ({ email, password }) => {
       refreshToken,
     };
   } catch (error) {
-    console.error(error.stack || "[auth.service.js] Unknown login error");
+    if (error.statusCode !== 401 && error.statusCode !== 403) {
+      console.error(error.stack || "[auth.service.js] Unknown login error");
+    }
     throw error;
   }
 };
@@ -295,7 +297,9 @@ export const refreshAdminTokenService = async (refreshToken) => {
       },
     };
   } catch (error) {
-    console.error(error.stack || "[auth.service.js] Unknown refresh error");
+    if (error.statusCode !== 401 && error.statusCode !== 403) {
+      console.error(error.stack || "[auth.service.js] Unknown refresh error");
+    }
     throw error;
   }
 };
@@ -316,7 +320,9 @@ export const getAdminProfileService = async (adminId) => {
 
     return admin;
   } catch (error) {
-    console.error(error.stack || "[auth.service.js] Unknown profile error");
+    if (error.statusCode !== 404) {
+      console.error(error.stack || "[auth.service.js] Unknown profile error");
+    }
     throw error;
   }
 };

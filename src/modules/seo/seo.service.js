@@ -45,7 +45,7 @@ export const updateByPageType = async (pageType, data, countryIso = "") => {
     if (Object.hasOwn(data, field)) update[country ? `countrySettings.${country}.${field}` : field] = data[field];
   }
   const write = (upsert) => Seo.findOneAndUpdate({ pageType }, { $set: update }, {
-    new: true, upsert, runValidators: true,
+    returnDocument: "after", upsert, runValidators: true,
   });
   let setting;
   try {

@@ -50,7 +50,7 @@ export const updateListingPriceService = async (listingId, actor, payload) => {
     { ...filter, status: "PUBLISHED", listingType: listing.listingType, "pricing.price": listing.pricing?.price,
       ...Object.fromEntries(periods.map((period) => [`pricing.rentalPrices.${period}`, listing.pricing?.rentalPrices?.[period] ?? null])) },
     { $set: updates, ...(priceChanged ? { $max: { contentModifiedAt: new Date() } } : {}) },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   );
   if (!updated) throw ApiError(409, "Listing changed. Refresh and try again");
   return { _id: updated._id, pricing: updated.pricing };

@@ -561,7 +561,7 @@ export const getOrCreateDraft = async (userId) => {
         },
       },
       {
-        new: true,
+        returnDocument: "after",
         upsert: true,
         setDefaultsOnInsert: true,
       }

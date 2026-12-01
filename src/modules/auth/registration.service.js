@@ -46,6 +46,7 @@ const deliverOtp = async (session) => {
     session.otpHash = hash(otp);
     session.verificationId = null;
     session.provider = local ? "local" : "sms";
+    console.log(otp);
   }
   session.otpExpiresAt = new Date(Math.min(after(300).getTime(), session.expiresAt.getTime()));
   await session.save();

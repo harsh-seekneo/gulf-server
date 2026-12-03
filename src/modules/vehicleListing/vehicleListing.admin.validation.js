@@ -64,6 +64,12 @@ export const reportIdParamSchema = Joi.object({
   }),
 });
 
+export const trialDealerListingsQuerySchema = Joi.object({
+  category: objectId.required(),
+  search: Joi.string().trim().max(100).allow("").default(""),
+  sourceId: objectId,
+});
+
 export const listingListQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),

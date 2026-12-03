@@ -12,6 +12,7 @@ import {
   getListingReportsService,
   getListingOverviewService,
   getAllListingsService,
+  getTrialDealerListingsService,
   getPendingApprovalListingsService,
   getListingDetailService,
   getListingBehalfDealerAvailabilityService,
@@ -54,6 +55,11 @@ export const getListingOverview = asyncHandler(async (req, res) => {
   const overview = await getListingOverviewService(req.validated.query);
 
   return ApiResponse(res, 200, overview, "Listing overview fetched successfully");
+});
+
+export const getTrialDealerListings = asyncHandler(async (req, res) => {
+  const result = await getTrialDealerListingsService(req.validated.params.userId, req.validated.query);
+  return ApiResponse(res, 200, result, "Dealer listings fetched successfully");
 });
 
 export const getAllListings = asyncHandler(async (req, res) => {

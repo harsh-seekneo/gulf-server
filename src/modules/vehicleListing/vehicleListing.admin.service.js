@@ -679,6 +679,47 @@ export const getListingOverviewService = async (query = {}) => {
 | List all listings (with filters, search, pagination)
 |--------------------------------------------------------------------------
 */
+export const getTrialDealerListingsService = async (userId, { category, search, sourceId }) => {
+  const filter = {
+    owner: userId,
+    category,
+    listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+    isDeleted: { $ne: true },
+    status: { $ne: "DRAFT" },
+  };
+
+  if (sourceId) {
+    const listing = await VehicleListing.findOne({ ...filter, _id: sourceId })
+      .select({
+        listingType: 1, condition: 1, vehicleInfo: 1, specs: 1,
+        features: 1, location: 1, pricing: 1,
+      })
+      .populate("vehicleInfo.brand", "name")
+      .populate("vehicleInfo.catalogModel", "name")
+      .lean();
+    if (!listing) throw ApiError(404, "Dealer listing not found");
+    for (const record of [listing.vehicleInfo, listing.specs]) {
+      if (!record) continue;
+      for (const key of ["vinNumber", "registrationNumber", "registrationExpiry", "plateNumber", "platePrefix",
+        "sellerName", "companyName", "mobileNumber", "whatsappNumber", "contactEmail", "description", "images360"]) {
+        delete record[key];
+      }
+    }
+    return listing;
+  }
+
+  if (search) {
+    const term = new RegExp(escapeRegex(search), "i");
+    filter.$or = [{ "vehicleInfo.title": term }, { listingId: term }];
+  }
+
+  return VehicleListing.find(filter)
+    .select("listingId vehicleInfo.title")
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(20)
+    .lean();
+};
+
 export const getAllListingsService = async (query) => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 10;

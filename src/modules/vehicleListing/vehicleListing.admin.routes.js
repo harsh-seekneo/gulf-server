@@ -18,6 +18,7 @@ import {
   listingIdParamSchema,
   reportIdParamSchema,
   listingListQuerySchema,
+  trialDealerListingsQuerySchema,
   rejectListingSchema,
   blockListingSchema,
   pendingApprovalQuerySchema,
@@ -35,6 +36,7 @@ import {
   getListingReports,
   getListingOverview,
   getAllListings,
+  getTrialDealerListings,
   getPendingApprovalListings,
   getListingDetail,
   getListingBehalfDealerAvailability,
@@ -121,6 +123,14 @@ router.get(
   allowListingWrite,
   validateRequest(listingBehalfUserParamSchema, "params"),
   getListingBehalfDealerAvailability
+);
+
+router.get(
+  "/testing-form/dealers/:userId/listings",
+  allowListingWrite,
+  validateRequest(listingBehalfUserParamSchema, "params"),
+  validateRequest(trialDealerListingsQuerySchema, "query"),
+  getTrialDealerListings
 );
 
 router.get(

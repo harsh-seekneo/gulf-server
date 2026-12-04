@@ -25,6 +25,9 @@ import userProfileRoutes from "./modules/user/user.profile.router.js";
 import careerRoutes from "./modules/career/career.routes.js";
 import careerPublicRoutes from "./modules/career/career.public.routes.js";
 
+import blogRoutes from "./modules/blog/blog.routes.js";
+import blogPublicRoutes from "./modules/blog/blog.public.routes.js";
+
 import subscriptionPlanRoutes from "./modules/subscriptionPlan/subscriptionPlan.routes.js";
 import subscriptionPlanPublicRoutes from "./modules/subscriptionPlan/subscriptionPlan.public.routes.js";
 
@@ -264,6 +267,46 @@ app.use(
 app.use(
   "/api/v1/career",
   careerPublicRoutes
+);
+
+/* =========================================================
+   BLOGS
+========================================================= */
+
+/*
+  ADMIN BLOG ROUTES
+
+  Protected by the admin auth middleware inside blog.routes.js
+
+  Examples:
+
+  GET    /api/v1/admin/blogs
+  POST   /api/v1/admin/blogs
+  PUT    /api/v1/admin/blogs/:id
+  PATCH  /api/v1/admin/blogs/:id/status
+  DELETE /api/v1/admin/blogs/:id
+*/
+
+app.use(
+  "/api/v1/admin/blogs",
+  blogRoutes
+);
+
+/*
+  PUBLIC BLOG ROUTES
+
+  Only published blogs are returned.
+
+  Examples:
+
+  GET /api/v1/blogs
+  GET /api/v1/blogs/:slug
+*/
+
+app.use(
+  "/api/v1/blogs",
+  publicReadLimiter,
+  blogPublicRoutes
 );
 
 /* =========================================================

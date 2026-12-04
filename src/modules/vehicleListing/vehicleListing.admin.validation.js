@@ -68,6 +68,8 @@ export const trialDealerListingsQuerySchema = Joi.object({
   category: objectId.required(),
   search: Joi.string().trim().max(100).allow("").default(""),
   sourceId: objectId,
+  page: Joi.number().integer().min(1).max(10000),
+  limit: Joi.number().integer().min(1).max(48),
 });
 
 export const listingListQuerySchema = Joi.object({

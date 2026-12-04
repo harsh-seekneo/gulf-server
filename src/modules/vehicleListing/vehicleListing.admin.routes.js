@@ -49,6 +49,8 @@ import {
   updateListingReportStatus,
 } from "./vehicleListing.admin.controller.js";
 
+import { getTrialOptions, trialOptionsQuerySchema } from "./vehicleListing.trialOptions.js";
+
 const parseJsonFields = (req, res, next) => {
   const jsonFields = ["vehicleInfo", "specs", "features", "location", "pricing", "media"];
 
@@ -123,6 +125,13 @@ router.get(
   allowListingWrite,
   validateRequest(listingBehalfUserParamSchema, "params"),
   getListingBehalfDealerAvailability
+);
+
+router.get(
+  "/testing-form/options",
+  allowListingWrite,
+  validateRequest(trialOptionsQuerySchema, "query"),
+  getTrialOptions
 );
 
 router.get(

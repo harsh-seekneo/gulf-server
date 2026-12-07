@@ -503,8 +503,9 @@ export const searchListingBehalfDealersService = async ({ query = {} }) => {
   }
 
   pipeline.push(
-    { $sort: { updatedAt: -1 } },
-    { $limit: limit },
+    { $sort: query.page ? { updatedAt: -1, _id: -1 } : { updatedAt: -1 } },
+    ...(query.page ? [{ $skip: (query.page - 1) * limit }] : []),
+    { $limit: query.page ? limit + 1 : limit },
     {
       $project: {
         _id: "$user._id",
@@ -679,7 +680,7 @@ export const getListingOverviewService = async (query = {}) => {
 | List all listings (with filters, search, pagination)
 |--------------------------------------------------------------------------
 */
-export const getTrialDealerListingsService = async (userId, { category, search, sourceId }) => {
+export const getTrialDealerListingsService = async (userId, { category, search, sourceId, page, limit = 20 }) => {
   const filter = {
     owner: userId,
     category,
@@ -713,11 +714,13 @@ export const getTrialDealerListingsService = async (userId, { category, search, 
     filter.$or = [{ "vehicleInfo.title": term }, { listingId: term }];
   }
 
-  return VehicleListing.find(filter)
+  const rows = await VehicleListing.find(filter)
     .select("listingId vehicleInfo.title")
     .sort({ createdAt: -1, _id: -1 })
-    .limit(20)
+    .skip(page ? (page - 1) * limit : 0)
+    .limit(page ? limit + 1 : limit)
     .lean();
+  return page ? { items: rows.slice(0, limit), hasMore: rows.length > limit } : rows;
 };
 
 export const getAllListingsService = async (query) => {

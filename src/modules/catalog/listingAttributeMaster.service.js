@@ -193,6 +193,7 @@ export const getListingAttributeMastersService = async (query) => {
 export const getListingAttributesForCategoryService = async ({
   categoryId,
   isActive = true,
+  metadataOnly = false,
 }) => {
   await findCategoryOrFail(categoryId);
 
@@ -205,6 +206,20 @@ export const getListingAttributesForCategoryService = async ({
     filter.isActive = true;
   }
 
+  if (metadataOnly) {
+    const rows = await ListingAttributeMaster.aggregate([
+      { $match: { ...filter, categoryId: new mongoose.Types.ObjectId(categoryId) } },
+      { $sort: { label: 1 } },
+      { $project: {
+        key: 1, label: 1, inputType: 1, isRequired: 1,
+        hasOptions: { $anyElementTrue: [{ $map: {
+          input: { $ifNull: ["$options", []] }, as: "option", in: "$$option.isActive",
+        } }] },
+      } },
+    ]);
+    return rows.filter(({ key }) => !DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(key)));
+  }
+
   const attributes = await ListingAttributeMaster.find(filter)
     .sort({ label: 1 })
     .lean();
@@ -212,6 +227,26 @@ export const getListingAttributesForCategoryService = async ({
   return attributes
     .filter((attribute) => !DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(attribute.key)))
     .map(getPublicAttributePayload);
+};
+
+export const getListingAttributeOptionPage = async ({ category, key, search, page, limit }) => {
+  if (DISABLED_CREATE_ATTRIBUTE_KEYS.has(normalizeAttributeKey(key))) return [];
+  const match = { categoryId: new mongoose.Types.ObjectId(category), key, isActive: true, showInCreateListing: true };
+  const options = { $filter: {
+    input: { $ifNull: ["$options", []] },
+    as: "option",
+    cond: { $and: [
+      { $eq: ["$$option.isActive", true] },
+      ...(search ? [{ $or: ["label", "value"].map((field) => ({
+        $regexMatch: { input: "$$option." + field, regex: escapeRegex(search), options: "i" },
+      })) }] : []),
+    ] },
+  } };
+  const [row] = await ListingAttributeMaster.aggregate([
+    { $match: match },
+    { $project: { options: { $slice: [options, (page - 1) * limit, limit + 1] } } },
+  ]);
+  return row?.options || [];
 };
 
 export const createListingAttributeMasterService = async (payload) => {

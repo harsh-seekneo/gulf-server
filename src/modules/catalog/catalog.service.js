@@ -945,6 +945,10 @@ export const deleteBrandService = async (brandId) => {
   return null;
 };
 
+const optionPageStages = ({ page, limit }) => page
+  ? [{ $skip: (page - 1) * limit }, { $limit: limit + 1 }]
+  : [];
+
 export const getBrandOptionsService = async (query, language = "en") => {
   const filter = {
     isDeleted: false,
@@ -970,7 +974,8 @@ export const getBrandOptionsService = async (query, language = "en") => {
 
   const brands = await Brand.aggregate([
     { $match: filter },
-    { $sort: { name: 1 } },
+    { $sort: query.page ? { name: 1, _id: 1 } : { name: 1 } },
+    ...optionPageStages(query),
     {
       $project: {
         name: 1,
@@ -1270,9 +1275,12 @@ export const getCatalogModelOptionsService = async (query, language = "en") => {
     };
   }
 
+  if (query.search) filter.name = new RegExp(escapeRegex(query.search), "i");
+
   const models = await CatalogModel.aggregate([
     { $match: filter },
-    { $sort: { name: 1 } },
+    { $sort: query.page ? { name: 1, _id: 1 } : { name: 1 } },
+    ...optionPageStages(query),
     {
       $project: {
         name: 1,
@@ -1585,9 +1593,12 @@ export const getVariantOptionsService = async (query, language = "en") => {
     };
   }
 
+  if (query.search) filter.name = new RegExp(escapeRegex(query.search), "i");
+
   const variants = await Variant.aggregate([
     { $match: filter },
-    { $sort: { name: 1 } },
+    { $sort: query.page ? { name: 1, _id: 1 } : { name: 1 } },
+    ...optionPageStages(query),
     {
       $project: {
         name: 1,
@@ -1780,15 +1791,21 @@ export const getFacetOptionOptionsService = async (query, language = "en") => {
     return [];
   }
 
-  const options = await FacetOption.find({
+  const criteria = {
     category: category._id,
     facetKey: query.facetKey || "type",
     isDeleted: false,
     status: query.status || "ACTIVE",
-  })
-    .sort({ label: 1 })
-    .select("category facetKey label value status translations")
-    .lean();
+  };
+  if (query.search) {
+    const pattern = new RegExp(escapeRegex(query.search), "i");
+    criteria.$or = [{ label: pattern }, { value: pattern }];
+  }
+  const lookup = FacetOption.find(criteria)
+    .sort(query.page ? { label: 1, _id: 1 } : { label: 1 })
+    .select("category facetKey label value status translations");
+  if (query.page) lookup.skip((query.page - 1) * query.limit).limit(query.limit + 1);
+  const options = await lookup.lean();
 
   if (options.length) {
     await translateDocuments({

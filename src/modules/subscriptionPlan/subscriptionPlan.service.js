@@ -167,6 +167,28 @@ export const getPlansByCategoryService = async (category, country = BAHRAIN_COUN
   }
 };
 
+export const getTrialSubscriptionPlans = async ({ planCategory, addOn, id, search, page, limit }) => {
+  const filter = { category: planCategory, status: "ACTIVE" };
+  if (addOn) {
+    filter.isAddOn = true;
+    filter.$or = [
+      { promotionType: { $in: ["BUMP_TO_TOP", "HOMEPAGE_FEATURED"] } },
+      { planName: /bump|homepage/i },
+    ];
+  } else {
+    filter.isAddOn = { $ne: true };
+  }
+  if (id) filter._id = id;
+  if (search) filter.planName = new RegExp(search.replace(/[|\\{}()[\]^$+*?.-]/g, "\\$&"), "i");
+  const plans = await SubscriptionPlan.find(filter)
+    .sort({ displayOrder: 1, createdAt: 1, _id: 1 })
+    .skip((page - 1) * limit)
+    .limit(limit + 1)
+    .select(PLAN_PROJECTION)
+    .lean();
+  return plans.map((plan) => resolvePlanForCountry(plan, BAHRAIN_COUNTRY_ISO));
+};
+
 export const getPlanByIdService = async (planId) => {
   try {
     const plan = await SubscriptionPlan.findById(planId);

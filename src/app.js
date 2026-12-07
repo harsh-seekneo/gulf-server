@@ -28,6 +28,9 @@ import careerPublicRoutes from "./modules/career/career.public.routes.js";
 import blogRoutes from "./modules/blog/blog.routes.js";
 import blogPublicRoutes from "./modules/blog/blog.public.routes.js";
 
+import faqRoutes from "./modules/faq/faq.routes.js";
+import faqPublicRoutes from "./modules/faq/faq.public.routes.js";
+
 import subscriptionPlanRoutes from "./modules/subscriptionPlan/subscriptionPlan.routes.js";
 import subscriptionPlanPublicRoutes from "./modules/subscriptionPlan/subscriptionPlan.public.routes.js";
 
@@ -308,7 +311,20 @@ app.use(
   publicReadLimiter,
   blogPublicRoutes
 );
+/* =========================================================
+   FAQS
+========================================================= */
 
+app.use(
+  "/api/v1/admin/faqs",
+  faqRoutes
+);
+
+app.use(
+  "/api/v1/faqs",
+  publicReadLimiter,
+  faqPublicRoutes
+);
 /* =========================================================
    USER SUBSCRIPTIONS
 ========================================================= */

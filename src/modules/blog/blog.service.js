@@ -15,11 +15,13 @@ import {
 import Blog from "./blog.model.js";
 
 import {
+  hasCachedTranslation,
   resolveLanguage,
   translateDocuments,
 } from "../translation/translation.service.js";
 
-const SITE_URL = (process.env.PUBLIC_SITE_URL || "").replace(/\/+$/, "");
+const SITE_URL = (process.env.PUBLIC_SITE_URL || "").replace(/\/+$/, "")
+  .replace(/^https:\/\/gulfincart\.com(?=\/|$)/, "https://www.gulfincart.com");
 const ASSET_BASE_URL = (process.env.PUBLIC_ASSET_BASE_URL || "").replace(/\/+$/, "");
 const COVER_DIR = path.join(process.cwd(), "public", "blogs");
 const COVER_URL_PREFIX = "/blogs";
@@ -146,12 +148,6 @@ const assertObjectId = (id) => {
 
 /* ---------------- language translation ---------------- */
 
-const getRequestedLanguage = (query = {}) =>
-  resolveLanguage({
-    query,
-    headers: {},
-  });
-
 // Blog card fields translated for public listing and homepage.
 const PUBLIC_CARD_TRANSLATION_PATHS = [
   "title",
@@ -202,8 +198,25 @@ const translatePublicBlogs = async (
 
 /* ---------------- SEO ---------------- */
 
-const buildSeo = (blog) => {
-  const canonicalUrl = `${SITE_URL}/blogs/${encodeURI(blog.slug)}`;
+const getBlogPath = ({ slug, countryCode }, language = "en") => {
+  const params = new URLSearchParams();
+  if (countryCode && countryCode !== "bh") params.set("country", countryCode);
+  if (language === "ar") params.set("lang", "ar");
+  return `/blogs/${encodeURIComponent(slug)}${params.size ? `?${params}` : ""}`;
+};
+
+const isArabicReady = (blog) =>
+  ["title", "summary", "content"].every((path) =>
+    hasCachedTranslation(blog, "ar", path, path === "content"),
+  ) && /[\p{Script=Arabic}]/u.test(
+    plainText(blog.translations?.ar?.content?.value || blog.content),
+  );
+
+const buildSeo = (blog, language = "en", arabicReady = false) => {
+  const canonicalUrl = `${SITE_URL}${getBlogPath(blog, language)}`;
+  const isArabic = language === "ar";
+  const headline = (isArabic ? blog.metaTitleAr : blog.metaTitle) || blog.title;
+  const description = (isArabic ? blog.metaDescriptionAr : blog.metaDescription) || blog.summary;
 
   const published = (
     blog.publishedAt || new Date()
@@ -212,8 +225,9 @@ const buildSeo = (blog) => {
   const structuredData = {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
-    headline: blog.metaTitle || blog.title,
-    description: blog.metaDescription || blog.summary,
+    headline,
+    description,
+    inLanguage: language,
 
     ...(blog.coverImage
       ? { image: [toAssetUrl(blog.coverImage)] }
@@ -244,19 +258,11 @@ const buildSeo = (blog) => {
     },
   };
 
-  // English SEO fields remain the indexing baseline.
-  // Arabic SEO is entered separately by the admin.
   const eligible =
     blog.status === "published" &&
-    Boolean(
-      blog.title &&
-        blog.slug &&
-        blog.metaTitle &&
-        blog.metaDescription &&
-        blog.coverImage &&
-        blog.imageAlt,
-    ) &&
-    Boolean(plainText(blog.content));
+    Boolean(headline && description && blog.slug && blog.coverImage) &&
+    Boolean(plainText(blog.content)) &&
+    (!isArabic || arabicReady);
 
   return {
     canonicalUrl,
@@ -343,16 +349,18 @@ const serializePublicCard = (blog) => ({
   imageAlt: blog.imageAlt || blog.title,
   author: blog.author,
   country: blog.country,
+  countryCode: blog.countryCode,
   publishedAt: blog.publishedAt,
 });
 
-const serializePublicDetail = (blog) => {
-  const seo = buildSeo(blog);
+const serializePublicDetail = (blog, language, arabicReady) => {
+  const seo = buildSeo(blog, language, arabicReady);
 
   return {
     ...serializePublicCard(blog),
 
     content: blog.content,
+    arabicReady,
 
     // Original English SEO fields.
     metaTitle: blog.metaTitle || "",
@@ -697,7 +705,7 @@ const publishedFilter = () => ({
 // English returns original fields.
 // Arabic translates card fields using the existing translation service.
 
-export const listPublicBlogs = async (query = {}) => {
+export const listPublicBlogs = async (query = {}, headers = {}) => {
   const page = Math.max(
     parseInt(query.page, 10) || 1,
     1,
@@ -708,7 +716,7 @@ export const listPublicBlogs = async (query = {}) => {
     50,
   );
 
-  const language = getRequestedLanguage(query);
+  const language = resolveLanguage({ query, headers });
 
   const filter = publishedFilter();
 
@@ -722,10 +730,12 @@ export const listPublicBlogs = async (query = {}) => {
     filter.category = String(query.category);
   }
 
+  const cardFields = "slug title summary category coverImage imageAlt author country countryCode publishedAt";
+  const cacheFields = PUBLIC_CARD_TRANSLATION_PATHS.map((field) => `translations.ar.${field}`).join(" ");
   const [items, total] = await Promise.all([
     Blog.find(filter)
-      .select("-content")
-      .sort({ publishedAt: -1 })
+      .select(language === "ar" ? `${cardFields} ${cacheFields}` : cardFields)
+      .sort({ publishedAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
@@ -733,14 +743,17 @@ export const listPublicBlogs = async (query = {}) => {
     Blog.countDocuments(filter),
   ]);
 
-  await translatePublicBlogs(
-    items,
-    language,
-    PUBLIC_CARD_TRANSLATION_PATHS,
+  const sources = language === "ar"
+    ? items.map((blog) => ({ ...blog, translations: blog.translations ??= {} }))
+    : [];
+  await translatePublicBlogs(items, language, PUBLIC_CARD_TRANSLATION_PATHS);
+  const localized = sources.every((blog) =>
+    ["title", "summary"].every((key) => hasCachedTranslation(blog, "ar", key)),
   );
 
   return {
     items: items.map(serializePublicCard),
+    localized,
 
     pagination: {
       page,
@@ -753,52 +766,50 @@ export const listPublicBlogs = async (query = {}) => {
 
 // Public blog details.
 // Article content and display fields can be translated.
-// SEO metadata is always taken directly from the admin-entered fields.
+// Use editorial metadata when available and localized article fields as the fallback.
 
-export const getPublicBlogBySlug = async (
-  slug,
-  query = {},
-) => {
-  const language = getRequestedLanguage(query);
-
-  const base = {
-    ...publishedFilter(),
-    slug: String(slug).toLowerCase(),
-  };
-
+export const getPublicBlogBySlug = async (slug, query = {}, headers = {}) => {
+  const language = resolveLanguage({ query, headers });
   const countryCode = resolveCountryCode(query.country);
+  if (query.country && !countryCode) throw new ApiError(404, "Blog not found.");
 
-  const attempts = countryCode
-    ? [
-        { ...base, countryCode },
-        base,
-      ]
-    : [base];
+  const base = { ...publishedFilter(), slug: String(slug).toLowerCase() };
+  const find = (filter) => Blog.findOne(filter).sort({ language: -1, publishedAt: -1, _id: -1 }).lean();
+  // Legacy article links have no country. Prefer Bahrain, then resolve consistently.
+  const blog = await find({ ...base, countryCode: countryCode || "bh" })
+    || (!countryCode && await find(base));
 
-  for (const filter of attempts) {
-    const blog = await Blog.findOne(filter).lean();
+  if (!blog) throw new ApiError(404, "Blog not found.");
 
-    if (blog) {
-      // Exclude SEO fields from automatic translation.
-      const paths = PUBLIC_DETAIL_TRANSLATION_PATHS.filter(
-        (path) =>
-          path !== "metaTitle" &&
-          path !== "metaDescription"
-      );
+  const source = { ...blog, translations: blog.translations ??= {} };
+  await translatePublicBlogs([blog], language, PUBLIC_DETAIL_TRANSLATION_PATHS);
 
-      await translatePublicBlogs([blog], language, paths);
-
-      return serializePublicDetail(blog);
-    }
-  }
-
-  throw new ApiError(404, "Blog not found.");
+  return serializePublicDetail(blog, language, isArabicReady(source));
 };
 
-// Used by the sitemap module.
-// Sitemap always uses the original English slug and SEO data.
-
-export const listPublishedBlogsForSitemap = async () =>
-  Blog.find(publishedFilter())
-    .select("slug updatedAt robots")
+export const listPublishedBlogsForSitemap = async () => {
+  const published = await Blog.find(publishedFilter())
+    .select("slug language countryCode title summary content coverImage metaTitle metaDescription metaTitleAr metaDescriptionAr translations.ar status publishedAt updatedAt")
+    .sort({ language: -1, publishedAt: -1, _id: -1 })
     .lean();
+
+  const urls = [];
+  const seen = new Set();
+  const markets = new Set();
+  for (const blog of published) {
+    const path = getBlogPath(blog);
+    if (seen.has(path)) continue;
+    seen.add(path);
+    if (buildSeo(blog).robots !== "index,follow") continue;
+    const lastModified = (blog.updatedAt || blog.publishedAt)?.toISOString();
+    urls.push({ path, lastModified, type: "blog" });
+    const indexPath = `/blogs${new URL(path, "https://routing.invalid").search}`;
+    markets.add(indexPath);
+
+    if (isArabicReady(blog)) {
+      const arabicPath = getBlogPath(blog, "ar");
+      urls.push({ path: arabicPath, lastModified, type: "blog" });
+    }
+  }
+  return [...markets].map((path) => ({ path, type: "blogIndex" })).concat(urls);
+};

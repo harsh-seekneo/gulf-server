@@ -1,5 +1,12 @@
 const SUPPORTED_LANGUAGES = new Set(["en", "ar"]);
 const MAX_TEXT_LENGTH = 5000;
+const MAX_BATCH_BYTES = 25000;
+const MAX_BATCH_ITEMS = 128;
+const CACHE_VERSION = 1;
+const inFlight = new Map();
+const recentTranslations = new Map();
+const RECENT_TRANSLATION_LIMIT = 1000;
+const RECENT_TRANSLATION_TTL = 60 * 60 * 1000;
 
 let warnedMissingKey = false;
 
@@ -55,31 +62,61 @@ const setValue = (target, path, value) => {
 const getCacheEntry = (document, language, path) =>
   getValue(document, `translations.${language}.${path}`);
 
-const shouldTranslateText = (value) => {
-  const text = String(value || "").trim();
+const shouldTranslateText = (text) =>
+  /[A-Za-z]/.test(text) &&
+  !/^https?:\/\//i.test(text) &&
+  !(/^[A-Z0-9\s.,:+\-_/()[\]#%]+$/.test(text) && /\d/.test(text));
 
-  if (!text || text.length > MAX_TEXT_LENGTH) return false;
-  if (!/[A-Za-z]/.test(text)) return false;
-  if (/^https?:\/\//i.test(text)) return false;
-  if (/^[A-Z0-9\s.,:+\-_/()[\]#%]+$/.test(text) && /\d/.test(text)) return false;
-
-  return true;
+const splitText = (text) => {
+  const parts = [];
+  let remaining = text;
+  while (remaining.length > MAX_TEXT_LENGTH) {
+    const boundary = remaining.lastIndexOf(" ", MAX_TEXT_LENGTH);
+    let end = boundary > MAX_TEXT_LENGTH / 2 ? boundary : MAX_TEXT_LENGTH;
+    if (/[\uD800-\uDBFF]/.test(remaining[end - 1])) end--;
+    parts.push(remaining.slice(0, end));
+    remaining = remaining.slice(end);
+  }
+  parts.push(remaining);
+  return parts;
 };
 
-const translateTexts = async (texts, language) => {
-  if (language === "en" || !texts.length) {
-    return texts;
-  }
+// The caller supplies sanitized HTML. Translate only text between tags so URLs,
+// styles, and inline markup stay intact and never enter the provider payload.
+const prepareParts = (source, html) => {
+  const segments = html ? source.split(/(<(?:[^"'<>]|"[^"]*"|'[^']*')*>)/g) : [source];
 
+  return segments.flatMap((segment, index) => {
+    if (html && index % 2 === 1) return [{ value: segment, translate: false }];
+    return splitText(segment).map((part) => ({
+      value: part,
+      translate: shouldTranslateText(html ? part.replace(/&[\w#]+;/g, "") : part),
+    }));
+  });
+};
+
+const getValidEntry = (document, language, path, source, html) => {
+  const entry = getCacheEntry(document, language, path);
+  if (entry?.source !== source || !entry.value?.trim()) return null;
+  return entry.version === CACHE_VERSION || (!html && entry.value !== source)
+    ? entry
+    : null;
+};
+
+export const hasCachedTranslation = (document, language, path, html = false) => {
+  const source = String(getValue(document, path) ?? "").trim();
+  return !prepareParts(source, html).some((part) => part.translate) ||
+    Boolean(getValidEntry(document, language, path, source, html));
+};
+
+const requestTranslations = async (texts, language, format) => {
   const apiKey = getApiKey();
-
   if (!apiKey) {
     if (!warnedMissingKey) {
-      console.warn("[translation] Google Translation API key is missing; returning English text.");
+      console.warn("[translation] Google Translation API key is missing.");
       warnedMissingKey = true;
     }
-
-    return texts;
+    return [];
   }
 
   try {
@@ -88,142 +125,155 @@ const translateTexts = async (texts, language) => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          q: texts,
-          source: "en",
-          target: language,
-          format: "text",
-        }),
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ q: texts, source: "en", target: language, format }),
       },
     );
-
     if (!response.ok) {
-      const body = await response.text().catch(() => "");
-      console.error("[translation] Google Translation API failed", response.status, body);
-      return texts;
+      console.error("[translation] Google Translation API failed", response.status);
+      return [];
     }
 
     const payload = await response.json();
-    const translations = payload?.data?.translations || [];
-
-    return texts.map((text, index) =>
-      translations[index]?.translatedText
-        ? decodeHtmlEntities(translations[index].translatedText)
-        : text,
-    );
+    return (payload?.data?.translations || []).map(({ translatedText }) => {
+      if (typeof translatedText !== "string" || !translatedText.trim()) return null;
+      return format === "html" ? translatedText : decodeHtmlEntities(translatedText);
+    });
   } catch (error) {
-    console.error("[translation] Google Translation API error", error);
-    return texts;
+    console.error("[translation] Google Translation API error", error.name);
+    return [];
   }
 };
 
-const getDocumentId = (document) => document?._id || document?.id || null;
+const getTranslation = (language, format, text, owned) => {
+  const key = JSON.stringify([language, format, text]);
+  const recent = recentTranslations.get(key);
+  if (recent?.expiresAt > Date.now()) return Promise.resolve(recent.value);
+  if (recent) recentTranslations.delete(key);
+
+  const active = inFlight.get(key);
+  if (active) return active;
+
+  const { promise, resolve } = Promise.withResolvers();
+  inFlight.set(key, promise);
+  owned.push({
+    key, format, text,
+    resolve(value) {
+      if (value && text.length <= 256 && value.length <= 512) {
+        if (recentTranslations.size >= RECENT_TRANSLATION_LIMIT) {
+          recentTranslations.delete(recentTranslations.keys().next().value);
+        }
+        recentTranslations.set(key, { value, expiresAt: Date.now() + RECENT_TRANSLATION_TTL });
+      }
+      resolve(value);
+    },
+  });
+  return promise;
+};
+
+const sendBatches = async (items, language, format) => {
+  let batch = [];
+  let bytes = 0;
+  const send = async () => {
+    if (!batch.length) return;
+    const translations = await requestTranslations(batch.map(({ text }) => text), language, format);
+    batch.forEach(({ resolve }, index) => resolve(translations[index] ?? null));
+    batch = [];
+    bytes = 0;
+  };
+
+  for (const item of items) {
+    const size = Buffer.byteLength(JSON.stringify(item.text)) + 1;
+    if (bytes + size > MAX_BATCH_BYTES || batch.length >= MAX_BATCH_ITEMS) await send();
+    batch.push(item);
+    bytes += size;
+  }
+  await send();
+};
 
 export const translateDocuments = async ({
   documents = [],
   model = null,
   language = "en",
   paths = [],
+  htmlPaths = [],
 }) => {
-  if (language === "en" || !Array.isArray(documents) || !documents.length || !paths.length) {
+  if (language === "en" || !SUPPORTED_LANGUAGES.has(language) || !Array.isArray(documents) || !documents.length || !paths.length) {
     return documents;
   }
 
+  const owned = [];
   const pending = [];
-  const textIndexByKey = new Map();
-  const uniqueTexts = [];
 
-  for (const document of documents) {
-    for (const path of paths) {
-      const value = getValue(document, path);
-
-      if (Array.isArray(value)) {
-        value.forEach((item, itemIndex) => {
-          if (!shouldTranslateText(item)) return;
-
-          const source = String(item).trim();
-          const cachePath = `${path}.${itemIndex}`;
-          const cached = getCacheEntry(document, language, cachePath);
-
-          if (cached?.source === source && cached?.value) {
-            document[path][itemIndex] = cached.value;
-            return;
-          }
-
-          const key = source.toLowerCase();
-          if (!textIndexByKey.has(key)) {
-            textIndexByKey.set(key, uniqueTexts.length);
-            uniqueTexts.push(source);
-          }
-
-          pending.push({ document, path, cachePath, source, index: textIndexByKey.get(key), arrayIndex: itemIndex });
-        });
-        continue;
-      }
-
-      if (!shouldTranslateText(value)) continue;
-
-      const source = String(value).trim();
-      const cached = getCacheEntry(document, language, path);
-
-      if (cached?.source === source && cached?.value) {
-        setValue(document, path, cached.value);
-        continue;
-      }
-
-      const key = source.toLowerCase();
-      if (!textIndexByKey.has(key)) {
-        textIndexByKey.set(key, uniqueTexts.length);
-        uniqueTexts.push(source);
-      }
-
-      pending.push({ document, path, cachePath: path, source, index: textIndexByKey.get(key) });
+  const queue = (document, path, value, html) => {
+    if (typeof value !== "string" || !value.trim()) return;
+    const source = value.trim();
+    const cached = getValidEntry(document, language, path, source, html);
+    if (cached) {
+      setValue(document, path, cached.value);
+      return;
     }
-  }
 
-  if (!pending.length) {
+    const parts = prepareParts(source, html);
+    if (!parts.some((part) => part.translate)) return;
+
+    const translated = parts.map(({ value: part, translate }) => {
+      if (!translate) return part;
+      const text = part.trim();
+      return getTranslation(language, html ? "html" : "text", text, owned)
+        .then((result) => result === null ? null : part.replace(text, () => result));
+    });
+    pending.push({ document, path, source, translated });
+  };
+
+  try {
+    for (const document of documents) {
+      for (const path of paths) {
+        const value = getValue(document, path);
+        if (Array.isArray(value)) {
+          value.forEach((item, index) => queue(document, `${path}.${index}`, item, false));
+        } else {
+          queue(document, path, value, htmlPaths.includes(path));
+        }
+      }
+    }
+
+    await Promise.all(["text", "html"].map((format) =>
+      sendBatches(owned.filter((item) => item.format === format), language, format),
+    ));
+
+    const updates = new Map();
+    for (const { document, path, source, translated } of pending) {
+      const parts = await Promise.all(translated);
+      if (parts.includes(null)) continue;
+
+      const value = parts.join("");
+      const cachePath = `translations.${language}.${path}`;
+      const entry = { source, value, translatedAt: new Date(), version: CACHE_VERSION };
+      setValue(document, path, value);
+      setValue(document, cachePath, entry);
+
+      const id = document._id || document.id;
+      if (model && id) {
+        if (!updates.has(String(id))) updates.set(String(id), { id, fields: {} });
+        updates.get(String(id)).fields[cachePath] = entry;
+      }
+    }
+
+    await Promise.all([...updates.values()].map(async ({ id, fields }) => {
+      try {
+        await model.updateOne({ _id: id }, { $set: fields }, { timestamps: false });
+      } catch (error) {
+        console.error("[translation] Failed to cache translated fields", error);
+      }
+    }));
     return documents;
-  }
-
-  const translatedTexts = await translateTexts(uniqueTexts, language);
-  const updatesByDocumentId = new Map();
-
-  for (const item of pending) {
-    const translated = translatedTexts[item.index] || item.source;
-
-    if (Number.isInteger(item.arrayIndex)) {
-      item.document[item.path][item.arrayIndex] = translated;
-    } else {
-      setValue(item.document, item.path, translated);
+  } finally {
+    for (const { key, resolve } of owned) {
+      resolve(null);
+      inFlight.delete(key);
     }
-
-    const documentId = getDocumentId(item.document);
-    if (!model || !documentId) continue;
-
-    if (!updatesByDocumentId.has(String(documentId))) {
-      updatesByDocumentId.set(String(documentId), { documentId, update: {} });
-    }
-
-    updatesByDocumentId.get(String(documentId)).update[
-      `translations.${language}.${item.cachePath}`
-    ] = {
-      source: item.source,
-      value: translated,
-      translatedAt: new Date(),
-    };
   }
-
-  if (model && updatesByDocumentId.size) {
-    await Promise.all(
-      [...updatesByDocumentId.values()].map(({ documentId, update }) =>
-        model.updateOne({ _id: documentId }, { $set: update }).catch((error) => {
-          console.error("[translation] Failed to cache translated fields", error);
-        }),
-      ),
-    );
-  }
-
-  return documents;
 };
 
 export const translateDocument = async ({ document, model = null, language = "en", paths = [] }) => {

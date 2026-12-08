@@ -125,9 +125,10 @@ attempts. Limits are stored in MongoDB and existing IP limits also apply. The
 index; ensure these schema indexes are created during deployment. Expiry is
 also checked by the API, independently of MongoDB TTL cleanup.
 
-SMS uses the existing MessageCentral configuration when available, otherwise
-AWS transactional SMS and its configured country originators. Production needs
-a working SMS provider and SMTP configuration. For local development only,
+Phone OTPs for registration, profile verification, password reset, and admin
+dealer verification use MessageCentral. Production needs
+`MESSAGE_CENTRAL_CUSTOMER_ID`, `MESSAGE_CENTRAL_EMAIL`, `MESSAGE_CENTRAL_KEY`,
+and working SMTP for email. For local development only,
 `REGISTRATION_OTP_TEST_MODE=true` enables a generated OTP in the API response
 when MessageCentral is not configured. Production ignores this flag. No OTP or
 email verification token is included in production registration responses.

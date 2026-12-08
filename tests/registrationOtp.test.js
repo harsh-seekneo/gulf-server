@@ -143,6 +143,13 @@ test("registration phone OTP lifecycle", async (t) => {
     assert.equal(user, null);
     process.env.NODE_ENV = "test";
   });
+  await t.test("production requires MessageCentral configuration for SMS", async () => {
+    reset();
+    process.env.NODE_ENV = "production";
+    await assert.rejects(startRegistrationService(payload), /SMS service is not configured/);
+    assert.equal(user, null);
+    assert.deepEqual(events, []);
+  });
   await t.test("production uses SMS provider and never exposes OTP", async () => {
     reset();
     Object.assign(process.env, { NODE_ENV: "production", MESSAGE_CENTRAL_CUSTOMER_ID: "customer", MESSAGE_CENTRAL_EMAIL: "test@example.com", MESSAGE_CENTRAL_KEY: "key" });

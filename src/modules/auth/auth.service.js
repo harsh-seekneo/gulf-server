@@ -16,9 +16,8 @@ import {
   sendUserEmailVerification,
 } from "../../utils/email.service.js";
 import {
-  isMessageCentralConfigured,
+  resolveSmsDestinationCountry,
   sendMessageCentralOtp,
-  sendTransactionalSms,
   verifyMessageCentralOtp,
 } from "../../utils/sms.service.js";
 
@@ -565,43 +564,19 @@ export const sendPhoneOtpService = async ({
     };
   }
 
-  if (isMessageCentralConfigured()) {
-    const { verificationId } = await sendMessageCentralOtp({
-      countryCode,
-      phone: normalizedPhone,
-      otpLength: 6,
-    });
-
-    user.phoneOtpHash = null;
-    user.phoneOtpVerificationId = verificationId;
-    user.phoneOtpProvider = "messagecentral";
-    user.phoneOtpExpiresAt = addMinutes(5);
-    await user.save();
-
-    return {
-      user: serializeUser(user),
-      expiresInSeconds: 5 * 60,
-    };
-  }
-
-  if (process.env.NODE_ENV === "production") {
-    throw ApiError(500, "SMS service is not configured");
-  }
-
-  const otp = generateOtp();
-
-  user.phoneOtpHash = hashValue(otp);
-  user.phoneOtpVerificationId = null;
-  user.phoneOtpProvider = "local";
-  user.phoneOtpExpiresAt = addMinutes(10);
+  const { verificationId } = await sendMessageCentralOtp({
+    countryCode,
+    phone: normalizedPhone,
+  });
+  user.phoneOtpHash = null;
+  user.phoneOtpVerificationId = verificationId;
+  user.phoneOtpProvider = "messagecentral";
+  user.phoneOtpExpiresAt = addMinutes(5);
   await user.save();
 
   return {
     user: serializeUser(user),
-    expiresInSeconds: 10 * 60,
-    ...getDevSecretPayload({
-      otp,
-    }),
+    expiresInSeconds: 5 * 60,
   };
 };
 
@@ -626,9 +601,7 @@ export const verifyPhoneOtpService = async ({
 
   const hasMessageCentralOtp =
     user.phoneOtpProvider === "messagecentral" && user.phoneOtpVerificationId;
-  const hasLocalOtp = user.phoneOtpHash;
-
-  if ((!hasMessageCentralOtp && !hasLocalOtp) || !user.phoneOtpExpiresAt) {
+  if (!hasMessageCentralOtp || !user.phoneOtpExpiresAt) {
     throw ApiError(400, "Please request a new OTP");
   }
 
@@ -636,17 +609,11 @@ export const verifyPhoneOtpService = async ({
     throw ApiError(400, "OTP has expired");
   }
 
-  if (user.phoneOtpProvider === "messagecentral") {
-    await verifyMessageCentralOtp({
-      countryCode,
-      verificationId: user.phoneOtpVerificationId,
-      otp,
-    });
-  } else {
-    if (user.phoneOtpHash !== hashValue(otp)) {
-      throw ApiError(400, "Invalid OTP");
-    }
-  }
+  await verifyMessageCentralOtp({
+    countryCode,
+    verificationId: user.phoneOtpVerificationId,
+    otp,
+  });
 
   user.isPhoneVerified = true;
   user.phoneOtpHash = null;
@@ -662,7 +629,7 @@ export const verifyPhoneOtpService = async ({
 
 export const forgotPasswordService = async ({ contact }) => {
   const { user, contactType } = await findUserByContact(contact, {
-    select: "+passwordResetOtpHash +passwordResetOtpExpiresAt",
+    select: "+passwordResetOtpHash +passwordResetOtpVerificationId +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt",
   });
 
   if (!user) {
@@ -673,46 +640,54 @@ export const forgotPasswordService = async ({ contact }) => {
     throw ApiError(403, "Your account is inactive");
   }
 
-  const otp = generateOtp();
+  const byPhone = contactType === "phone";
+  const expiresInMinutes = byPhone ? 5 : 10;
+  let otp;
+  let verificationId = null;
+  if (byPhone) {
+    const { e164PhoneNumber } = resolveSmsDestinationCountry(`${user.countryCode || ""}${user.phone}`);
+    ({ verificationId } = await sendMessageCentralOtp({
+      countryCode: user.countryCode,
+      phone: e164PhoneNumber.slice(user.countryCode.length),
+    }));
+  } else {
+    otp = generateOtp();
+  }
 
-  user.passwordResetOtpHash = hashValue(otp);
-  user.passwordResetOtpExpiresAt = addMinutes(10);
+  user.passwordResetOtpHash = otp ? hashValue(otp) : null;
+  user.passwordResetOtpVerificationId = verificationId;
+  user.passwordResetOtpExpiresAt = addMinutes(expiresInMinutes);
   user.passwordResetTokenHash = null;
   user.passwordResetTokenExpiresAt = null;
   await user.save();
 
-  if (contactType === "email" && user.email) {
+  if (!byPhone) {
     await sendPasswordResetOtpEmail({
       to: user.email,
       fullName: user.fullName,
       otp,
     });
-  } else if (contactType === "phone" && user.phone) {
-    await sendTransactionalSms({
-      destinationPhoneNumber: `${user.countryCode || ""}${user.phone}`,
-      messageContent: `Your GulfInCart password reset OTP is ${otp}. It expires in 10 minutes.`,
-    });
   }
 
   return {
-    expiresInSeconds: 10 * 60,
-    ...getDevSecretPayload({
-      otp,
-    }),
+    expiresInSeconds: expiresInMinutes * 60,
+    ...(!byPhone ? getDevSecretPayload({ otp }) : {}),
   };
 };
 
 export const verifyPasswordOtpService = async ({ contact, otp }) => {
-  const { user } = await findUserByContact(contact, {
+  const { user, contactType } = await findUserByContact(contact, {
     select:
-      "+passwordResetOtpHash +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt",
+      "+passwordResetOtpHash +passwordResetOtpVerificationId +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt",
   });
 
   if (!user) {
     throw ApiError(404, "User account not found");
   }
 
-  if (!user.passwordResetOtpHash || !user.passwordResetOtpExpiresAt) {
+  const byPhone = contactType === "phone";
+  const challenge = byPhone ? user.passwordResetOtpVerificationId : user.passwordResetOtpHash;
+  if (!challenge || !user.passwordResetOtpExpiresAt) {
     throw ApiError(400, "Please request a new OTP");
   }
 
@@ -720,15 +695,42 @@ export const verifyPasswordOtpService = async ({ contact, otp }) => {
     throw ApiError(400, "OTP has expired");
   }
 
-  if (user.passwordResetOtpHash !== hashValue(otp)) {
+  if (byPhone) {
+    await verifyMessageCentralOtp({
+      countryCode: user.countryCode,
+      verificationId: challenge,
+      otp,
+    });
+  } else if (challenge !== hashValue(otp)) {
     throw ApiError(400, "Invalid OTP");
   }
 
   const resetToken = generateToken();
 
-  user.passwordResetTokenHash = hashValue(resetToken);
-  user.passwordResetTokenExpiresAt = addMinutes(15);
-  await user.save();
+  const resetTokenFields = {
+    passwordResetTokenHash: hashValue(resetToken),
+    passwordResetTokenExpiresAt: addMinutes(15),
+  };
+  if (byPhone) {
+    const result = await User.updateOne({
+      _id: user._id,
+      isActive: true,
+      countryCode: user.countryCode,
+      phone: user.phone,
+      passwordResetOtpVerificationId: challenge,
+      passwordResetOtpExpiresAt: { $gt: new Date() },
+    }, {
+      $set: {
+        ...resetTokenFields,
+        passwordResetOtpVerificationId: null,
+        passwordResetOtpExpiresAt: null,
+      },
+    });
+    if (!result.matchedCount) throw ApiError(400, "Please request a new OTP");
+  } else {
+    Object.assign(user, resetTokenFields);
+    await user.save();
+  }
 
   return {
     resetToken,
@@ -743,7 +745,7 @@ export const resetPasswordService = async ({
 }) => {
   const { user } = await findUserByContact(contact, {
     select:
-      "+password +passwordResetOtpHash +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt",
+    "+password +passwordResetOtpHash +passwordResetOtpVerificationId +passwordResetOtpExpiresAt +passwordResetTokenHash +passwordResetTokenExpiresAt",
   });
 
   if (!user) {
@@ -761,6 +763,7 @@ export const resetPasswordService = async ({
 
   user.password = password;
   user.passwordResetOtpHash = null;
+  user.passwordResetOtpVerificationId = null;
   user.passwordResetOtpExpiresAt = null;
   user.passwordResetTokenHash = null;
   user.passwordResetTokenExpiresAt = null;

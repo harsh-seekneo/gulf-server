@@ -285,6 +285,12 @@ dealerProfile: {
       default: null,
     },
 
+    passwordResetOtpVerificationId: {
+      type: String,
+      select: false,
+      default: null,
+    },
+
     passwordResetOtpExpiresAt: {
       type: Date,
       select: false,

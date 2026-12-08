@@ -1,3 +1,4 @@
+import { listPublishedBlogsForSitemap } from "../blog/blog.service.js";
 import Dealer from "../dealer/dealer.model.js";
 import User from "../user/user.model.js";
 import VehicleListing from "../vehicleListing/vehicleListing.model.js";
@@ -18,7 +19,7 @@ const toSitemapDate = (...values) =>
 export const getSitemapUrlsService = async () => {
   const now = new Date();
   const publicListingMatch = getPublicVisibleListingMatch(now);
-  const [listings, dealers, hasPlatformListings] = await Promise.all([
+  const [listings, dealers, hasPlatformListings, blogs] = await Promise.all([
     VehicleListing.find(publicListingMatch)
       .select("_id vehicleInfo location contentModifiedAt publishedAt createdAt")
       .populate("vehicleInfo.brand", "name")
@@ -43,6 +44,7 @@ export const getSitemapUrlsService = async () => {
       createdByAdmin: true,
       ...publicListingMatch,
     }),
+    listPublishedBlogsForSitemap(),
   ]);
 
   const listingUrls = listings
@@ -89,6 +91,7 @@ export const getSitemapUrlsService = async () => {
   return {
     listings: listingUrls,
     sellers: sellerUrls,
-    total: listingUrls.length + sellerUrls.length,
+    blogs,
+    total: listingUrls.length + sellerUrls.length + blogs.length,
   };
 };

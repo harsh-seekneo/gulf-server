@@ -5,7 +5,7 @@ import Registration from "./registration.model.js";
 import User from "../user/user.model.js";
 import ApiError from "../../utils/ApiError.js";
 import { generateUserId } from "../../utils/user.utils.js";
-import { isMessageCentralConfigured, sendMessageCentralOtp, verifyMessageCentralOtp, sendTransactionalSms, resolveSmsDestinationCountry } from "../../utils/sms.service.js";
+import { isMessageCentralConfigured, sendMessageCentralOtp, verifyMessageCentralOtp, resolveSmsDestinationCountry } from "../../utils/sms.service.js";
 import { sendUserEmailVerification } from "../../utils/email.service.js";
 
 const hash = (value) => crypto.createHash("sha256").update(value).digest("hex");
@@ -33,20 +33,19 @@ const deliverOtp = async (session) => {
   session.resendAt = after(60);
   await session.save();
   let otp;
-  if (isMessageCentralConfigured()) {
+  const useTestOtp = process.env.NODE_ENV !== "production"
+    && process.env.REGISTRATION_OTP_TEST_MODE === "true"
+    && !isMessageCentralConfigured();
+  if (useTestOtp) {
+    otp = String(crypto.randomInt(100000, 1000000));
+    session.otpHash = hash(otp);
+    session.verificationId = null;
+    session.provider = "local";
+  } else {
     const result = await sendMessageCentralOtp({ countryCode: session.countryCode, phone: session.phone });
     session.verificationId = result.verificationId;
     session.otpHash = null;
     session.provider = "messagecentral";
-  } else {
-    otp = String(crypto.randomInt(100000, 1000000));
-    console.log("OTP:", otp);
-    // A local OTP is an explicit development opt-in, never a production fallback.
-    const local = process.env.NODE_ENV !== "production" && process.env.REGISTRATION_OTP_TEST_MODE === "true";
-    if (!local) await sendTransactionalSms({ destinationPhoneNumber: `${session.countryCode}${session.phone}`, messageContent: `Your GulfInCart registration OTP is ${otp}. It expires in 5 minutes.` });
-    session.otpHash = hash(otp);
-    session.verificationId = null;
-    session.provider = local ? "local" : "sms";
   }
   session.otpExpiresAt = new Date(Math.min(after(300).getTime(), session.expiresAt.getTime()));
   await session.save();
@@ -57,10 +56,9 @@ const deliverOtp = async (session) => {
     attempt: session.sends,
   };
   if (session.provider === "local") {
-    console.info("[registration] Test OTP generated", { ...delivery, otp });
+    console.info("[registration] Test OTP generated", delivery);
     return { otp };
   }
-  console.info("[registration] Test OTP generated", { ...delivery, otp });
 
   console.info("[registration] OTP send accepted", delivery);
   return {};

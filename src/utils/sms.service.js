@@ -1,7 +1,3 @@
-import {
-  PinpointSMSVoiceV2Client,
-  SendTextMessageCommand,
-} from "@aws-sdk/client-pinpoint-sms-voice-v2";
 import { parsePhoneNumberFromString } from "libphonenumber-js";
 
 import ApiError from "./ApiError.js";
@@ -14,12 +10,10 @@ const SUPPORTED_SMS_COUNTRIES = Object.freeze([
   "OM",
   "QA",
 ]);
-const SHARED_ROUTE_COUNTRIES = Object.freeze(["OM"]);
 const MESSAGE_CENTRAL_BASE_URL = "https://cpaas.messagecentral.com";
 const MESSAGE_CENTRAL_TOKEN_TTL_MS = 45 * 60 * 1000;
 const MESSAGE_CENTRAL_REQUEST_TIMEOUT_MS = 15000;
 
-let smsClient;
 let messageCentralTokenCache = null;
 
 const getEnvValue = (name) => String(process.env[name] || "").trim();
@@ -193,58 +187,6 @@ const normalizeMessageCentralCountryCode = (countryCode) =>
 const normalizeMessageCentralMobileNumber = (phone) =>
   String(phone || "").replace(/\D/g, "");
 
-const createSmsClient = () => {
-  const region = getEnvValue("AWS_REGION");
-
-  if (!region) {
-    throw ApiError(500, "SMS service is not configured");
-  }
-
-  const accessKeyId = getEnvValue("AWS_ACCESS_KEY_ID");
-  const secretAccessKey = getEnvValue("AWS_SECRET_ACCESS_KEY");
-
-  const clientConfig = { region };
-
-  if (accessKeyId && secretAccessKey) {
-    clientConfig.credentials = {
-      accessKeyId,
-      secretAccessKey,
-    };
-  }
-
-  return new PinpointSMSVoiceV2Client(clientConfig);
-};
-
-const getSmsClient = () => {
-  if (!smsClient) {
-    smsClient = createSmsClient();
-  }
-
-  return smsClient;
-};
-
-export const maskPhoneNumber = (phoneNumber = "") => {
-  const normalized = String(phoneNumber).replace(/[^\d+]/g, "");
-  const hasPlus = normalized.startsWith("+");
-  const digits = normalized.replace(/\D/g, "");
-
-  if (digits.length <= 4) {
-    return hasPlus ? "+****" : "****";
-  }
-
-  const visiblePrefix = digits.slice(
-    0,
-    Math.min(3, digits.length - 2)
-  );
-  const visibleSuffix = digits.slice(-2);
-  const maskedLength = Math.max(
-    digits.length - visiblePrefix.length - 2,
-    4
-  );
-
-  return `${hasPlus ? "+" : ""}${visiblePrefix}${"*".repeat(maskedLength)}${visibleSuffix}`;
-};
-
 export const resolveSmsDestinationCountry = (destinationPhoneNumber) => {
   const parsedPhone = parsePhoneNumberFromString(
     String(destinationPhoneNumber || "")
@@ -266,69 +208,6 @@ export const resolveSmsDestinationCountry = (destinationPhoneNumber) => {
   };
 };
 
-const getDefaultOriginationIdentity = () =>
-  getEnvValue("AWS_SMS_PHONE_POOL_ID");
-
-const resolveOriginationIdentity = (countryIso) => {
-  if (!SHARED_ROUTE_COUNTRIES.includes(countryIso)) {
-    const countrySpecificOriginator = getEnvValue(
-      `AWS_SMS_ORIGINATOR_${countryIso}`
-    );
-
-    if (countrySpecificOriginator) {
-      return countrySpecificOriginator;
-    }
-  }
-
-  const defaultOriginator = getDefaultOriginationIdentity();
-
-  if (defaultOriginator) {
-    return defaultOriginator;
-  }
-
-  throw ApiError(500, "SMS service is not configured");
-};
-
-export const sendTransactionalSms = async ({
-  destinationPhoneNumber,
-  messageContent,
-}) => {
-  const trimmedMessage = String(messageContent || "").trim();
-
-  if (!trimmedMessage) {
-    throw ApiError(400, "SMS message content is required");
-  }
-
-  const { countryIso, e164PhoneNumber } =
-    resolveSmsDestinationCountry(destinationPhoneNumber);
-  const originationIdentity = resolveOriginationIdentity(countryIso);
-  const configurationSetName = getEnvValue("AWS_SMS_CONFIGURATION_SET_NAME");
-
-  try {
-    const response = await getSmsClient().send(
-      new SendTextMessageCommand({
-        DestinationPhoneNumber: e164PhoneNumber,
-        MessageBody: trimmedMessage,
-        MessageType: "TRANSACTIONAL",
-        OriginationIdentity: originationIdentity,
-        ...(configurationSetName
-          ? { ConfigurationSetName: configurationSetName }
-          : {}),
-      })
-    );
-
-    return response.MessageId;
-  } catch (error) {
-    console.error("[sms.service.js: sendTransactionalSms]", {
-      destinationPhoneNumber: maskPhoneNumber(e164PhoneNumber),
-      countryIso,
-      errorName: error?.name,
-    });
-
-    throw ApiError(502, "Unable to send SMS at this time");
-  }
-};
-
 export const sendMessageCentralOtp = async ({
   countryCode,
   phone,
@@ -342,7 +221,6 @@ export const sendMessageCentralOtp = async ({
     throw ApiError(400, "Phone number is required");
   }
 
-  console.log("OTP yha bn rha hai");
   const authToken = await getMessageCentralAuthToken(normalizedCountryCode);
   const response = await requestMessageCentral({
     path: "/verification/v3/send",

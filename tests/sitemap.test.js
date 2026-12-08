@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import Blog from "../src/modules/blog/blog.model.js";
 import Dealer from "../src/modules/dealer/dealer.model.js";
 import User from "../src/modules/user/user.model.js";
 import VehicleListing from "../src/modules/vehicleListing/vehicleListing.model.js";
@@ -38,6 +39,26 @@ test("only public listings and approved published dealers with active accounts e
       assert.deepEqual(options.match, { isActive: true });
     });
   });
+  t.mock.method(Blog, "find", (match) => {
+    assert.equal(match.status, "published");
+    assert.ok(match.publishedAt.$lte instanceof Date);
+    return chain([
+      {
+        slug: "car-guide", countryCode: "ae", status: "published", coverImage: "/blogs/guide.jpg",
+        title: "Car guide", summary: "How to buy a car", content: "<p>Buy a car</p>",
+        updatedAt, publishedAt,
+        translations: { ar: {
+          title: { source: "Car guide", value: "دليل السيارات" },
+          summary: { source: "How to buy a car", value: "طريقة شراء سيارة" },
+          content: { source: "<p>Buy a car</p>", value: "<p>اشتر سيارة</p>", version: 1 },
+        } },
+      },
+      {
+        slug: "missing-cover", countryCode: "bh", status: "published",
+        title: "Car guide", summary: "How to buy a car", content: "<p>Buy a car</p>", publishedAt,
+      },
+    ]);
+  });
   t.mock.method(VehicleListing, "exists", async (match) => {
     assert.deepEqual(match, { createdByAdmin: true, ...listingMatch });
     return { _id: listing._id };
@@ -49,7 +70,11 @@ test("only public listings and approved published dealers with active accounts e
   assert.equal(result.listings[0].lastModified, publishedAt.toISOString());
   assert.equal(result.sellers[0].lastModified, undefined, "platform pages must not invent an update date");
   assert.equal(result.sellers[1].lastModified, updatedAt.toISOString());
-  assert.equal(result.total, 3);
+  assert.deepEqual(result.blogs.map(({ path }) => path), [
+    "/blogs?country=ae", "/blogs/car-guide?country=ae", "/blogs/car-guide?country=ae&lang=ar",
+  ]);
+  assert.equal(result.blogs[2].lastModified, updatedAt.toISOString());
+  assert.equal(result.total, 6);
 
   listing.updatedAt = new Date("2026-10-21T00:00:00.000Z");
   assert.deepEqual((await getSitemapUrlsService()).listings, result.listings);

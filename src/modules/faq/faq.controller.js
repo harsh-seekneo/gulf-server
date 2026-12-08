@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import Faq, { FAQ_SECTIONS } from "./faq.model.js";
 
+import { resolveLanguage, translateDocuments } from "../translation/translation.service.js";
+
 const MAX_BULK_ITEMS = 50;
 
 const pickBody = (body = {}) => ({
@@ -13,8 +15,8 @@ const pickBody = (body = {}) => ({
 
 const validate = (data) => {
   if (!FAQ_SECTIONS.includes(data.section)) return "Invalid FAQ section.";
-  if (!data.question?.trim()) return "Question is required.";
-  if (!data.answer?.trim()) return "Answer is required.";
+  if (typeof data.question !== "string" || !data.question.trim()) return "Question is required.";
+  if (typeof data.answer !== "string" || !data.answer.trim()) return "Answer is required.";
   return null;
 };
 
@@ -33,7 +35,7 @@ export const listFaqs = async (req, res) => {
       filter.section = req.query.section;
     }
 
-    const items = await Faq.find(filter).sort({ order: 1, createdAt: 1 });
+    const items = await Faq.find(filter).sort({ order: 1, createdAt: 1, _id: 1 });
     return res.json({ items });
   } catch (err) {
     console.error("[faq.controller:listFaqs]", err);
@@ -178,11 +180,16 @@ export const listPublicFaqs = async (req, res) => {
       return res.status(400).json({ message: "Invalid FAQ section." });
     }
 
+    const language = resolveLanguage(req);
     const items = await Faq.find({ section, status: "published" })
-      .sort({ order: 1, createdAt: 1 })
-      .select("question answer order");
+      .sort({ order: 1, createdAt: 1, _id: 1 })
+      .select(language === "ar" ? "question answer order translations.ar" : "question answer order")
+      .lean();
 
-    return res.json({ items });
+    await translateDocuments({ documents: items, model: Faq, language, paths: ["question", "answer"] });
+    return res.json({
+      items: items.map(({ _id, question, answer, order }) => ({ id: String(_id), question, answer, order })),
+    });
   } catch (err) {
     console.error("[faq.controller:listPublicFaqs]", err);
     return res.status(500).json({ message: "Could not load FAQs." });

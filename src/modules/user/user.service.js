@@ -206,6 +206,7 @@ export const updateUserProfileService = async ({
       user.phoneOtpVerificationId = null;
       user.phoneOtpProvider = null;
       user.phoneOtpExpiresAt = null;
+      user.passwordResetOtpVerificationId = null;
     }
   }
 
@@ -1413,6 +1414,7 @@ export const deleteMyAccountService = async ({ userId, password, reason = "" }) 
     user.phoneOtpProvider = null;
     user.phoneOtpExpiresAt = null;
     user.passwordResetOtpHash = null;
+    user.passwordResetOtpVerificationId = null;
     user.passwordResetOtpExpiresAt = null;
     user.passwordResetTokenHash = null;
     user.passwordResetTokenExpiresAt = null;
@@ -1645,6 +1647,7 @@ export const deleteUserByAdminService = async ({
     user.phoneOtpProvider = null;
     user.phoneOtpExpiresAt = null;
     user.passwordResetOtpHash = null;
+    user.passwordResetOtpVerificationId = null;
     user.passwordResetOtpExpiresAt = null;
     user.passwordResetTokenHash = null;
     user.passwordResetTokenExpiresAt = null;

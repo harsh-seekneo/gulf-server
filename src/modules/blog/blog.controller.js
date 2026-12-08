@@ -15,5 +15,5 @@ export const deleteBlog = asyncHandler(async (req, res) => {
 });
 
 // Public
-export const listPublicBlogs = asyncHandler(async (req, res) => ok(res, await blogService.listPublicBlogs(req.query)));
-export const getPublicBlog = asyncHandler(async (req, res) => ok(res, await blogService.getPublicBlogBySlug(req.params.slug, req.query)));
+export const listPublicBlogs = asyncHandler(async (req, res) => ok(res, await blogService.listPublicBlogs(req.query, req.headers)));
+export const getPublicBlog = asyncHandler(async (req, res) => ok(res, await blogService.getPublicBlogBySlug(req.params.slug, req.query, req.headers)));

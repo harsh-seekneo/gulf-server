@@ -63,7 +63,6 @@
     "notifications:jobs": "node src/modules/notifications/jobs/runNotificationJobs.js"
   },
   "dependencies": {
-    "@aws-sdk/client-pinpoint-sms-voice-v2": "^3.1092.0",
     "@aws-sdk/client-s3": "^3.1092.0",
     "@aws-sdk/s3-request-presigner": "^3.1131.0",
     "bcryptjs": "^3.0.3",

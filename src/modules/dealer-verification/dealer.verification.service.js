@@ -38,6 +38,7 @@ import {
   MOBILE_NATIONAL_LENGTHS,
 } from "../../../constant/user.constants.js";
 import {
+  sendMessageCentralOtp,
   verifyMessageCentralOtp,
 } from "../../utils/sms.service.js";
 import { sendUserEmailVerification } from "../../utils/email.service.js";
@@ -86,8 +87,6 @@ const hashValue = (value) => {
     .update(`${value}:${process.env.JWT_REFRESH_SECRET || "gulfincart"}`)
     .digest("hex");
 };
-
-const generateOtp = () => String(crypto.randomInt(100000, 1000000));
 
 const generateToken = () => crypto.randomBytes(32).toString("hex");
 
@@ -210,30 +209,26 @@ export const sendAdminDealerPhoneOtp = async ({
     throw ApiError(400, "Unsupported country code selected");
   }
 
+  if (normalizedCountryCode !== GCC_COUNTRY_CODES[GCC_COUNTRY_ISOS.indexOf(normalizedCountryIso)]) {
+    throw ApiError(400, "Country code does not match selected country");
+  }
+
   const normalizedPhone = normalizePhone(phone, normalizedCountryIso);
-  const otp = generateOtp();
-  const expiresAt = addMinutes(10);
-  const payload = {
+  const { verificationId } = await sendMessageCentralOtp({
+    countryCode: normalizedCountryCode,
+    phone: normalizedPhone,
+  });
+  await AdminDealerPhoneVerification.create({
     countryIso: normalizedCountryIso,
     countryCode: normalizedCountryCode,
     phone: normalizedPhone,
-    provider: "local",
+    provider: "messagecentral",
     requestedBy: adminUserId,
-    expiresAt,
-    otpHash: hashValue(otp),
-    devOtp: otp,
-  };
+    expiresAt: addMinutes(5),
+    verificationId,
+  });
 
-  const verification = await AdminDealerPhoneVerification.create(payload);
-
-  return {
-    otp,
-    expiresInSeconds: Math.max(
-      1,
-      Math.floor((verification.expiresAt.getTime() - Date.now()) / 1000)
-    ),
-    ...(payload.devOtp ? { otp: payload.devOtp } : {}),
-  };
+  return { expiresInSeconds: 5 * 60 };
 };
 
 export const verifyAdminDealerPhoneOtp = async ({
@@ -253,27 +248,22 @@ export const verifyAdminDealerPhoneOtp = async ({
     expiresAt: { $gt: new Date() },
   })
     .sort({ createdAt: -1 })
-    .select("+otpHash +verificationId +verifiedTokenHash");
+    .select("+verificationId +verifiedTokenHash");
 
-  if (!verification) {
+  if (verification?.provider !== "messagecentral" || !verification.verificationId) {
     throw ApiError(400, "Please request a new OTP");
   }
 
-  if (verification.provider === "messagecentral") {
-    await verifyMessageCentralOtp({
-      countryCode: normalizedCountryCode,
-      verificationId: verification.verificationId,
-      otp,
-    });
-  } else if (verification.otpHash !== hashValue(otp)) {
-    throw ApiError(400, "Invalid OTP");
-  }
+  await verifyMessageCentralOtp({
+    countryCode: normalizedCountryCode,
+    verificationId: verification.verificationId,
+    otp,
+  });
 
   const verifiedToken = generateToken();
   verification.verifiedTokenHash = hashValue(verifiedToken);
   verification.verifiedAt = new Date();
   verification.verifiedBy = adminUserId;
-  verification.otpHash = null;
   verification.verificationId = null;
   verification.expiresAt = addMinutes(30);
   await verification.save();
@@ -889,6 +879,7 @@ export const deleteDealerAccountByAdmin = async (
     user.phoneOtpProvider = null;
     user.phoneOtpExpiresAt = null;
     user.passwordResetOtpHash = null;
+    user.passwordResetOtpVerificationId = null;
     user.passwordResetOtpExpiresAt = null;
     user.passwordResetTokenHash = null;
     user.passwordResetTokenExpiresAt = null;

@@ -2,7 +2,9 @@ import mongoose from "mongoose";
 
 const countrySeoSchema = new mongoose.Schema({
   metaTitle: { type: String, default: "" },
+  metaTitleAr: { type: String, default: "" },
   metaDescription: { type: String, default: "" },
+  metaDescriptionAr: { type: String, default: "" },
   keywords: { type: String, default: "" },
   schemaType: { type: String, default: "" },
 }, { _id: false });
@@ -32,7 +34,9 @@ const seoSettingSchema = new mongoose.Schema(
       unique: true,
     },
     metaTitle: { type: String, default: "" },
+    metaTitleAr: { type: String, default: "" },
     metaDescription: { type: String, default: "" },
+    metaDescriptionAr: { type: String, default: "" },
     keywords: { type: String, default: "" },
     schemaType: { type: String, default: "" },
     // Preserve the existing pageType index and global values. Country writes

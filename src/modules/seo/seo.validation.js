@@ -33,7 +33,9 @@ export const pageTypeParamSchema = Joi.object({
 
 export const updateSeoBodySchema = Joi.object({
   metaTitle: Joi.string().allow("").optional(),
+  metaTitleAr: Joi.string().allow("").optional(),
   metaDescription: Joi.string().allow("").optional(),
+  metaDescriptionAr: Joi.string().allow("").optional(),
   keywords: Joi.string().allow("").optional(),
   schemaType: Joi.string().allow("").optional(),
 });

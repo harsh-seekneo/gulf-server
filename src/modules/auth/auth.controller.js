@@ -118,6 +118,10 @@ export const updateCompanyAddress = asyncHandler(async (req, res) => {
   return ApiResponse(res, 200, result, "Company address updated successfully");
 });
 
+const otpSentMessage = (result) => (result?.channel === "email"
+  ? "Verification code sent to your email"
+  : "Phone verification OTP sent successfully");
+
 const runRegistrationRequest = async (operation, service, payload) => {
   try {
     return await service(payload);
@@ -152,12 +156,7 @@ export const registerUser = asyncHandler(async (req, res) => {
     path: "/",
   });
 
-  return ApiResponse(
-    res,
-    201,
-    result,
-    "Phone verification OTP sent successfully"
-  );
+  return ApiResponse(res, 201, result, otpSentMessage(result));
 });
 
 export const loginUser = asyncHandler(async (req, res) => {
@@ -287,11 +286,12 @@ export const updatePassword = asyncHandler(async (req, res) => {
 
 export const resendRegistrationOtp = asyncHandler(async (req, res) => {
   const result = await runRegistrationRequest("resend-otp", resendRegistrationOtpService, req.validated?.body || req.body);
-  return ApiResponse(res, 200, result, "Phone verification OTP sent successfully");
+  return ApiResponse(res, 200, result, otpSentMessage(result));
 });
 export const completeRegistration = asyncHandler(async (req, res) => {
   const result = await runRegistrationRequest("verify-otp-and-complete-signup", completeRegistrationService, req.validated?.body || req.body);
-  return ApiResponse(res, 200, result, result.emailSent === false
-    ? "Phone verified. Please resend the verification email to finish signing up."
-    : "Phone verified. Please check your email to finish signing up.");
+  let message = "Phone verified. Please check your email to finish signing up.";
+  if (result.emailVerified && !result.phoneVerified) message = "Email verified. Your account is ready, please sign in.";
+  else if (result.emailSent === false) message = "Phone verified. Please resend the verification email to finish signing up.";
+  return ApiResponse(res, 200, result, message);
 });

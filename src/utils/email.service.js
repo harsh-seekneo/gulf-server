@@ -81,6 +81,27 @@ export const sendUserEmailVerification = async ({
   });
 };
 
+export const sendRegistrationOtpEmail = async ({ to, fullName, otp }) => {
+  const safeName = escapeHtml(fullName || "there");
+  const safeOtp = escapeHtml(otp);
+
+  return sendEmail({
+    to,
+    subject: "Your GulfInCart verification code",
+    text: `Hi ${fullName || "there"}, your GulfInCart verification code is ${otp}. It expires in 5 minutes. If you did not try to create an account, you can ignore this email.`,
+    html: createFigmaEmailTemplate({
+      heroTitle: "Verify Your Email",
+      lead: "Use this code to finish creating your GulfInCart account.",
+      bodyLines: [
+        `Hi ${safeName},`,
+        `Your verification code is <span style="color:#2855df;font-weight:700;font-size:20px;letter-spacing:4px">${safeOtp}</span>.`,
+        "This code expires in 5 minutes.",
+        "If you did not try to create an account, you can ignore this email.",
+      ],
+    }),
+  });
+};
+
 export const sendPasswordResetOtpEmail = async ({ to, fullName, otp }) => {
   const safeName = escapeHtml(fullName || "there");
   const safeOtp = escapeHtml(otp);

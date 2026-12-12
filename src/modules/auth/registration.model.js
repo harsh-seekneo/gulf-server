@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
-// Pending details never become an account until possession of the phone is proven.
+// Pending details never become an account until possession of the phone
+// (SMS code) or the email (email code) is proven.
 const schema = new mongoose.Schema({
   phoneKey: { type: String, required: true, unique: true },
   tokenHash: { type: String, required: true, unique: true },
@@ -15,6 +16,8 @@ const schema = new mongoose.Schema({
   provider: String,
   otpExpiresAt: Date,
   phoneVerified: { type: Boolean, default: false },
+  // Set when the code was delivered and verified by email (SMS fallback).
+  emailVerified: { type: Boolean, default: false },
   user: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   emailSent: { type: Boolean, default: false },
   attempts: { type: Number, default: 0 },

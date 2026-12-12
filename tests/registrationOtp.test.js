@@ -18,10 +18,19 @@ test("registration phone OTP lifecycle", async (t) => {
   const originalEnv = { ...process.env };
   Object.assign(process.env, { NODE_ENV: "test", REGISTRATION_OTP_TEST_MODE: "true", MESSAGE_CENTRAL_CUSTOMER_ID: "", MESSAGE_CENTRAL_EMAIL: "", MESSAGE_CENTRAL_KEY: "", SMTP_HOST: "test", SMTP_PORT: "587", SMTP_USER: "test", SMTP_PASS: "test" });
   t.after(() => { process.env = originalEnv; });
-  let session, user, mailFails, smsFails, events;
-  const reset = () => { session = null; user = null; mailFails = false; smsFails = false; events = []; };
+  let session, user, mailFails, smsFails, events, otpMailFails, lastEmailOtp;
+  const reset = () => { session = null; user = null; mailFails = false; smsFails = false; otpMailFails = false; lastEmailOtp = null; events = []; delete process.env.REGISTRATION_SMS_ENABLED; };
   reset();
   t.mock.method(nodemailer, "createTransport", () => ({ sendMail: async (mail) => {
+    if (/verification code/i.test(mail.subject)) {
+      // Sign-up code sent by email (SMS fallback / "send to my email instead").
+      events.push("emailOtp");
+      assert.equal(user, null, "no account may exist before the code is verified");
+      if (otpMailFails) throw Error("SMTP offline");
+      assert.equal(mail.to, payload.email);
+      lastEmailOtp = mail.text.match(/code is (\d{6})/)[1];
+      return;
+    }
     events.push("email");
     assert.ok(user?.isPhoneVerified);
     if (mailFails) throw Error("SMTP offline");
@@ -34,7 +43,7 @@ test("registration phone OTP lifecycle", async (t) => {
   t.mock.method(Counter, "findOneAndUpdate", () => ({ lean: async () => ({ sequence: 1 }) }));
   t.mock.method(User, "insertMany", async ([data]) => {
     events.push("account");
-    assert.ok(session.phoneVerified);
+    assert.ok(session.phoneVerified || session.emailVerified, "account only after the phone or email code is verified");
     user = new User(data);
     await user.validate();
     user.save = async () => user;
@@ -143,12 +152,18 @@ test("registration phone OTP lifecycle", async (t) => {
     assert.equal(user, null);
     process.env.NODE_ENV = "test";
   });
-  await t.test("production requires MessageCentral configuration for SMS", async () => {
+  await t.test("production without SMS configuration falls back to an email code (never exposed)", async () => {
     reset();
     process.env.NODE_ENV = "production";
-    await assert.rejects(startRegistrationService(payload), /SMS service is not configured/);
+    const result = await startRegistrationService(payload);
+    assert.equal(result.channel, "email");
+    assert.equal(result.fallbackReason, "sms_failed");
+    assert.equal(result.otp, undefined);
+    assert.equal(session.provider, "email");
+    assert.equal(session.otpHash, digest(lastEmailOtp));
     assert.equal(user, null);
-    assert.deepEqual(events, []);
+    assert.deepEqual(events, ["emailOtp"]);
+    process.env.NODE_ENV = "test";
   });
   await t.test("production uses SMS provider and never exposes OTP", async () => {
     reset();
@@ -159,14 +174,68 @@ test("registration phone OTP lifecycle", async (t) => {
     await completeRegistrationService({ ...result, otp: "123456" });
     assert.deepEqual(events, ["sms", "account", "email"]);
   });
-  await t.test("SMS provider failure creates no account or email and retains throttle", async () => {
+  await t.test("SMS provider failure falls back to an email code; no account yet", async () => {
     reset(); smsFails = true;
-    await assert.rejects(startRegistrationService(payload), { statusCode: 502 });
+    const result = await startRegistrationService(payload);
+    assert.equal(result.channel, "email");
+    assert.equal(result.fallbackReason, "sms_failed");
+    assert.equal(result.otp, undefined);
+    assert.equal(user, null);
+    assert.equal(session.sends, 1);
+    assert.deepEqual(events, ["emailOtp"]);
+  });
+  await t.test("SMS and email both failing creates no account and retains throttle", async () => {
+    reset(); smsFails = true; otpMailFails = true;
+    await assert.rejects(startRegistrationService(payload), { statusCode: 503 });
     assert.equal(user, null);
     assert.equal(session.lockedUntil, null);
     assert.equal(session.sends, 1);
     assert.ok(session.resendAt > new Date());
-    assert.deepEqual(events, []);
+  });
+  await t.test("email code verifies the email, creates the account and sends no link", async () => {
+    reset();
+    Object.assign(process.env, { NODE_ENV: "test", MESSAGE_CENTRAL_CUSTOMER_ID: "", MESSAGE_CENTRAL_EMAIL: "", MESSAGE_CENTRAL_KEY: "" });
+    process.env.REGISTRATION_SMS_ENABLED = "false";
+    const result = await startRegistrationService(payload);
+    assert.equal(result.channel, "email");
+    assert.equal(result.fallbackReason, "sms_disabled");
+    assert.equal(result.otp, lastEmailOtp); // test mode exposes it, like the SMS test OTP
+    await assert.rejects(completeRegistrationService({ ...result, otp: "000000" }), /Invalid OTP/);
+    assert.equal(session.attempts, 1);
+    assert.equal(user, null);
+    const completed = await completeRegistrationService({ ...result, otp: lastEmailOtp });
+    assert.deepEqual(completed, { phoneVerified: false, emailVerified: true, email: payload.email });
+    assert.equal(user.isEmailVerified, true);
+    assert.equal(user.isPhoneVerified, false);
+    assert.equal(session.emailVerified, true);
+    assert.equal(session.phoneVerified, false);
+    assert.deepEqual(events, ["emailOtp", "account"]); // no verification-link email
+    // Retry is idempotent and the session cannot send more codes.
+    assert.deepEqual(await completeRegistrationService({ ...result, otp: lastEmailOtp }), completed);
+    session.resendAt = new Date(0);
+    await assert.rejects(resendRegistrationOtpService({ ...result, channel: "email" }), /already verified/);
+  });
+  await t.test("'send to my email instead' switches channel without the 60s wait; send cap still applies", async () => {
+    reset();
+    Object.assign(process.env, { NODE_ENV: "test", MESSAGE_CENTRAL_CUSTOMER_ID: "", MESSAGE_CENTRAL_EMAIL: "", MESSAGE_CENTRAL_KEY: "" });
+    const result = await startRegistrationService(payload);
+    assert.equal(result.channel, "sms");
+    assert.equal(session.provider, "local");
+    await assert.rejects(resendRegistrationOtpService(result), { statusCode: 429 }); // same channel waits
+    const switched = await resendRegistrationOtpService({ ...result, channel: "email" });
+    assert.equal(switched.channel, "email");
+    assert.equal(session.provider, "email");
+    assert.equal(session.otpHash, digest(lastEmailOtp));
+    assert.equal(session.sends, 2);
+    await assert.rejects(resendRegistrationOtpService({ ...result, channel: "email" }), { statusCode: 429 });
+    // The old SMS code no longer works; the email code does.
+    await assert.rejects(completeRegistrationService({ ...result, otp: result.otp === lastEmailOtp ? "000000" : result.otp }), /Invalid OTP/);
+    const completed = await completeRegistrationService({ ...result, otp: lastEmailOtp });
+    assert.equal(completed.emailVerified, true);
+    reset();
+    const capped = await startRegistrationService(payload);
+    session.sends = 5;
+    await assert.rejects(resendRegistrationOtpService({ ...capped, channel: "email" }), { statusCode: 429 });
   });
   await t.test("HTTP registration routes reject invalid country, sessions and OTP before DB access", async () => {
     reset();
@@ -192,6 +261,8 @@ test("registration phone OTP lifecycle", async (t) => {
       assert.equal(invalidOtp.status, 400);
       const resend = await post("register/resend-otp", {});
       assert.equal(resend.status, 400);
+      const badChannel = await post("register/resend-otp", { registrationToken: "a".repeat(64), channel: "whatsapp" });
+      assert.equal(badChannel.status, 400);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

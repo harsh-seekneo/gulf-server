@@ -307,6 +307,10 @@ export const updateCompanyAddressSchema = Joi.object({
 export const registrationSessionSchema = Joi.object({
   registrationToken: Joi.string().pattern(/^[a-f0-9]{64}$/).required(),
 });
+// "email" = the dealer asked to receive the code by email instead of SMS.
+export const registrationResendSchema = registrationSessionSchema.keys({
+  channel: Joi.string().valid("sms", "email").optional(),
+});
 export const registrationOtpSchema = registrationSessionSchema.keys({
   otp: Joi.string().pattern(/^[0-9]{6}$/).required(),
 });

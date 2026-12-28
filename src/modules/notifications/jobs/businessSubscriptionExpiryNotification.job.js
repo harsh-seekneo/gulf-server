@@ -375,22 +375,32 @@ export const rolloverBusinessSubscriptionCyclesJob = async () => {
       continue;
     }
 
+    const nextCycleNumber = cycleNumber + 1;
+    const { cycleStartDate, cycleEndDate } = buildDealerSubscriptionCycleWindow({
+      startDate: subscription.startDate,
+      endDate: subscription.endDate,
+      cycleNumber: nextCycleNumber,
+    });
+
+    // Auto-renewal: published dealer listings stay live for the new cycle (until the
+    // subscription itself ends) instead of expiring every 30 days. Their isActive /
+    // sold state is left as the dealer set it. Pending listings are untouched.
+    const listingScope = {
+      dealer: dealer._id,
+      listingSource: LISTING_SOURCES.DEALER_BUSINESS,
+      dealerSubscriptionUsed: subscription._id,
+      isDeleted: false,
+    };
     await VehicleListing.updateMany(
-      {
-        dealer: dealer._id,
-        listingSource: LISTING_SOURCES.DEALER_BUSINESS,
-        dealerSubscriptionUsed: subscription._id,
-        status: { $in: ["PUBLISHED", "PENDING_REVIEW"] },
-        isDeleted: false,
-      },
-      {
-        $set: {
-          status: "EXPIRED",
-          isActive: false,
-          expiresAt: subscription.cycleEndDate || now,
-        },
-      },
+      { ...listingScope, status: "PUBLISHED" },
+      { $set: { expiresAt: cycleEndDate } },
     );
+    // Renewed listings keep using their slots in the new cycle (same rule as plan renewal).
+    const continuedListingCount = await VehicleListing.countDocuments({
+      ...listingScope,
+      status: "PUBLISHED",
+      isSold: { $ne: true },
+    });
 
     await Advertisement.updateMany(
       {
@@ -409,6 +419,15 @@ export const rolloverBusinessSubscriptionCyclesJob = async () => {
       },
     );
 
+    const businessSubscription = await UserSubscription.findOne({
+      _id: dealer.business.businessSubscriptionRef,
+      dealer: dealer._id,
+      dealerSubscription: subscription._id,
+      subscriptionSource: "DEALER_BUSINESS",
+    }).select("activeListingCountSnapshot");
+    const listingLimit = businessSubscription?.activeListingCountSnapshot;
+    const quotaFull = listingLimit !== null && listingLimit !== undefined && continuedListingCount >= listingLimit;
+
     await UserSubscription.updateOne(
       {
         _id: dealer.business.businessSubscriptionRef,
@@ -418,19 +437,12 @@ export const rolloverBusinessSubscriptionCyclesJob = async () => {
       },
       {
         $set: {
-          listingsUsed: 0,
-          status: "ACTIVE",
+          listingsUsed: continuedListingCount,
+          status: quotaFull ? "EXHAUSTED" : "ACTIVE",
           activatedAt: subscription.cycleEndDate || now,
         },
       },
     );
-
-    const nextCycleNumber = cycleNumber + 1;
-    const { cycleStartDate, cycleEndDate } = buildDealerSubscriptionCycleWindow({
-      startDate: subscription.startDate,
-      endDate: subscription.endDate,
-      cycleNumber: nextCycleNumber,
-    });
 
     subscription.cycleNumber = nextCycleNumber;
     subscription.totalCycles = totalCycles;
@@ -442,8 +454,8 @@ export const rolloverBusinessSubscriptionCyclesJob = async () => {
     await sendNotificationToUser({
       userId: dealer.user,
       type: "BUSINESS_SUBSCRIPTION_CYCLE_RESET",
-      title: "Dealer quota reset",
-      body: "Your dealer listings and ads quota has reset for the new monthly cycle. You can add new items or renew expired ones.",
+      title: "Dealer cycle renewed",
+      body: "Your vehicle listings have been renewed automatically for the new monthly cycle, and your ads quota has reset.",
       link: "/subscription",
       data: {
         dealerSubscriptionId: subscription._id,

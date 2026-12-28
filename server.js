@@ -5,6 +5,7 @@ import connectDB from "./src/config/database.js";
 import Lead from "./src/modules/leads/lead.model.js";
 import { startNotificationCronScheduler } from "./src/modules/notifications/jobs/notificationCron.runner.js";
 import { startPaymentIntentExpiryScheduler } from "./src/modules/payment/paymentExpiry.job.js";
+import { startFeedImportScheduler } from "./src/modules/feedImport/feedImport.scheduler.js";
 import { validateTapConfiguration } from "./src/modules/payment/providers/tap.provider.js";
 import { validateProductionEnvironment } from "./src/config/production.js";
 
@@ -26,6 +27,7 @@ const startServer = async () => {
     console.log(`Gulf server running on ${PORT}`);
     startPaymentIntentExpiryScheduler();
     startNotificationCronScheduler();
+    startFeedImportScheduler();
   });
 };
 

@@ -51,6 +51,7 @@ import userSubscriptionRoutes from "./modules/userSubscription/userSubscription.
 
 import vehicleListingRoutes from "./modules/vehicleListing/vehicleListing.routes.js";
 import vehicleListingAdminRoutes from "./modules/vehicleListing/vehicleListing.admin.routes.js";
+import feedImportAdminRoutes from "./modules/feedImport/feedImport.routes.js";
 
 import walletRoutes from "./modules/wallet/wallet.routes.js";
 import walletAdminRoutes from "./modules/wallet/wallet.admin.routes.js";
@@ -371,6 +372,9 @@ app.use(
   "/api/v1/admin/vehicle-listings",
   vehicleListingAdminRoutes
 );
+
+// Vendor inventory feeds (e.g. AutoMax XML) imported as dealer listings.
+app.use("/api/v1/admin/feed-imports", feedImportAdminRoutes);
 
 /* =========================================================
    SAVED VEHICLES

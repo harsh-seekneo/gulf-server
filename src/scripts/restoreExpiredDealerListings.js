@@ -13,6 +13,10 @@
 |   node src/scripts/restoreExpiredDealerListings.js            (preview, changes nothing)
 |   node src/scripts/restoreExpiredDealerListings.js --apply    (restore + write backup file)
 |   node src/scripts/restoreExpiredDealerListings.js --undo <backup.json>
+|
+| Listings whose subscription has ENDED are left expired, unless the client
+| asks to restore them too:  --include-ended-days=30  (live for 30 more days;
+| their quota is not touched because that subscription is over).
 */
 import "dotenv/config";
 import fs from "node:fs";
@@ -28,6 +32,11 @@ import { getDealerSubscriptionCycleEndDate } from "../modules/dealerSubscription
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
 const undoFile = args.includes("--undo") ? args[args.indexOf("--undo") + 1] : null;
+const endedArg = args.find((arg) => arg.startsWith("--include-ended-days="));
+const includeEndedDays = endedArg ? Number(endedArg.split("=")[1]) : 0;
+if (endedArg && !(Number.isInteger(includeEndedDays) && includeEndedDays > 0 && includeEndedDays <= 365)) {
+  throw new Error("--include-ended-days must be a whole number of days between 1 and 365");
+}
 
 const restore = async () => {
   const now = new Date();
@@ -48,9 +57,21 @@ const restore = async () => {
 
   const plan = [];
   let skippedEndedSubscription = 0;
+  const endedPlan = [];
+  const endedSubscriptions = includeEndedDays
+    ? new Map((await DealerSubscription.find({ _id: { $in: subscriptionIds } }).select("_id subId dealer status endDate").lean())
+      .map((subscription) => [String(subscription._id), subscription]))
+    : new Map();
   for (const listing of expired) {
     const subscription = subscriptionById.get(String(listing.dealerSubscriptionUsed));
-    if (!subscription) { skippedEndedSubscription += 1; continue; }
+    if (!subscription) {
+      if (includeEndedDays) {
+        endedPlan.push({ listing, subscription: endedSubscriptions.get(String(listing.dealerSubscriptionUsed)), expiresAt: new Date(now.getTime() + includeEndedDays * 86400000) });
+      } else {
+        skippedEndedSubscription += 1;
+      }
+      continue;
+    }
     const cycleEnd = getDealerSubscriptionCycleEndDate(subscription) || subscription.endDate;
     // If the current cycle already ended (the rollover job will advance it within minutes),
     // keep the listing live until the subscription end at most, never in the past.
@@ -95,6 +116,20 @@ const restore = async () => {
   console.log(`Expired dealer listings found: ${expired.length}`);
   console.log(`  to restore (subscription still active): ${plan.length}`);
   console.log(`  left expired (subscription already ended): ${skippedEndedSubscription}`);
+  if (includeEndedDays) {
+    console.log(`  subscription ended, restoring for ${includeEndedDays} days (until ${new Date(now.getTime() + includeEndedDays * 86400000).toISOString().slice(0, 10)}): ${endedPlan.length}`);
+    const byDealer = {};
+    for (const { listing, subscription } of endedPlan) {
+      const key = String(listing.dealer);
+      byDealer[key] ??= { dealer: key, subscription: subscription?.subId || String(listing.dealerSubscriptionUsed), subscriptionEnded: subscription?.endDate?.toISOString().slice(0, 10) || "-", restore: 0 };
+      byDealer[key].restore += 1;
+    }
+    for (const row of Object.values(byDealer)) {
+      // eslint-disable-next-line no-await-in-loop
+      row.dealer = (await Dealer.findById(row.dealer).select("business.name").lean())?.business?.name || row.dealer;
+    }
+    console.table(Object.values(byDealer));
+  }
   console.table(report.map(({ dealer, subscription, restore: count, alreadyLive, liveAfter, limit }) => ({
     dealer, subscription, restore: count, alreadyLive, liveAfter, limit,
     overLimit: typeof limit === "number" && liveAfter > limit ? "YES" : "",
@@ -106,6 +141,13 @@ const restore = async () => {
   }
 
   const backup = { createdAt: now.toISOString(), listings: [], businessSubscriptions: [] };
+  for (const { listing, expiresAt } of endedPlan) {
+    backup.listings.push({ _id: String(listing._id), status: listing.status, isActive: listing.isActive, expiresAt: listing.expiresAt });
+    await VehicleListing.updateOne(
+      { _id: listing._id, status: "EXPIRED" },
+      { $set: { status: "PUBLISHED", isActive: true, expiresAt } },
+    );
+  }
   for (const entry of report) {
     for (const { listing, expiresAt } of entry.items) {
       backup.listings.push({ _id: String(listing._id), status: listing.status, isActive: listing.isActive, expiresAt: listing.expiresAt });
